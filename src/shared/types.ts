@@ -1,6 +1,9 @@
 /** Types shared across the main process, the preload bridge, and the renderer. */
 
 import type { Usage } from './usage'
+import { k, type LanguageId } from './i18n.ts'
+import type { GraphView } from './graph'
+import type { Phone, Via } from './elsewhere'
 
 /**
  * A lane's id: stable across renames, so what is filed under it — overrides,
@@ -41,12 +44,12 @@ export type AccentId = 'cobalt' | 'sage' | 'emerald' | 'brass' | 'clay'
 /** The marker colour `==highlights==` are drawn in — picked in Settings. */
 export type HighlightId = 'yellow' | 'green' | 'blue' | 'pink' | 'purple' | 'grey'
 export const HIGHLIGHTS: { id: HighlightId; name: string }[] = [
-  { id: 'yellow', name: 'Yellow' },
-  { id: 'green', name: 'Green' },
-  { id: 'blue', name: 'Blue' },
-  { id: 'pink', name: 'Pink' },
-  { id: 'purple', name: 'Purple' },
-  { id: 'grey', name: 'Grey' }
+  { id: 'yellow', name: k('Yellow') },
+  { id: 'green', name: k('Green') },
+  { id: 'blue', name: k('Blue') },
+  { id: 'pink', name: k('Pink') },
+  { id: 'purple', name: k('Purple') },
+  { id: 'grey', name: k('Grey') }
 ]
 
 export type EffortId = 'low' | 'mid' | 'high' | 'xhigh' | 'max'
@@ -88,6 +91,25 @@ export interface QuoteBlock {
   kind: 'quote'
   label: string
   text: string
+  /** A comment on an artifact, rather than a note's excerpt: the page, and where on it. */
+  artifact?: { path: string; selector: string }
+  /** Words an artifact's page handed over (`draft`), rather than a person's: the page. */
+  page?: { path: string }
+}
+
+/**
+ * What waits above the composer, and goes onto the wire with the next message:
+ * a note's excerpt, or — with `artifact` — what a comment on an artifact is
+ * about, or — with `page` — words an artifact's page handed over, which its
+ * `label` names in the chip and nowhere else. `comment` is the comment's id,
+ * the window's alone: it is marked sent when the message goes, and never put
+ * on the wire.
+ */
+export interface Quote {
+  label: string
+  text: string
+  artifact?: { path: string; selector: string; comment?: string }
+  page?: { path: string }
 }
 
 export interface TableBlock {
@@ -190,8 +212,10 @@ export interface ThreadSummary {
   touched: number
   messageCount: number
   lane: LaneId | null
-  /** The sidebar's second line — "left mid-thought", "quiet for 6 days". */
+  /** The sidebar's second line — "left mid-thought", "quiet for 6 days" — in the app's language. */
   state: string
+  /** Its last word was yours: "left mid-thought". A flag, so nothing reads it out of `state`'s words. */
+  waiting: boolean
   /**
    * The family this session belongs to: its own id, unless it is a pathway of
    * something else. Every member is still listed — the rail draws one row per
@@ -202,6 +226,13 @@ export interface ThreadSummary {
   root: string
   /** Sessions in the family. 1 for a thread nobody has forked. */
   paths: number
+  /**
+   * Its session on claude.ai, when it has been attached through Remote
+   * Control — a thread started on the phone, most often. Null otherwise.
+   */
+  remote: string | null
+  /** Which program last wrote it, when that was not Lanes. */
+  via: Via | null
 }
 
 /**
@@ -374,6 +405,16 @@ export type StreamEvent =
   | { type: 'exit'; sessionId: string; code: number | null }
   /** The usage windows as this turn left them — the CLI's `rate_limit_event`, read. */
   | { type: 'usage'; sessionId: string; usage: Usage }
+  /**
+   * Where the thread stands with the phone (Continue on phone): `phone` null
+   * once it is off. See Phone in shared/elsewhere.ts.
+   */
+  | { type: 'phone'; sessionId: string; phone: Phone | null }
+  /**
+   * A turn that came from the phone, ended. What it was asked is in the
+   * transcript and nowhere else, so the thread is read again from there.
+   */
+  | { type: 'reread'; sessionId: string }
 
 export interface StartOptions {
   /**
@@ -397,6 +438,24 @@ export interface StartOptions {
   redact?: boolean
   /** Set when the chosen model is one added in Settings, which MODELS cannot resolve. */
   customModel?: ModelDef
+  /**
+   * Said from the iPhone while out (src/shared/link.ts `onTheGoPrompt`): words
+   * added to the system prompt, so a process-level flag — a thread used from
+   * the phone and then from the Mac respawns between the two. Only the phone
+   * link sets it; every send from the window clears it.
+   */
+  onTheGo?: string
+}
+
+/** Settings → iPhone: the phone link (src/main/link.ts). */
+export interface PhoneLinkSettings {
+  /** Whether the link runs. Off on a new install: nothing listens until it is switched on. */
+  on: boolean
+  port: number
+  /** The person's rule for being on the go, added to what a phone thread is told. Empty is none. */
+  rule: string
+  /** The folder a voice note from the phone is written into; empty is the vault's inbox (src/main/link.ts). */
+  notesInto: string
 }
 
 /* ---------- persisted app state ---------- */
@@ -447,6 +506,14 @@ export interface Flags {
    * runs by itself (`state.ts`), so an install running schedules keeps them.
    */
   schedules: boolean
+  /**
+   * An artifact's own page may load fonts, scripts and data from the web,
+   * over `https:` — its policy and main's fence both say so. Off on a new
+   * install: an artifact reaches nothing but its own vault. Lanes itself sends
+   * nothing either way. Read by main at each request, so it holds from the
+   * next reload.
+   */
+  artifactsWeb: boolean
 }
 
 export const DEFAULT_FLAGS: Flags = {
@@ -459,7 +526,8 @@ export const DEFAULT_FLAGS: Flags = {
   showLane: true,
   railSticky: true,
   paneLift: true,
-  schedules: false
+  schedules: false,
+  artifactsWeb: false
 }
 
 /**
@@ -593,6 +661,31 @@ export interface AppState {
   accent: AccentId
   /** What `==highlighted==` words are drawn in, in READ and WRITE alike. */
   highlight: HighlightId
+  /**
+   * The language the app speaks — English or German — or `system`, the Mac's
+   * own when it is one of those (src/shared/i18n.ts). Settings → Interface.
+   */
+  language: LanguageId
+  /**
+   * Read aloud: the voice picked for German and for English, by its
+   * `voiceURI`. Not set is the best voice of that language installed on the
+   * Mac (shared/speech.ts `pickVoice`). Settings → Interface.
+   */
+  speechVoices: Partial<Record<'en' | 'de', string>>
+  /** Read aloud's speed, as the synthesizer's rate: one of `SPEEDS` (shared/speech.ts). */
+  speechRate: number
+  /**
+   * Who reads aloud: the Mac's own voices, on this Mac, or ElevenLabs' — the
+   * words being read sent to ElevenLabs with the key kept in the Keychain
+   * (src/main/voice.ts). The Mac's until it is switched. Settings → Interface.
+   */
+  speechEngine: 'mac' | 'elevenlabs'
+  /** The ElevenLabs voice for German and for English: its id, and its name to show. */
+  elevenVoices: Partial<Record<'en' | 'de', { id: string; name: string }>>
+  /** The ElevenLabs model (shared/eleven.ts `ELEVEN_MODELS`). */
+  elevenModel: string
+  /** Settings → iPhone: the phone link, off until switched on. */
+  phoneLink: PhoneLinkSettings
   threadSettings: Record<string, ThreadSettings>
   /** Applies to every chat; a chat can still override model and effort. */
   safety: SafetyId
@@ -670,6 +763,25 @@ export interface AppState {
   composerH: number
   /** Pane A's share of the split, 0.2–0.8. Dragged from the seam between them. */
   splitRatio: number
+  /** How the graph tab looks at the vault — grouped by lane or folder, with threads, with unlinked notes. */
+  graphView: GraphView
+  /**
+   * The artifacts drawn with the whole pane — no tab row, no head, nothing
+   * between the pane's edge and the page — by vault path. Each page is drawn
+   * the way it was last left: the ⤢ at the end of the tab row puts one here,
+   * ⤡ takes it out, and any other artifact opens with its tabs and its head.
+   */
+  fullArtifacts: string[]
+  /**
+   * The artifact the top bar's home chip (⌥4) brings back: a vault path, or
+   * none. Judged by main's `artifactPath` at every use, never trusted as said.
+   */
+  homeArtifact: string | null
+  /**
+   * Whether the Pages bar is kept at the window's right edge as a strip: a
+   * tile for each page starred, a click away (PagesBar.tsx). Off by default.
+   */
+  pagesStrip: boolean
   /** Both strips, restored on launch. Contents are not saved — only identity. */
   tabs: [SavedTab[], SavedTab[]]
   activeTab: [number, number]
@@ -710,8 +822,8 @@ export type RailMode = 'recent' | 'lanes' | 'folders'
 
 /** One tab as the state file remembers it — identity only, never its contents. */
 export interface SavedTab {
-  kind: 'chat' | 'note'
-  /** A session id for a chat, a vault-relative path for a note. */
+  kind: 'chat' | 'note' | 'artifact' | 'graph'
+  /** A session id for a chat, a vault-relative path for a note or an artifact, `vault` for the graph. */
   id: string
   /** Pinned tabs come back pinned, and in the same place. */
   pinned?: boolean
@@ -762,11 +874,37 @@ export interface CommentHit extends NoteRef {
   from: number
   /** When its note last changed. */
   edited: number
+  /**
+   * A comment on an artifact rather than in a note: its id, and whether the
+   * artifact is gone — a page moved or deleted outside Lanes, its comments
+   * left at the old path. `path` and `title` are then the artifact's. And,
+   * gone, whether it left what its page kept there too (`kept`), which goes
+   * with the comments to an artifact that keeps nothing of its own.
+   */
+  artifact?: { id: string; orphan: boolean; kept?: boolean }
 }
 
 /** A note as the browser lists it — no body, but enough to sort by recency. */
 export interface NoteEntry extends NoteRef {
   edited: number
+  /** Started on the iPhone (its header says `source: iPhone`); absent otherwise. */
+  phone?: boolean
+}
+
+/**
+ * An artifact as ⌘K lists it: an `.html` or `.htm` in the vault, by the title
+ * its page gives itself — its `<title>`, else its file name.
+ */
+export interface ArtifactEntry {
+  path: string
+  title: string
+  folder: string
+  edited: number
+}
+
+/** An artifact as its tab opens on it, before its page has said anything. */
+export interface ArtifactInfo extends ArtifactEntry {
+  created: number
 }
 
 /**
@@ -835,6 +973,13 @@ export interface ThreadRecord {
   touches: Touch[]
   /** Prose `[[wikilink]]` targets, unresolved — the note index resolves them. */
   mentions: { target: string; count: number }[]
+  /**
+   * The claude.ai session it was attached to through Remote Control — the
+   * phone and claude.ai list it under this id — or null if it never was.
+   */
+  remote: string | null
+  /** Which program last wrote the transcript, when it was not Lanes: the Claude app, or a terminal. */
+  via: Via | null
 }
 
 /** A place on this Mac a written path was found — see `src/shared/written.ts`. */

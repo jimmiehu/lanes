@@ -94,6 +94,23 @@
   --findNow: #efac2c;
   --onFindNow: #191816;
   /*
+   * The words being read aloud (lib/readerMarks.ts). On the ramp, not a hue:
+   * reading is something you asked for and follow, not an answer to find —
+   * a step darker than a hover, so the paragraph is plain at a glance and the
+   * page around it is left as it was.
+   */
+  --speak: #ebe7da;
+  --onSpeak: #191816;
+  /*
+   * The graph's keystones — the notes most of the shortest ways between
+   * other notes run through (docs/graph.md). Structure, not a mark laid on
+   * the page: so not find's amber, which comes and goes with a question, and
+   * not a highlight's pastel, which is the writer's. A deep teal, cool
+   * against the warm paper, so a keystone reads at a glance among grey dots
+   * and is never mistaken for a match or an alert. It appears nowhere else.
+   */
+  --graphKey: #1b7c74;
+  /*
    * A note's own highlights, `==like this==` — a marker laid on the page by
    * whoever wrote it, kept apart from find's amber, which is the app's and
    * passes. The colour is the reader's to pick (Settings); `--hl` is the one
@@ -222,6 +239,10 @@
   --onFind: #f3f2ee;
   --findNow: #dfa02a;
   --onFindNow: #17150f;
+  --speak: #33322d;
+  --onSpeak: #f3f2ee;
+  /* Lifted, so a keystone still reads on the dark sheet. */
+  --graphKey: #4cb5aa;
   /* Deep enough to keep the light text, each still its own hue. */
   --hl-yellow: #4a4414;
   --hl-green: #233f29;
@@ -305,6 +326,9 @@
     --onFind: #f3f2ee;
     --findNow: #dfa02a;
     --onFindNow: #17150f;
+    --speak: #33322d;
+    --onSpeak: #f3f2ee;
+    --graphKey: #4cb5aa;
     --hl-yellow: #4a4414;
     --hl-green: #233f29;
     --hl-blue: #1d3550;

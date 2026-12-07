@@ -56,6 +56,9 @@ const CHECKS = join(REPO, 'checks')
 const SAMPLE = join(REPO, 'fixtures', 'sample-vault')
 const SEED = join(REPO, 'fixtures', 'state', 'lanes-state.json')
 const STUB = join(CHECKS, 'stand-ins', 'claude-stub.mjs')
+const PHONE = join(CHECKS, 'stand-ins', 'phone.mjs')
+/** The thread fixture's session (checks/thread-fixture.mjs) — the one a stand-in phone holds. */
+const FIXTURE_SESSION = '5eed0000-0000-4000-8000-00000000f17e'
 /** Sample notes made older than today in each copy. Twelve or more stay today's: some checks open ten. */
 const AGED = [
   'daily/2026-10-05.md',
@@ -187,14 +190,25 @@ function world(name, entry) {
     } else throw new Error(`${name}: unknown fixture ${fixture}`)
   }
   if (entry.update) seedUpdate(join(dir, 'follow'))
+  if (entry.landed) seedLanded(join(dir, 'follow'), entry.landed)
+  if (entry.followCheck) seedFollowCheck(join(dir, 'follow'))
   const seed = { ...JSON.parse(readFileSync(SEED, 'utf8')), ...(entry.seed ?? {}), ...SEED_OVER }
   writeFileSync(join(state, 'lanes-state.json'), JSON.stringify(seed, null, 2))
   // The stand-in CLI, behind a wrapper that pins its mode and its node.
   const claude = join(dir, 'claude')
   writeFileSync(
     claude,
-    `#!/bin/sh\nSTUB_MODE=${JSON.stringify(entry.stub ?? 'ok')} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(STUB)} "$@"\n`
+    // STUB_AGENTS: the file its `claude agents --json` answers from — the
+    // live processes a stand-in phone (`phone` in the manifest) lists itself
+    // in. No such file, nothing running elsewhere: every other check.
+    `#!/bin/sh\nSTUB_MODE=${JSON.stringify(entry.stub ?? 'ok')} STUB_AGENTS=${JSON.stringify(join(dir, 'agents.json'))} exec ${JSON.stringify(process.execPath)} ${JSON.stringify(STUB)} "$@"\n`
   )
+  // A session on the phone, for the thread fixture: marked before the app
+  // reads it, and held while it runs (runDriven starts the holding).
+  if (entry.phone) {
+    const r = spawnSync(process.execPath, [PHONE, '--prepare', vault, FIXTURE_SESSION], { encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(`phone --prepare failed: ${r.stderr || r.stdout}`)
+  }
   chmodSync(claude, 0o755)
   return { dir, vault, state, exportTo, claude }
 }
@@ -217,6 +231,62 @@ function seedUpdate(follow) {
   ]
   const ready = { commit: 'a'.repeat(40), short: 'aaaaaaa', branch: 'public', app, built: new Date().toISOString(), log }
   writeFileSync(join(follow, 'ready.json'), JSON.stringify(ready, null, 2))
+}
+
+/**
+ * The note an install left for the launch after it (src/main/update.ts,
+ * install.json), for a check of what the status bar says then: `ok`, an
+ * install that went in — the app is the commit it was putting in — or
+ * `missed`, one that did not — the app is still the commit it was, and
+ * swap.sh's log says why, after one line from before the note that must not
+ * be the reason said.
+ */
+function seedLanded(follow, kind) {
+  mkdirSync(follow, { recursive: true })
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim()
+  const at = Date.now() - 60_000
+  const notes = [
+    { commit: 'd'.repeat(40), subject: 'Lanes: what the update brought', body: 'And why.' },
+    { commit: 'e'.repeat(40), subject: 'Lanes: and one more thing', body: '' }
+  ]
+  // The commit the dev app says it is: what `__BUILD__` is made from (electron.vite.config.ts).
+  const short = spawnSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO, encoding: 'utf8' }).stdout.trim()
+  const mark = kind === 'ok' ? { from: 'f'.repeat(7), to: head, notes, reopen: false, at } : { from: short, to: 'a'.repeat(40), notes, reopen: false, at }
+  writeFileSync(join(follow, 'install.json'), JSON.stringify(mark))
+  if (kind === 'missed') {
+    const stamp = (ms) => {
+      const d = new Date(ms)
+      const p = (n) => String(n).padStart(2, '0')
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    }
+    writeFileSync(
+      join(follow, 'lanes-update.log'),
+      `${stamp(at - 3_600_000)}  not updated: the copy's signature does not verify\n${stamp(at + 20_000)}  not updated: Lanes was opened again before it could be replaced\n`
+    )
+  }
+}
+
+/**
+ * follow.sh's `check`, stood in for, for a check of Settings' Check for
+ * updates (src/main/update.ts): it takes a moment, says the line a real check
+ * says when it found new commits, and then removes itself, so a second press
+ * finds nothing followed. It says something else when it is asked for anything
+ * but `check`, or when anything of the app's LANES_* environment reached it.
+ */
+function seedFollowCheck(follow) {
+  mkdirSync(follow, { recursive: true })
+  const script = join(follow, 'follow.sh')
+  writeFileSync(
+    script,
+    `#!/bin/bash
+if env | grep -q '^LANES_'; then echo "the app's LANES_* reached the check"; exit 3; fi
+[ "$1" = check ] || { echo "asked for $1, not check"; exit 2; }
+sleep 1
+rm -f -- "$0"
+echo "Found 2 new commits on origin/main, and building them now. Lanes says Update ready when the build is done."
+`
+  )
+  chmodSync(script, 0o755)
 }
 
 function cleanup(w) {
@@ -362,11 +432,21 @@ async function runDriven(name) {
   }
   let run
   let log = ''
+  // The stand-in phone holds the fixture's thread for as long as it says,
+  // and goes with the run whatever happens.
+  const phone = entry.phone
+    ? spawn(
+        process.execPath,
+        [PHONE, w.vault, FIXTURE_SESSION, join(w.dir, 'agents.json'), String(entry.phone.turnAt ?? ''), String(entry.phone.endAt ?? '')],
+        { stdio: 'ignore' }
+      )
+    : null
   for (let i = 0; i < (entry.runs ?? 1); i++) {
     run = await runApp(envFor(w, extra), entry.timeout ?? 90)
     log += `--- run ${i + 1} ---\n${run.out}\n`
     if (run.timedOut) break
   }
+  phone?.kill('SIGTERM')
   mkdirSync(LOGS, { recursive: true })
   writeFileSync(join(LOGS, `${name}.log`), log)
   let res = run.timedOut ? { verdict: 'TIMEOUT', detail: `over ${entry.timeout ?? 90}s` } : verdictOf(run.out)

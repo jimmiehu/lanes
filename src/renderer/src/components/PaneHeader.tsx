@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { t } from '@shared/i18n'
 
 /**
  * The pane head, inside the measure: a kind label and where the thing lives,
@@ -21,8 +22,12 @@ export interface Fact {
    * lost exactly the part that tells it from its neighbours.
    */
   whole?: boolean
-  /** Something to do about it, said at the row's end: the Comments row's `go through`. */
-  action?: { label: string; run: () => void }
+  /**
+   * Something to do about it, said at the row's end: the Comments row's `go
+   * through`. One that throws something away asks first, under the facts, and
+   * the answer that keeps it is the one focused: esc keeps it too.
+   */
+  action?: { label: string; run: () => void; ask?: { question: string; yes: string } }
 }
 
 export interface LinkRow {
@@ -64,8 +69,17 @@ interface Props {
   onForward: () => void
   starred: boolean
   onToggleStar: () => void
+  /** False for what Lanes keeps no star or name of its own for — an artifact. */
+  starrable?: boolean
+  renamable?: boolean
   /** Pane B's ✕. Splitting moved to the top bar, so pane A has no action. */
   onAction: (() => void) | null
+  /**
+   * Threads only: Continue on phone — opens the thread to the Claude app on
+   * the phone, or, once it is, says so. Absent where it cannot be: a thread
+   * another process holds is on the phone through that one already.
+   */
+  phone?: { on: boolean; onClick: () => void } | null
   renaming: boolean
   onStartRename: () => void
   onRename: (next: string) => void
@@ -89,18 +103,50 @@ export function Caret({ dir }: { dir: 'back' | 'forward' }): React.JSX.Element {
   )
 }
 
+/**
+ * Continue on phone, as a sign in a thread's head and in its compact bar —
+ * the same place in both, before the star. Drawn filled while the thread is
+ * open to the phone; a click either way flips it.
+ */
+export function PhoneButton({ on, onClick, where = 'head' }: { on: boolean; onClick: () => void; where?: 'head' | 'bar' }): React.JSX.Element {
+  return (
+    <HeadButton
+      title={on ? t('On your phone too · click to turn it off') : t('Continue on your phone · opens this thread to the Claude app there')}
+      onClick={onClick}
+      marks={where === 'head' ? { 'data-head-phone': on ? 'on' : 'off' } : { 'data-bar-phone': on ? 'on' : 'off' }}
+    >
+      <svg
+        width="9"
+        height="13"
+        viewBox="0 0 9 13"
+        fill={on ? 'var(--ink)' : 'none'}
+        stroke={on ? 'var(--ink)' : 'var(--mute)'}
+        strokeWidth="1.15"
+        aria-hidden="true"
+      >
+        <rect x="0.6" y="0.6" width="7.8" height="11.8" rx="1.8" />
+        <path d="M3.4 10.1h2.2" strokeLinecap="round" stroke={on ? 'var(--sheet)' : 'var(--mute)'} />
+      </svg>
+    </HeadButton>
+  )
+}
+
 export function HeadButton({
   title,
   onClick,
+  marks,
   children
 }: {
   title: string
   onClick: () => void
+  /** `data-` attributes for the checks to find it by. */
+  marks?: Record<`data-${string}`, string>
   children: React.ReactNode
 }): React.JSX.Element {
   const [hov, setHov] = useState(false)
   return (
     <div
+      {...marks}
       onClick={(e) => {
         e.stopPropagation()
         onClick()
@@ -151,7 +197,7 @@ export default function PaneHeader(p: Props): React.JSX.Element {
               data-place={p.onMove ? 'move' : 'label'}
               onClick={p.onMove ?? undefined}
               className={p.onMove ? 'head-place' : undefined}
-              title={p.onMove ? 'Move this note' : undefined}
+              title={p.onMove ? t('Move this note') : undefined}
               style={{
                 font: '400 10.5px var(--sans)',
                 color: 'var(--mute)',
@@ -173,18 +219,21 @@ export default function PaneHeader(p: Props): React.JSX.Element {
           {/* The tab's own trail: a note followed out of by a link comes back
               this way, as a thread does. The compact bar carries the same two. */}
           {p.canBack ? (
-            <HeadButton title="Back · ⌘[" onClick={p.onBack}>
+            <HeadButton title={t('Back · ⌘[')} onClick={p.onBack}>
               <Caret dir="back" />
             </HeadButton>
           ) : null}
           {p.canForward ? (
-            <HeadButton title="Forward · ⌘]" onClick={p.onForward}>
+            <HeadButton title={t('Forward · ⌘]')} onClick={p.onForward}>
               <Caret dir="forward" />
             </HeadButton>
           ) : null}
+          {p.phone ? <PhoneButton {...p.phone} /> : null}
+          {p.starrable === false ? null : (
           <HeadButton
-            title={p.starred ? 'Unstar' : 'Star — keep it in the rail'}
+            title={p.starred ? t('Unstar') : t('Star — keep it in the rail')}
             onClick={p.onToggleStar}
+            marks={{ 'data-head-star': p.starred ? '1' : '0' }}
           >
             <svg
               width="12"
@@ -198,8 +247,9 @@ export default function PaneHeader(p: Props): React.JSX.Element {
               <path d="M7 2.1l1.5 3.06 3.38.49-2.44 2.38.57 3.36L7 9.8l-3.01 1.59.57-3.36L2.12 5.65l3.38-.49z" />
             </svg>
           </HeadButton>
+          )}
           {p.onAction ? (
-            <HeadButton title="Close this pane · ⌘\" onClick={p.onAction}>
+            <HeadButton title={t('Close this pane · ⌘\\')} onClick={p.onAction}>
               <svg
                 width="12"
                 height="12"
@@ -221,8 +271,8 @@ export default function PaneHeader(p: Props): React.JSX.Element {
           <TitleField key={p.titleEdit.id} {...p.titleEdit} />
         ) : (
           <div
-            onDoubleClick={p.onStartRename}
-            title="Double-click to rename"
+            onDoubleClick={p.renamable === false ? undefined : p.onStartRename}
+            title={p.renamable === false ? undefined : t('Double-click to rename')}
             style={{
               font: '600 21px var(--sans)',
               letterSpacing: '-.022em',
@@ -240,7 +290,7 @@ export default function PaneHeader(p: Props): React.JSX.Element {
           <div
             data-meta="1"
             onClick={p.onToggleDetails}
-            title="Details"
+            title={t('Details')}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -322,7 +372,7 @@ export interface TitleEdit {
  * `plaintext-only`: a title is one line of words, and pasting a formatted
  * heading into it must not bring the formatting — or its line breaks.
  */
-function TitleField(t: TitleEdit): React.JSX.Element {
+function TitleField(te: TitleEdit): React.JSX.Element {
   const el = React.useRef<HTMLDivElement | null>(null)
   // Written from outside only while it is not being typed in: a rename from
   // the tab, an undo in the body, a reload from disk. Overwriting it mid-word
@@ -330,8 +380,8 @@ function TitleField(t: TitleEdit): React.JSX.Element {
   React.useLayoutEffect(() => {
     const node = el.current
     if (!node || document.activeElement === node) return
-    if (node.textContent !== t.value) node.textContent = t.value
-  }, [t.value])
+    if (node.textContent !== te.value) node.textContent = te.value
+  }, [te.value])
   const text = (): string => (el.current?.textContent ?? '').replace(/\s+/g, ' ').trim()
   /*
    * Once per settled title. ↵ commits and then carries the caret into the
@@ -339,12 +389,12 @@ function TitleField(t: TitleEdit): React.JSX.Element {
    * and on an untitled note a commit is a rename: two of them racing each
    * other for one file.
    */
-  const settled = React.useRef(t.value.trim())
+  const settled = React.useRef(te.value.trim())
   React.useEffect(() => {
-    if (document.activeElement !== el.current) settled.current = t.value.trim()
-  }, [t.value])
-  const latest = React.useRef(t)
-  latest.current = t
+    if (document.activeElement !== el.current) settled.current = te.value.trim()
+  }, [te.value])
+  const latest = React.useRef(te)
+  latest.current = te
   const commit = (): void => {
     const now = text()
     if (now === settled.current) return
@@ -364,14 +414,14 @@ function TitleField(t: TitleEdit): React.JSX.Element {
         // field's words, and React lets go of the node before that runs — so a
         // title left by ⌘1–9 or ⌃⇥ read as empty and never named the note.
         if (node) el.current = node
-        t.fieldRef.current = node
+        te.fieldRef.current = node
       }}
       contentEditable="plaintext-only"
       suppressContentEditableWarning
       role="textbox"
-      aria-label="Title"
+      aria-label={t('Title')}
       data-note-title="1"
-      data-placeholder={t.placeholder}
+      data-placeholder={te.placeholder}
       spellCheck
       onInput={() => {
         const node = el.current
@@ -381,7 +431,7 @@ function TitleField(t: TitleEdit): React.JSX.Element {
         // Emptied, it must be EMPTY — the browser leaves a stray <br> behind,
         // and the placeholder only shows on a field with nothing in it.
         if (!(node.textContent ?? '').length && node.childNodes.length) node.replaceChildren()
-        t.onInput((node.textContent ?? '').replace(/\s+/g, ' '))
+        te.onInput((node.textContent ?? '').replace(/\s+/g, ' '))
       }}
       onKeyDown={(e) => {
         // Typing here is not a shortcut, for the same reason it is not in the
@@ -394,12 +444,12 @@ function TitleField(t: TitleEdit): React.JSX.Element {
         if (e.key === 'Enter' || (e.key === 'Tab' && !e.shiftKey && !e.altKey) || e.key === 'ArrowDown') {
           e.preventDefault()
           if (e.key === 'Enter') commit()
-          t.onDown()
+          te.onDown()
           return
         }
         if (e.key === 'Escape') {
           e.preventDefault()
-          if (t.onEscape) t.onEscape()
+          if (te.onEscape) te.onEscape()
           else el.current?.blur()
         }
       }}
@@ -507,6 +557,9 @@ export function DetailsPanel({
   label: string
   links: LinkRow[]
 }): React.JSX.Element {
+  // The fact whose action is asking first, if one is.
+  const [asking, setAsking] = useState<string | null>(null)
+  const ask = facts.find((f) => f.label === asking)?.action
   return (
     <div
       style={{
@@ -545,7 +598,7 @@ export function DetailsPanel({
                 ...(f.whole ? { lineHeight: '16px' } : {})
               }}
             >
-              {f.label}
+              {t(f.label)}
             </div>
             {f.whole ? (
               <div
@@ -588,10 +641,10 @@ export function DetailsPanel({
                   <div
                     data-fact-action={f.label}
                     className="note-copy"
-                    onClick={f.action.run}
+                    onClick={f.action.ask ? () => setAsking(f.label) : f.action.run}
                     style={{ flex: 'none', cursor: 'pointer', font: '400 11px var(--sans)' }}
                   >
-                    {f.action.label}
+                    {t(f.action.label)}
                   </div>
                 ) : null}
               </div>
@@ -628,6 +681,39 @@ export function DetailsPanel({
             )}
           </div>
         ))}
+        {ask?.ask ? (
+          <div
+            data-fact-ask={asking}
+            role="alertdialog"
+            aria-label={ask.ask.question}
+            className="cmt-ask fact-ask"
+            onKeyDown={(e) => {
+              // Its own keys: esc keeps what it asked about, and goes no further.
+              e.stopPropagation()
+              if (e.key === 'Escape') {
+                e.preventDefault()
+                setAsking(null)
+              }
+            }}
+          >
+            <span>{ask.ask.question}</span>
+            <span style={{ flex: 1 }} />
+            <button type="button" autoFocus data-fact-keep="1" onClick={() => setAsking(null)}>
+              {t('Keep')}
+            </button>
+            <button
+              type="button"
+              data-fact-yes="1"
+              className="cmt-discard"
+              onClick={() => {
+                setAsking(null)
+                ask.run()
+              }}
+            >
+              {ask.ask.yes}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {links.length ? (
@@ -682,7 +768,7 @@ function LinkRowView({ row }: { row: LinkRow }): React.JSX.Element {
           overflow: 'hidden'
         }}
       >
-        {row.kind}
+        {t(row.kind)}
       </div>
       <div
         style={{

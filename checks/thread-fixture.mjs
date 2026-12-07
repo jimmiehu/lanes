@@ -9,14 +9,15 @@
 // down instead, where the app looks for the threads of the vault it is given,
 // with the notes its links name.
 //
-// Writes only under the vault it is handed and that vault's directory in
-// ~/.claude/projects — both throwaway. Give the RESOLVED path (`/private/tmp`,
+// Writes only under the vault it is handed, a folder beside it
+// (`<vault>-outside`, for the files a thread links outside the vault) and that
+// vault's directory in ~/.claude/projects — all throwaway. Give the RESOLVED path (`/private/tmp`,
 // not `/tmp`): the app looks threads up by the path the vault really has.
 //
 //   node checks/thread-fixture.mjs /private/tmp/thread-vault
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 
 const vault = process.argv[2]
 if (!vault || !vault.startsWith('/private/tmp/')) {
@@ -24,8 +25,10 @@ if (!vault || !vault.startsWith('/private/tmp/')) {
   process.exit(1)
 }
 const sessions = join(homedir(), '.claude', 'projects', vault.replace(/[^a-zA-Z0-9]/g, '-'))
+const outside = `${vault}-outside`
 rmSync(sessions, { recursive: true, force: true })
 rmSync(vault, { recursive: true, force: true })
+rmSync(outside, { recursive: true, force: true })
 mkdirSync(join(vault, 'notes'), { recursive: true })
 mkdirSync(join(vault, 'files'), { recursive: true })
 mkdirSync(sessions, { recursive: true })
@@ -42,6 +45,20 @@ writeFileSync(join(vault, 'files', 'brief.txt'), 'Not a note: a file a link can 
 // sits in a project folder. A path to it is the vault's because its first
 // folder is one the vault's notes live in.
 writeFileSync(join(vault, 'notes', 'sheet.xlsx'), 'not really a spreadsheet\n')
+// A file whose name has spaces and a pair of parentheses, as a download's does.
+writeFileSync(join(vault, 'files', 'Expense form (1).xlsx'), 'not really a spreadsheet either\n')
+
+// Outside the vault: a letter Claude made, as a PDF and a Word file, in a
+// folder of the Dropbox beside the vault — spaces and an umlaut in its name —
+// and a markdown file there that is no note of the vault's.
+const LETTER = 'Kündigung Gartenparzelle 12 2026-12-02'
+mkdirSync(join(outside, 'Verein'), { recursive: true })
+writeFileSync(join(outside, 'Verein', `${LETTER}.pdf`), '%PDF-1.4 not really a letter\n')
+writeFileSync(join(outside, 'Verein', `${LETTER}.docx`), 'not really a letter either\n')
+writeFileSync(join(outside, 'bed plan.md'), '# Bed plan\n\nA markdown file outside the vault.\n')
+const out = (rel) => encodeURI(join(outside, rel))
+/** The same folder, from the vault's: up one and over. */
+const over = `../${basename(outside)}`
 
 const SESSION = '5eed0000-0000-4000-8000-00000000f17e'
 const prose = (n, word) =>
@@ -75,6 +92,14 @@ const turns = [
       // How Claude lists the files it wrote when it has named their folder
       // already: bare names, no folder in them.
       'Files are in notes:\n- gamma-note.md\n- twice-named.md\n- nowhere-at-all.md',
+      // A document made outside the vault, linked the ways Claude links one:
+      // by its whole path, percent-encoded; as a `file://` address; from the
+      // vault's folder, up and over; in angle brackets with its spaces as they
+      // are. And one that is not there.
+      `The letter is ready: [${LETTER}.pdf](${out(`Verein/${LETTER}.pdf`)}), ` +
+        `[the Word file](file://${out(`Verein/${LETTER}.docx`)}), [its folder](${over}/Verein/), ` +
+        `[Expense form (1).xlsx](files/Expense%20form%20(1).xlsx), [the bed plan](<${over}/bed plan.md>), ` +
+        `\`${over}/Verein/${LETTER}.pdf\`, and [the old letter](${out('Verein/gone.pdf')}).`,
       'Paired paragraph one sits on its own.',
       'Paired paragraph two comes after a blank line.',
       // And a file that is not a note, by its path — on the last line, where

@@ -3,6 +3,7 @@
  * `node --experimental-strip-types` has to resolve them for the checks.
  */
 import { EMBED_LINE, parseNote } from './doc.ts'
+import { tn } from './i18n.ts'
 import { blockRuns, classify, inlineTokens, shownText, type BlockRun, type Tok } from './mdLive.ts'
 
 /**
@@ -161,7 +162,7 @@ function read(body: string): NoteComment[] {
 }
 
 /** `1 comment`, `3 comments` — the words the meta line and the palette say it in. */
-export const commentsSaid = (n: number): string => `${n} comment${n === 1 ? '' : 's'}`
+export const commentsSaid = (n: number): string => tn(n, '{n} comment', '{n} comments')
 
 /* ---------- writing them ---------- */
 

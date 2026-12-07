@@ -1,4 +1,5 @@
 import type { HighlightId, ThemeId, ResolvedTheme } from '@shared/types'
+import { k } from '@shared/i18n'
 
 /**
  * The whole theme switch: one attribute on the root. No component knows which
@@ -42,7 +43,8 @@ export function onSystemThemeChange(fn: (next: ResolvedTheme) => void): () => vo
 }
 
 export const TEXT_STEPS = [0.92, 1, 1.12, 1.26]
-export const TEXT_LABELS = ['Small', 'Default', 'Large', 'Larger']
+/** Each step's name, translated where it is shown. */
+export const TEXT_LABELS = [k('Small'), k('Default'), k('Large'), k('Larger')]
 
 /** The next step in `dir`, from whichever step the current scale is nearest. */
 export function stepText(current: number, dir: number): number {

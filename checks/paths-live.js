@@ -17,9 +17,8 @@
   const rowsBy = (role) => [...pane(0).querySelectorAll(`[data-msg-role="${role}"]`)]
   const click = (el) => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   const actionIn = (row, label) =>
-    [...row.querySelectorAll('.msg-action')].find(
-      (d) => d.textContent.trim().toLowerCase() === label
-    )
+    // The row is signs now, each named by `data-act` (ActIcon.tsx).
+    row.querySelector(`.msg-action[data-act="${label}"]`)
   const seams = () => [...pane(0).querySelectorAll('[data-seam]')]
   // Every path on the seam EXCEPT the one being read. The seam lists them all
   // now, the active one marked, so "the other paths" is a filter rather than a

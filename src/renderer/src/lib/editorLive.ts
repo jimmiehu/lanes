@@ -50,6 +50,8 @@ import {
   writeChanges,
   type CommentTarget
 } from '../../../shared/comments'
+import { t } from '../../../shared/i18n'
+import { linkText, shortestTarget } from './noteLink'
 
 /**
  * THE LIVE LAYER — what turns a CodeMirror document into a note you write in.
@@ -442,7 +444,7 @@ class Box extends WidgetType {
     const box = document.createElement('span')
     box.className = 'cm-md-task'
     box.dataset.done = this.done ? '1' : '0'
-    box.title = this.done ? 'Mark not done' : 'Mark done'
+    box.title = this.done ? t('Mark not done') : t('Mark done')
     box.setAttribute('role', 'checkbox')
     box.setAttribute('aria-checked', this.done ? 'true' : 'false')
     wrap.appendChild(box)
@@ -525,7 +527,7 @@ class Hint extends WidgetType {
   toDOM(): HTMLElement {
     const el = document.createElement('span')
     el.className = 'cm-md-hint'
-    el.textContent = 'Start writing…'
+    el.textContent = t('Start writing…')
     el.setAttribute('aria-hidden', 'true')
     return el
   }
@@ -1065,8 +1067,16 @@ export interface Hooks {
   /**
    * A markdown link, ⌘-clicked: the web's to the browser, a path to the note
    * or the file it names — which the pane, not the editor, knows how to reach.
+   * `e` is the click, for a menu that opens where it was.
    */
-  href: (href: string) => void
+  href: (href: string, e: MouseEvent) => void
+  /**
+   * A right-click on a link: the menu the same link takes in READ — a note's
+   * for a `[[wikilink]]` or a vault path, a note's or a file's for a markdown
+   * link. Answers whether a menu is opening; one that is not leaves the
+   * right-click alone.
+   */
+  menu?: (e: MouseEvent, link: { wiki: string } | { href: string }) => boolean
   /** Notes whose title or path match — what `[[` offers. The palette's own search. */
   notes: (query: string) => Promise<{ path: string; title: string; folder: string }[]>
   /** Where a link would land — to write the shortest link that lands there. */
@@ -2965,13 +2975,7 @@ function linkSource(hooks: Hooks) {
      * rather than a folder path in the middle of the sentence. The alias keeps
      * READ showing the title, not the filename.
      */
-    const targets = await Promise.all(
-      refs.map(async (r) => {
-        const full = r.path.replace(/\.md$/, '')
-        const bare = full.split('/').pop() ?? full
-        return (await hooks.resolve(bare).catch(() => null)) === r.path ? bare : full
-      })
-    )
+    const targets = await Promise.all(refs.map((r) => shortestTarget(r.path, hooks.resolve)))
     if (ctx.aborted) return null
     const insert = (target: string) => (view: EditorView, _c: Completion, from: number, to: number) => {
       const closed = view.state.sliceDoc(to, to + 2) === ']]'
@@ -2984,13 +2988,13 @@ function linkSource(hooks: Hooks) {
     const options: Completion[] = refs.map((r, i) => ({
       label: r.title,
       detail: r.folder === '.' ? '' : r.folder,
-      apply: insert(targets[i] === r.title ? targets[i] : `${targets[i]}|${r.title}`)
+      apply: insert(linkText(targets[i], r.title))
     }))
     // A name nothing has yet is still a link worth writing: it lands once a
     // note by that name exists — ⌘-click it to make one.
     const name = q.trim()
     if (!refs.some((r) => r.title.toLowerCase() === name.toLowerCase())) {
-      options.push({ label: name, detail: 'new note', apply: insert(name), boost: -99 })
+      options.push({ label: name, detail: t('new note'), apply: insert(name), boost: -99 })
     }
     return {
       from: typed.from + 2,
@@ -3067,9 +3071,20 @@ function pointer(hooks: Hooks): Extension {
       const link = el.closest('[data-href]') as HTMLElement | null
       if (link?.dataset.href) {
         e.preventDefault()
-        hooks.href(link.dataset.href)
+        hooks.href(link.dataset.href, e)
         return true
       }
+      return false
+    },
+    // The menu a link takes in READ, here too: what you can do with a link
+    // does not change with whether you are writing around it.
+    contextmenu(e) {
+      const el = e.target as HTMLElement | null
+      if (!el?.closest || !hooks.menu) return false
+      const wiki = el.closest('[data-wiki]') as HTMLElement | null
+      if (wiki) return hooks.menu(e, { wiki: wiki.dataset.wiki || wiki.textContent || '' })
+      const link = el.closest('[data-href]') as HTMLElement | null
+      if (link?.dataset.href) return hooks.menu(e, { href: link.dataset.href })
       return false
     }
   })
@@ -3251,7 +3266,7 @@ export function liveMarkdown(hooks: Hooks): Extension {
     // of notes cut off at the pane's edge is a list you cannot choose from.
     tooltips({ parent: document.body }),
     EditorView.lineWrapping,
-    EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', 'aria-label': 'Note' })
+    EditorView.contentAttributes.of({ spellcheck: 'true', autocorrect: 'on', 'aria-label': t('Note') })
   ]
 }
 

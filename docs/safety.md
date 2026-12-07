@@ -120,14 +120,27 @@ enough to read:
 
 - `https:`, `http:` and `mailto:` go to the browser or the mail app;
 - `file:`, with any number of slashes, is a place on this Mac: a note in the
-  vault opens as a note, in Lanes; anything else is shown in the Finder if it
-  is there, and never opened;
+  vault opens as a note, in Lanes, and an `.html` page in it as an artifact;
+  anything else is shown in the Finder if it is there, and never opened;
 - anything else — `javascript:`, a settings pane's `x-apple-…:` scheme, an
   app's own scheme — is refused, and nothing opens.
 
 The window itself cannot be navigated away from its own page, opens no second
 window, and is granted no permission but writing to the clipboard, which the
-copy buttons need. A path in backticks offers *Open* only for documents and
+copy buttons need. An artifact's page is held tighter still: sandboxed in a
+frame of its own process, granted nothing, able to go only to another artifact
+of the vault or open one of its notes beside it, and reaching nothing beyond
+the vault unless you say so (see
+[Artifacts](artifacts.md#the-sandbox)). It can hand words to its thread's
+composer, only just after you press something on it: they wait there as a
+chip marked as the page's, shown whole, and go only when you press ↵ (see
+[From the page itself](artifacts.md#sending-them-to-claude)). And it can ask
+for something done, on the same press: Lanes writes the page's intent down,
+one line in that page's own action log in `.lanes/actions/`, and does none
+of it (see [Acting from the page](artifacts.md#acting-from-the-page)). Once
+you touched it, it can keep its own place — up to 64 KiB of JSON in
+`.lanes/artifact-state/`, read back by that page alone and sent nowhere (see
+[What a page keeps](artifacts.md#what-a-page-keeps)). A path in backticks offers *Open* only for documents and
 media — anything else, an app or an installer or a script, is shown in the
 Finder or opened as text, never run (see
 [A path written in backticks](threads.md#a-path-written-in-backticks)). How
@@ -143,8 +156,19 @@ mode, and your answers.
 
 **Lanes makes no network calls of its own.** There is no account, no
 telemetry, no update check and no crash reporter; `checks/no-network.mjs`
-scans the source for network modules and APIs and holds the page's content
-security policy to its line. **The CLI Lanes drives does** — to Anthropic,
+scans the source for network modules and APIs, holds the page's content
+security policy to its line, and holds main's fence around the session to
+being there: a request for the web from any page goes only where
+`fenceAllows` says.
+
+**An artifact's page reaches nothing, unless you say so.** With Settings →
+Safety → *Let artifacts load from the web* off — as on a new install — a page
+in your vault drawn as an artifact loads only what is beside it in the vault,
+and its policy and main's fence stop everything else, counting what they
+stopped under its head. On, its own page may ask `https:` for fonts, scripts
+and data: those requests are the page's, made from your Mac to the sites it
+names, without a referrer — and Lanes still sends nothing of its own. See
+[Artifacts](artifacts.md#the-switch). **The CLI Lanes drives does** — to Anthropic,
 under your own account and terms: everything you send in a thread, and every
 file Claude reads to answer it.
 
@@ -164,12 +188,14 @@ Three things Lanes asks of the CLI on its own, each worth knowing:
 Two things Lanes does on this Mac that reach past the vault, on your click
 only:
 
-- **The right-click menu on a path** may look up paths outside the vault —
-  under `/` or your home folder when the path says so, and, for a path
-  written with its head left out (`…/x`), in the folders the vault sits in up
-  to your home folder — and, when none of that finds it, may run a Spotlight
-  query (`mdfind`) for that file name under your home folder. It reads
-  metadata, never contents, and sends nothing anywhere.
+- **The right-click menu on a path, and a click on a link to a file,** may
+  look up paths outside the vault — under `/` or your home folder when the
+  path says so, folders up from the vault for `../x`, and, for a path written
+  with its head left out (`…/x`) or a path with folders in it the vault does
+  not have, in the folders the vault sits in up to your home folder — and,
+  when none of that finds it, may run a Spotlight query (`mdfind`) for that
+  file name under your home folder. It reads metadata, never contents, and
+  sends nothing anywhere.
 - **Show in Finder** and **Open** hand a file to the Finder or to its own app,
   under the rules above.
 
@@ -177,7 +203,11 @@ only:
 `.claude/skills/`, and the CLI's transcripts for that folder,
 `~/.claude/projects/<the folder's path, dashed>/*.jsonl` — every session ever
 run there, including ones started from a terminal. It writes notes in the
-vault; a forked thread as a new transcript beside the others; a deleted skill
+vault; your comments on artifacts in the vault's `.lanes/comments/`; what an
+artifact's page asks done, in its action log in the vault's `.lanes/actions/`,
+whose reader's status file beside it it reads; what an artifact's page keeps,
+in the vault's `.lanes/artifact-state/`; a forked
+thread as a new transcript beside the others; a deleted skill
 to the vault's `.trash/skills/`; a trashed note or path to the system Trash,
 never deleted outright. Its own state lives in
 `~/Library/Application Support/Lanes/` — `lanes-state.json` (tabs, stars,

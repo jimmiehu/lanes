@@ -1,3 +1,4 @@
+import { k, t } from './i18n.ts'
 import type { Schedule } from './types'
 
 /**
@@ -87,7 +88,7 @@ export function dueSlot(s: Schedule | null | undefined, ran: string | null | und
   return key === ran ? null : key
 }
 
-const NAMES = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
+const NAMES = [k('SUN'), k('MON'), k('TUE'), k('WED'), k('THU'), k('FRI'), k('SAT')]
 
 /** `WEEKDAYS 06:00`, `MON 08:40`, `DAILY 07:00` — the schedule in the voice a row labels in. */
 export function describe(s: Schedule | null | undefined): string {
@@ -96,11 +97,11 @@ export function describe(s: Schedule | null | undefined): string {
   const set = days.join(',')
   const when =
     days.length === 7
-      ? 'DAILY'
+      ? t('DAILY')
       : set === '1,2,3,4,5'
-        ? 'WEEKDAYS'
+        ? t('WEEKDAYS')
         : set === '6,0'
-          ? 'WEEKENDS'
-          : days.map((d) => NAMES[d]).join(' ')
+          ? t('WEEKENDS')
+          : days.map((d) => t(NAMES[d])).join(' ')
   return `${when} ${s.time}`
 }

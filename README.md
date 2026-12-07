@@ -59,30 +59,98 @@ instead.
 
 Optional, and off until you turn it on: `npm run follow -- on <branch>` adds a
 git hook that builds each new commit of that branch in a clone outside your
-checkout, and Lanes then says **Update ready** at the foot of its rail —
+checkout, and Lanes then says **Update ready** in its status bar —
 *Restart now*, or it goes in when you quit, if it is known to be newer than
-the app. The clone is read from your own repository on disk, but its `npm ci`
+the app. Quitting with one ready, a small panel says *Installing the update*
+until Lanes closes, and the next launch says *Updated* in the status bar, or
+why it did not go in. The clone is read from your own repository on disk, but its `npm ci`
 downloads packages as any `npm ci` does. `npm run follow -- off` turns it off
 and removes all it made; `build/follow.sh` has the rest.
 
+## Updating
+
+Each version is a [release on GitHub](https://github.com/jimmiehu/lanes/releases),
+with what it brings from [CHANGELOG.md](CHANGELOG.md). To hear of the next one,
+*Watch* the repository and choose *Custom → Releases*: Lanes never asks on its
+own.
+
+To take it, from your clone:
+
+```sh
+git pull
+npm ci
+npm run install-app
+```
+
+With `npm run follow -- on main` turned on, `git pull` is all of it: the pull
+moves `main`, follow builds it in its own clone (running `npm ci` there when
+`package-lock.json` changed), and Lanes says **Update ready**.
+
+Or from inside Lanes: Settings (⌘,) → **Check for updates**. With follow on,
+it fetches `origin/main` into follow's own clone — your checkout is left as it
+is — and when there is something newer it builds it and says how many commits
+it found; a minute or two later the status bar says **Update ready**, and
+*Restart now* installs it. It is one of two things Lanes starts that reach the
+network, and only when you press it; the other is reading aloud in
+ElevenLabs' voices, off unless you switch it on.
+
 ## First run
 
-Before it opens a window, Lanes asks which folder to work in — **Choose a
-folder…**, **Use the sample**, or **Quit** — and says "No account, no cloud,
-no tracking. Your notes stay in your folder." That is the whole arrangement.
-If the folder it had is gone, it asks again, by name.
+Before it opens a window, Lanes opens **setup**: a window of eight short
+screens that says "No account, no cloud, no tracking. Your notes stay in your
+folder." and writes nothing until its last screen, where it lists exactly what
+it will write. Quit, or closing the window, writes nothing and quits.
 
-- **Choose a folder…** takes any folder of markdown notes, or a new one made
-  in the picker. Every Claude Code session run in that folder shows up as a
-  thread, terminal ones included, for as long as Claude Code keeps its
-  transcript under `~/.claude/projects/`: Lanes reads those transcripts.
-- **Use the sample** asks where to put it, and copies a small invented vault
-  that ships with the app (`fixtures/sample-vault` here) into a new folder
-  there called `Lanes Sample`: about thirty notes — a garden, a kitchen, some
-  reading, five daily notes — with Ada Lovelace and Grace Hopper as its
-  people. It brings two lanes, Garden and Kitchen, and keeps `inbox/` read
-  only, unless you already have lanes or read-only folders of your own. Its
-  *Start here* note is the guide.
+1. **Welcome.** The language (System, English or Deutsch). *Try the sample
+   instead* skips the rest for the sample vault (below).
+2. **Claude Code.** Lanes asks the CLI whether it is installed and signed in,
+   and if not shows the one command to run, with Copy and *Check again*.
+   Lanes keeps no account or key of its own. Here too: how much Claude may do
+   without asking — Guarded (the default), Standard or Autonomous; see below.
+3. **Folder.** Any folder of markdown notes, or a new one made in the picker.
+   Every Claude Code session run in that folder shows up as a thread, terminal
+   ones included, for as long as Claude Code keeps its transcript under
+   `~/.claude/projects/`: Lanes reads those transcripts.
+4. **Structure.** An empty folder is offered a few folders to start with —
+   `inbox/`, `projects/`, `daily/`, `people/`, `_templates/` (in German
+   `Eingang/`, `Projekte/`, `Tagesnotizen/`, `Personen/`) — each one renamed
+   or left out, and up to three things you are working on, each a folder under
+   `projects/` and a lane. A folder with notes keeps its layout: nothing is
+   moved, and its top-level folders can be ticked to become lanes.
+5. **About you.** Your name, what you do, what you will use Lanes for, how
+   you like answers and in which language. It becomes `about-me.md`, which
+   `CLAUDE.md` imports, so every thread starts knowing it.
+6. **Skills.** Six to start with, ticked for what you said you do:
+   `get-to-know-me` (an interview that adds to `about-me.md`), `daily-note`,
+   `inbox-sort`, `weekly-review`, `meeting-notes` and `make-page`. Each is a
+   `.claude/skills/<name>/SKILL.md` that names your folders, and each can be
+   changed in Settings → Skills.
+7. **Look.** Light, dark or auto, the highlight colour, the text size, and
+   **Lanes UI**: one look for every HTML page Claude writes, copied into `ui/`
+   from the app (nothing is downloaded).
+8. **Ready.** The list: each file marked new, or *a section added* for a
+   `CLAUDE.md` you already have. Setup never writes over a file. In
+   `CLAUDE.md` it writes only between its own two marker lines, so running it
+   again replaces its section and leaves your words alone.
+
+Lanes then opens on *Start here* (a note on what is where), with
+`/get-to-know-me` waiting, unsent, in a new thread.
+
+**Use the sample** asks where to put it, and copies a small invented vault
+that ships with the app (`fixtures/sample-vault` here) into a new folder
+there called `Lanes Sample`: about thirty notes — a garden, a kitchen, some
+reading, five daily notes — with Ada Lovelace and Grace Hopper as its
+people. It brings two lanes, Garden and Kitchen, and keeps `inbox/` read
+only, unless you already have lanes or read-only folders of your own. Its
+*Start here* note is the guide.
+
+If the folder Lanes had is gone, it does not set up again: it asks for the
+folder by name — **Choose a folder…**, **Use the sample**, or **Quit**.
+
+**Set up again** at any time: *Set Up This Folder…* in the Lanes menu, or
+Settings (⌘,) → **Notes & lanes** → *Set up…*. The same screens, without the
+folder one, on the folder Lanes has; nothing is moved or written over, and the
+window reloads on what it wrote.
 
 Lanes works on one folder at a time. To change it: Settings (⌘,) → **Notes &
 lanes** → *Change…*; Lanes relaunches on the new folder, and asks first if a
@@ -118,13 +186,33 @@ makes a new thread or note; **⌘N** makes a note; **⌘T** opens a tab in the p
 you are in; **⌘E** switches a note between reading and writing; **⌘F** finds
 in the pane. The rest are in [docs/keys.md](docs/keys.md).
 
+**Read aloud.** The play button in a note's bar, or on any message of a thread,
+reads it in the Mac's own voices — a German note in a German voice — with the
+status bar as its player; ⌥⌘R pauses and goes on
+([docs/notes.md](docs/notes.md#reading-a-note-aloud)).
+
+**On your iPhone.** Settings → iPhone lets Lanes on your iPhone in: a
+remote for this Mac over Tailscale, which lists your threads, reads them,
+talks into them by voice and reads the answers aloud, says yes to a question
+and leaves voice notes in your inbox. Every thread still runs here. Pair by
+scanning the code Settings shows ([docs/settings.md](docs/settings.md#iphone);
+the app is in `ios/`).
+
+**English or German.** Lanes speaks German when the Mac lists German before
+English, and English otherwise; **Language** in the panel ⌘, opens picks one for good, and
+the window switches at once. Your notes and what Claude writes are not translated, and
+Claude answers in the language you write in.
+
 ## Two ideas
 
 **The panes have roles.** Threads always open on the left, notes always on the
-right. Nothing has to be aimed, and the two kinds can never swap places under
-you: where something opens follows what it is, not which pane had focus. A
-link to a note in one of Claude's replies opens the note on the right and
-leaves the thread where it was. That is one rule — `paneFor` in
+right — and so do artifacts, the `.html` pages Claude writes in your vault,
+drawn by their own page (the ones you come back to are kept in the Pages bar,
+⌥6, [docs/artifacts.md](docs/artifacts.md#the-pages-bar)), and the graph of your notes and the links between
+them (⌥5, [docs/graph.md](docs/graph.md)). Nothing has to be aimed, and the kinds can never swap
+places under you: where something opens follows what it is, not which pane had
+focus. A link to a note in one of Claude's replies opens the note on the right
+and leaves the thread where it was. That is one rule — `paneFor` in
 `src/renderer/src/state/pane.ts` — and every open goes through it.
 
 **One document engine.** Threads and notes are drawn by the same markdown
@@ -138,8 +226,8 @@ surface that takes iA Writer as its reference.
 ## What it is, what it isn't, what it depends on
 
 - **Is:** a Mac app for working with Claude Code over a folder of markdown
-  notes. Threads on the left, notes on the right. Local, quiet,
-  keyboard-first.
+  notes. Threads on the left, notes — and the pages Claude writes — on the
+  right. Local, quiet, keyboard-first.
 - **Isn't:** a Claude client with its own account or API key; a sync service;
   an Obsidian replacement or plugin host; cross-platform; a team tool.
 - **Depends on:** Claude Code installed and signed in. What you send to Claude
@@ -147,8 +235,19 @@ surface that takes iA Writer as its reference.
   reads Claude Code's session files, an internal format that can change; this
   README says which version it was tested with.
 
-Lanes itself makes no network calls. Two things reach further than what you
-type, and [PRIVACY.md](PRIVACY.md) has both, with the rest of what Lanes sends
+Lanes itself makes no network calls, but for the ones you ask for: *Check for
+updates* in Settings, a `git fetch` of your branch's upstream; and, if you
+switch Settings → Interface → Read aloud to ElevenLabs and give it your API
+key, each line being read, handed to `curl` for ElevenLabs to say in one of
+its voices; and, if you switch on Settings → iPhone, a program of its own that
+listens on this Mac's Tailscale address for your paired iPhone and nothing
+else. An artifact — an
+`.html` page in your vault, drawn on the right in a sandboxed frame — reaches
+nothing either: its page is served from the vault by Lanes, and may load from the web only if you
+switch on *Let artifacts load from the web* in Settings → Safety, when the
+requests are the page's own, over `https:`, and Lanes still sends nothing of
+its own ([docs/artifacts.md](docs/artifacts.md)). Two things reach further
+than what you type, and [PRIVACY.md](PRIVACY.md) has both, with the rest of what Lanes sends
 through the CLI: naming a thread the CLI has not named sends the first 600
 characters of its opening message and of Claude's first reply to Haiku,
 through the same CLI, with the file, shell and web tools denied and from
@@ -158,8 +257,8 @@ home folder — on your click, metadata only. That menu's *Open* opens folders,
 documents and media, and a script as text; anything else is only shown in the
 Finder. Token-shaped strings in tool rows are masked on screen while a turn
 streams in, and nowhere else. Links leave through one door — web and mail
-links to your browser or mail app, a `file:` link to a vault note or the
-Finder, anything else refused.
+links to your browser or mail app, a `file:` link to a vault note, a vault
+artifact or the Finder, anything else refused.
 The window cannot navigate away, the renderer is sandboxed, and every
 `LANES_*` switch but `LANES_CLAUDE` works only in a development build. More in
 [docs/safety.md](docs/safety.md).
@@ -173,16 +272,19 @@ all that following made ([PRIVACY.md](PRIVACY.md) has the list).
 
 ## Status
 
-**Early, source-only, v0.1.0.** No signed build to download: you build it
-yourself, and it is not notarised. No update check: Lanes asks no server for a
-newer version. The one update it offers is a build of your own checkout, and
-only while `npm run follow` is on. Mac only, one vault at a time, the Claude
+**Early, source-only, v0.2.0.** No signed build to download: you build it
+yourself, and it is not notarised. Lanes asks no server for a newer version on
+its own: the one update it offers is a build made on your Mac, of your own
+checkout or, when you press *Check for updates*, of what your branch's upstream
+has, and only while `npm run follow` is on. Mac only, one vault at a time, the Claude
 Code CLI and nothing else. What is missing or cut is in
 [docs/known-gaps.md](docs/known-gaps.md).
 
 ## Docs
 
 - [docs/notes.md](docs/notes.md) — READ and WRITE, the editor, comments
+- [docs/artifacts.md](docs/artifacts.md) — the `.html` pages Claude writes, drawn on the right, and comments on them
+- [docs/graph.md](docs/graph.md) — the vault as a graph of its notes and links, on the right: its keystones, its islands, and a panel to read it by
 - [docs/threads.md](docs/threads.md) — threads, panes and tabs
 - [docs/keys.md](docs/keys.md) — the keyboard, in full
 - [docs/search.md](docs/search.md) — ⌘K, ⌘F, and what counts as a match

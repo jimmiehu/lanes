@@ -233,6 +233,58 @@ if (built) {
     is((await onDisk()) === null, 'and nothing is written', await onDisk())
   }
 
+  /* ---------- a first run: the setup window, not the question ---------- */
+  {
+    const mine = await folder('Set Up Here')
+    let asked = 0
+    const { M, ui, onDisk } = await mainOver(undefined)
+    const went = await M.ensureVault(async () => {
+      asked++
+      return mine
+    })
+    is(went === true && asked === 1, 'no folder at all: the setup window is opened, once, and launch goes on', j([went, asked]))
+    is(ui.boxes.length === 0 && ui.opens.length === 0, 'and the folder question is not asked beside it', j([ui.boxes.length, ui.opens.length]))
+    same(M.VAULT, mine, 'the folder setup chose is the folder')
+    is((await onDisk()) === null || !JSON.parse(await onDisk()).vault || JSON.parse(await onDisk()).vault === mine, 'and nothing else is written for it here', await onDisk())
+  }
+  {
+    const { M, ui, onDisk } = await mainOver(undefined)
+    const went = await M.ensureVault(async () => null)
+    is(went === false, 'setup quit or closed: launch does not go on', j(went))
+    same(ui.did, ['quit'], 'and the app quits')
+    is((await onDisk()) === null, 'writing nothing', await onDisk())
+  }
+  {
+    const gone = join(work, 'Gone Again')
+    let asked = 0
+    const { M, ui } = await mainOver({ vault: gone }, { answers: [2] })
+    await M.ensureVault(async () => {
+      asked++
+      return null
+    })
+    is(asked === 0 && ui.boxes.length === 1, 'a folder that is gone is asked for again, not set up again', j([asked, ui.boxes.length]))
+  }
+  {
+    const there = await folder('Already There')
+    let asked = 0
+    const { M } = await mainOver({ vault: there })
+    const went = await M.ensureVault(async () => {
+      asked++
+      return null
+    })
+    is(went === true && asked === 0, 'a folder that is there: no setup', j([went, asked]))
+  }
+  {
+    const env = await folder('Env Vault 2')
+    let asked = 0
+    const { M } = await mainOver(undefined, { env })
+    await M.ensureVault(async () => {
+      asked++
+      return null
+    })
+    is(asked === 0, 'a driven run (LANES_VAULT) is not set up unless it asks for it (LANES_SETUP)', j(asked))
+  }
+
   /* ---------- Settings' Change… ---------- */
   {
     const before = await folder('Before')

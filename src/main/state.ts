@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DEFAULT_FLAGS, type AppState, type Flags } from '../shared/types'
+import { DEFAULT_GRAPH_VIEW, graphViewIn } from '../shared/graph'
+import { fullIn } from '../shared/artifacts'
 
 /**
  * App metadata — lane overrides, pins, order, per-thread controls. Lives in
@@ -29,6 +31,17 @@ export const DEFAULT_STATE: AppState = {
   theme: 'auto',
   accent: 'cobalt',
   highlight: 'yellow',
+  // The Mac's own language, when Lanes speaks it, until someone picks one.
+  language: 'system',
+  // Read aloud: the best voice of each language, at the voice's own pace.
+  speechVoices: {},
+  speechRate: 1,
+  // The Mac's voices until ElevenLabs is switched on, with a key, by hand.
+  speechEngine: 'mac',
+  elevenVoices: {},
+  elevenModel: 'eleven_multilingual_v2',
+  // Nothing listens for a phone until Settings → iPhone is switched on.
+  phoneLink: { on: false, port: 7861, rule: '', notesInto: '' },
   threadSettings: {},
   // A new install asks before every write and command. A state file that says
   // otherwise keeps what it says: the loader spreads it over these.
@@ -59,6 +72,11 @@ export const DEFAULT_STATE: AppState = {
   measure: 620,
   composerH: 28,
   splitRatio: 0.5,
+  graphView: DEFAULT_GRAPH_VIEW,
+  // The head and the line under it, as an artifact first opened with them.
+  fullArtifacts: [],
+  homeArtifact: null,
+  pagesStrip: false,
   tabs: [[], []],
   activeTab: [0, 0],
   split: false,
@@ -118,8 +136,15 @@ export async function loadState(): Promise<AppState> {
         ...saved.flags,
         schedules: typeof schedules === 'boolean' ? schedules : scheduledAlready(saved.prompts)
       },
-      notesSort: saved.notesSort ?? 'recent'
+      notesSort: saved.notesSort ?? 'recent',
+      // Read field by field: a hand-edited file with one wrong value keeps the rest.
+      graphView: graphViewIn(saved.graphView),
+      // A path or nothing: a file edited by hand to say anything else has no home.
+      homeArtifact: typeof saved.homeArtifact === 'string' ? saved.homeArtifact : null,
+      fullArtifacts: fullIn(saved)
     }
+    // The one switch every artifact shared, before each page kept its own.
+    delete (cache as Partial<AppState> & { artifactFull?: unknown }).artifactFull
   } catch {
     schedulesSaid = false
     cache = { ...DEFAULT_STATE }

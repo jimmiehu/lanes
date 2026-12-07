@@ -12,21 +12,49 @@
  */
 
 /**
- * Code that names a file or a folder: no spaces, no `=` (an assignment —
+ * Code that names a file or a folder: no `=` (an assignment —
  * `TZ=Europe/Vienna`), no scheme, and either a slash in it or a file's
  * extension at its end. `beanpole` and `SOWING_PERIOD` are words;
  * `sow_check.py`, `inbox/` and `…/Allotment/Scripts` are paths.
  * `sow_check.py.bak-2026-09-14` is a backup's name and a file's too, so a
  * dotted part anywhere after the first character counts.
+ *
+ * Spaces only where a path has them (see `spacedPath`): a command and its
+ * arguments, `water.py --all`, are not one. A LINK's address is a path because
+ * it was written as one, so there a space is only part of a name:
+ * `[the form](MyFinance-Expense-Form%20(1).xlsx)`.
  */
-export function looksLikePath(text: string): boolean {
+export function looksLikePath(text: string, link = false): boolean {
   const t = text.trim()
-  if (!t || t.length > 400 || /\s|=|^[a-z][a-z0-9+.-]*:/i.test(t)) return false
+  if (!t || t.length > 400 || /=|^[a-z][a-z0-9+.-]*:/i.test(t)) return false
   if (/[<>|*?"]/.test(t) || /^[\d.]+$/.test(t)) return false
+  if (/\s/.test(t) && (link ? /[\t\n\r]/.test(t) : !spacedPath(t))) return false
   // A written-out truncation — `seed-catalogue.vol12….pdf` — names no one file.
   if (/.…/.test(t.replace(/^(?:…|\.\.\.)\//, ''))) return false
   if (t.includes('/')) return /[\p{L}\p{N}_]/u.test(t)
   return /^[^.].*\.[\p{L}\p{N}][\p{L}\p{N}_-]{0,15}$/u.test(t)
+}
+
+/**
+ * A PATH WITH SPACES IN ITS NAMES — a document's, as a person names it:
+ * `~/Dropbox/Verein/Kündigung Gartenparzelle 12 2026-12-02.pdf`.
+ *
+ * Claude writes those paths too, in a link to the document it made, and a path
+ * with a space in it was taken for words: a right-click found nothing, and said
+ * it was nowhere on this Mac. A path, still, and not a command with its
+ * arguments: a folder in it and a file's extension (or a folder's slash) at its
+ * end, and — unless it begins at the root or at home, `~/My Drive/` — its
+ * first name whole: `cp brief.txt notes/` and `python3 scripts/sow.py` begin
+ * with a word and a space, where a path begins with a folder. Nothing a shell
+ * would read as two commands, and no line breaks.
+ */
+function spacedPath(t: string): boolean {
+  if (/[\t\n\r]|\s{2}|&&|;|\$\(|`/.test(t) || !t.includes('/')) return false
+  if (!/^(?:~\/|\/)/.test(t)) {
+    const first = t.replace(/^(?:…|\.\.\.)\//, '').replace(/^(?:\.\.?\/)+/, '').split('/')[0]
+    if (!first || /\s/.test(first)) return false
+  }
+  return /\/$/.test(t) || /\.[\p{L}\p{N}][\p{L}\p{N}_-]{0,15}$/u.test(t)
 }
 
 /** A written path, read: what is left to match once its marks are taken off. */
@@ -41,11 +69,17 @@ export interface Written {
   folder: boolean
   /** Its last part — the name every place it could be shares. */
   name: string
+  /**
+   * How many folders up it begins: `../../Personal/brief.pdf` is two up from
+   * where it was written — the vault, for a thread, whose folder its CLI
+   * works in. One place, so read there and nowhere else.
+   */
+  up: number
 }
 
-export function readWritten(text: string): Written | null {
+export function readWritten(text: string, link = false): Written | null {
   let t = text.trim()
-  if (!looksLikePath(t)) return null
+  if (!looksLikePath(t, link)) return null
   const folder = t.endsWith('/')
   let from: Written['from'] = null
   let elided = false
@@ -59,18 +93,29 @@ export function readWritten(text: string): Written | null {
     elided = true
     t = t.replace(/^(?:…|\.\.\.)\//, '')
   }
-  t = t.replace(/^(?:\.\/)+/, '').replace(/\/+$/, '')
-  // `..` would walk out of wherever it is read from; a written path is matched
-  // by its END, and an end with `..` in it is not one place.
+  t = t.replace(/^(?:\.\/)+/, '')
+  // Up from where it was written, at its head only: that is still one place.
+  let up = 0
+  if (!from && !elided) {
+    while (t.startsWith('../')) {
+      up++
+      t = t.slice(3).replace(/^(?:\.\/)+/, '')
+    }
+  }
+  t = t.replace(/\/+$/, '')
+  // `..` anywhere else would walk out of wherever it is read from; a written
+  // path is matched by its END, and an end with `..` in it is not one place.
   if (!t || t.split('/').some((s) => s === '..' || s === '.')) return null
   const name = t.slice(t.lastIndexOf('/') + 1)
-  return { rest: t, from, elided, folder, name }
+  return { rest: t, from, elided, folder, name, up }
 }
 
 /** True when `full` is a place the written path can mean: it ends in it. */
 export function endsIn(full: string, w: Written): boolean {
-  const f = full.replace(/\/+$/, '').toLowerCase()
-  const r = w.rest.toLowerCase()
+  // One form of `ü` for both: a name the Finder made and a name Claude wrote
+  // can spell it two ways, and they are the same name on this disk.
+  const f = full.replace(/\/+$/, '').normalize('NFC').toLowerCase()
+  const r = w.rest.normalize('NFC').toLowerCase()
   return f === r || f.endsWith('/' + r)
 }
 

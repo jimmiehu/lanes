@@ -9,14 +9,25 @@ pages of their own: [Safety](safety.md), [Prompts](prompts.md). Back to the
 
 ## The panel
 
-⌘, opens a 290px panel, not a modal: three toggles, the highlight colour and
-the keyboard map, which is what most days need.
+⌘, opens a 290px panel, not a modal: three toggles, the highlight colour, the
+language and the keyboard map, which is what most days need. In a window too
+short for all of it, the panel scrolls.
 
 - **Lane in the head** — show which lane or folder the open thing belongs to.
 - **Keep the browser open** — otherwise the rail hides again once you pick.
 - **Wide measure** — a longer line, for tables and dense notes.
 - **Highlight** — the colour `==highlights==` are drawn in: yellow, green,
   blue, pink, purple or grey, each with its own value in the dark.
+- **Language** — SYSTEM, ENGLISH or DEUTSCH, the same three as Interface
+  below; here because it is the one setting someone who cannot read the
+  window's language has to find.
+
+Under the *Models, safety, skills and prompts →* row (below) is **Check for
+updates** (see Updates), and at the panel's foot, which Lanes this is:
+`Lanes <version>`, the version a release carries, and `build <commit>`, the
+commit the app was built from, with a `+` when its tree had changes. The full Settings says the same at the foot of its
+rail. `checks/settings-version.js` holds both to the version Electron reads
+from package.json.
 
 Everything that changes what the app works on, or how the CLI actually runs,
 is one row further in — the panel's *Models, safety, skills and prompts →* —
@@ -36,20 +47,27 @@ Interface, below.
 every thread is a Claude Code session started in it, so the threads you see are
 the sessions the CLI has kept for that folder
 (`~/.claude/projects/<the folder's path, dashed>/`), including any you ran from
-a terminal there. The folder is chosen at first launch, in a dialog that says
-what Lanes is and *No account, no cloud, no tracking. Your notes stay in your
-folder.*, with three answers: **Choose a folder…**, **Use the sample** and
-**Quit**. The sample is copied into a folder you pick, as `Lanes Sample` —
+a terminal there. The folder is chosen at first launch, in the **setup**
+window (see [README → First run](../README.md#first-run)): the language,
+Claude Code and how much Claude may do, the folder, its starter folders or
+its lanes, `about-me.md`, the skills to start with, the look and Lanes UI —
+and nothing written until its last screen, which lists every file first.
+Quit there, or closing it, writes nothing. *Try the sample instead*, on its
+first screen, copies the sample into a folder you pick, as `Lanes Sample` —
 `Lanes Sample 2` when that is taken, never over anything — and, into a state
 file with no lanes and no read-only folders of its own, brings its own setup:
-the lanes Garden and Kitchen, and `inbox/` read only. The same dialog comes
-back at launch, naming the folder, if the folder has gone. The **Vault** row
-here shows the folder; *Change…* picks another with the system's folder
-picker, and Lanes relaunches in it; nothing in the old folder is touched.
-While a turn is running anywhere, *Change…* asks first, since the relaunch
-stops it: *A turn is running.*, with *Keep working* the default and *Switch
-and stop it* a click of its own. `checks/vault-chooser.mjs`,
-`vault-change.js`.
+the lanes Garden and Kitchen, and `inbox/` read only. If the folder has gone,
+a dialog asks for it at launch, naming it, with **Choose a folder…**, **Use
+the sample** and **Quit**. The **Vault** row here shows the folder; *Change…*
+picks another with the system's folder picker, and Lanes relaunches in it;
+nothing in the old folder is touched. While a turn is running anywhere,
+*Change…* asks first, since the relaunch stops it: *A turn is running.*, with
+*Keep working* the default and *Switch and stop it* a click of its own.
+*Set up…* beside it (and *Set Up This Folder…* in the Lanes menu) opens setup
+again on this folder, without the folder screen: it adds only what is not
+there, replaces only its own section of `CLAUDE.md`, and reloads the window
+when finished, asking first while a turn runs. `checks/vault-chooser.mjs`,
+`vault-change.js`, `setup.js`, `checks/setup-plan.mjs`.
 
 **Lanes** are what you are working on, and they are yours: there are none
 until you make one, or take the sample's two. A lane is a **name** and a
@@ -145,12 +163,15 @@ effort a new thread starts on.
 ## Safety, Skills, Interface
 
 **Safety** holds the mode — Guarded, Standard or Autonomous; Guarded on a new
-install, and Autonomous asks before it is chosen — and three switches, all on
-to start: *Allow shell commands* (off denies the shell outright, leaving reads
-and edits), *Redact secrets in transcripts* (anything shaped like a key or a
-token in a tool call is masked before it reaches the screen) and *Keep tool
-call history* (off hides the tool rows in a thread; the CLI's own transcript
-keeps them). What each mode lets Claude do is on its own page,
+install, and Autonomous asks before it is chosen — and four switches: *Allow
+shell commands* (off denies the shell outright, leaving reads and edits), *Let
+artifacts load from the web* (off on a new install: *An artifact's own page
+may load fonts, scripts and data from the web. Lanes itself still sends
+nothing.* — see [Artifacts](artifacts.md#the-switch)), *Redact secrets in
+transcripts* (anything shaped like a key or a token in a tool call is masked
+before it reaches the screen) and *Keep tool call history* (off hides the tool
+rows in a thread; the CLI's own transcript keeps them); all but the artifacts'
+are on to start. What each mode lets Claude do is on its own page,
 [Safety](safety.md).
 
 **Skills** lists the vault's own `.claude/skills/`, read from the files
@@ -162,17 +183,122 @@ deleted, which asks first and moves its folder to the vault's `.trash/skills/`
 rather than erasing it. With lanes, each row says whose it is: its lane, or
 ALL.
 
-**Interface** holds the theme — LIGHT, DARK or AUTO, the same three the top
+**Interface** starts with **Language** — SYSTEM, ENGLISH or DEUTSCH. SYSTEM,
+the default, follows the Mac: German when German comes before English in its
+preferred languages, English otherwise. A pick redraws the window and the menu
+bar at once, nothing relaunched, and is kept as `language` in the state file.
+It changes what Lanes says — menus, settings, chips, dialogs, dates and
+times — and nothing that is yours: notes, thread titles and what Claude writes
+stay as they were written, and Claude answers in the language you write in.
+What Lanes sends to Claude on your behalf stays English either way (prompts,
+quote headers, the comment walk-through, a thread's naming), so a setting here
+never changes how Claude reads a request. The items macOS adds to the menus
+itself, such as *Start Dictation*, follow the Mac's language rather than this
+one. `checks/language.js` holds the switch and `checks/i18n.mjs` holds every
+word to its German.
+
+Then **Read aloud**: a voice for German and one for English, each
+*Automatic* — the best voice of that language installed, named beside it —
+or one of the Mac's voices of that language picked by name (never one that
+speaks through a server), with *Try* to hear a line in it; and the speed,
+0.8× to 2×, the same one the status bar's player steps through. Kept as
+`speechVoices` (by each voice's `voiceURI`) and `speechRate`. A voice picked
+and later removed from the Mac falls back to Automatic. When the best a
+language has is one of the small voices a Mac comes with — Samantha or Anna in
+their smallest form, which is what makes reading sound thin — a box under the
+speed says so, names Premium voices worth downloading (Ava or Zoe for English,
+Petra or Anna for German) with where they are — Read & Speak, ⓘ beside
+System voice, the language, the voice — and *Open voice settings* opens
+System Settings there; they are free; once Lanes is reopened, Automatic reads in
+the new voice. With a better voice there, the note ends in *More voices in
+System Settings* instead. See [Reading a note aloud](notes.md#reading-a-note-aloud).
+
+Above them, **Voices**: THE MAC (the default) or ELEVENLABS, kept as
+`speechEngine`. ElevenLabs asks for your API key — pasted once, *Keep*, and
+from then on shown only as *kept in the Keychain · …ab12*, its last four
+characters, with *Forget* beside it; the key is never in the state file (see
+[PRIVACY.md](../PRIVACY.md)). Then a voice for English and one for German,
+picked from your account's own list — your own voices first, then the ones
+made in that language, then the rest, since any of them speaks both — each
+with *Try*; before you pick, each language gets the first voice made in it.
+Then the model: MULTILINGUAL V2, ElevenLabs' own default and steady over long
+reading; V4, the most expressive and the slowest to start a line; FLASH V2.5,
+the quickest, at half the characters. Kept as `elevenVoices` (each voice's id
+and name) and `elevenModel`. The speed is the same one. Under them the note
+says what is sent, and *Forget the lines heard* empties the cache of lines
+already heard. A key ElevenLabs refuses, an account out of characters, a voice
+that has gone: the row under the key says which, and under it what ElevenLabs
+answered in its own words — the status and its message, such as
+`HTTP 401 · missing_permissions: …` for a key without the voices permission —
+to look up or pass on. The status bar's notice keeps the same words in its
+tooltip.
+
+Then the theme — LIGHT, DARK or AUTO, the same three the top
 bar cycles — and the text size — Small, Default, Large, Larger, also `⌘+` /
 `⌘−` / `⌘0` — which sizes message and note text and leaves the controls where
-they are. Then three switches: the context meter, *Lift the selected pane*,
+they are. Then **Home**: the artifact the top bar's house and ⌥4 bring back, by
+its path, with *Clear*, and *not in the vault* when its page has gone; an
+artifact is made home from its tab's menu ([Artifacts](artifacts.md#home)).
+Then three switches: the context meter, *Lift the selected pane*,
 and *Show keyboard hints*, which changes nothing today: the shortcut line along
 the bottom it names is no longer drawn, and nothing reads the switch.
 
-**Updates** have no setting. The *Update ready* line at the foot of the rail
-appears only while `npm run follow` has a build of your checkout ready, of a
-commit other than the app's own, and `npm run follow -- off` is how it is
-turned off (see the [README](../README.md#install-from-source)).
+**Updates** have no setting. *Update ready* in the status bar appears only while `npm run follow` has a build ready of a commit other than
+the app's own, and `npm run follow -- off` is how it is turned off (see the
+[README](../README.md#updating)). The panel's **Check for updates** asks for
+one: follow.sh fetches your branch's upstream — `origin/main`, for a clone of
+GitHub — into its own clone, builds it when it is newer, and the panel says
+what it found in follow.sh's words; the build then comes to the status bar
+like any other. Not following, it says how to turn following on. It is the one thing
+Lanes starts that reaches the network, and only when pressed
+(`checks/follow-check.mjs`, `checks/update-check.js`).
+
+## iPhone
+
+**Let your iPhone in** starts the link to Lanes on your iPhone, a remote for
+this Mac: the phone lists your threads, reads them, talks into them, starts
+new ones, says yes or no to a Guarded question, reads, writes and starts
+notes (with photos and recordings, kept in `attachments/` beside the note),
+opens the vault's
+artifacts (Home and the starred pages first), stars them (the same stars as
+here) and leaves voice notes. A thread
+shows the notes it worked on, and a note the threads that worked on it. Every
+thread still runs here, with this Mac's CLI, vault and sign-ins. A page can
+have a phone version beside it, `name.mobile.html`; how to write one is in
+[docs/mobile-pages.md](mobile-pages.md).
+Off on a new install; off, nothing listens.
+
+On, the link listens on this Mac's Tailscale address, and the line under the
+switch says where (*Listening on 100.x.y.z:7861 · Tailscale*), how many phones
+are connected, or why it is not listening: Tailscale not running (it looks
+again every ten seconds), another program on the port, or a Mac that cannot
+keep a key encrypted. Below it, the QR code your iPhone scans to pair, the
+same pairing link to copy (**Copy pairing link**), and **Pair another
+iPhone**, which makes a new key: the phone that had the old one is cut off at
+once. **Forget the iPhone and switch off** deletes the key.
+
+**Your on-the-go rule.** A turn sent from the phone tells the thread you are
+on the go and that its replies are read aloud, and asks for short, spoken
+answers. Write how you want it to talk to you then, and that is said instead
+of the default; leave it empty when your `CLAUDE.md` already has a rule for
+it. A turn from the Mac is told nothing of it.
+
+**Voice notes go into** names the vault folder a voice note from the phone is
+written to, as a new note called *Voice note 2026-11-30 18.48*; empty is the
+vault's top-level inbox folder, whatever its case, or a new `Inbox`. A note
+started on the phone goes there too, unless the phone picks another folder;
+it is named by its title, or by its first line when it has none. As the
+phone's own Settings choose, it starts with a line under the title saying when
+(and where) it was begun, and a header with `created`, `source: iPhone`, its
+tags (`phone` by default), the place and the spot, so search and Claude can
+tell a note from the phone. A note
+changed on the phone is saved as you type, and only over the version the phone
+read: if it changed here meanwhile, the phone asks whether to keep both, use
+its words or use the Mac's. A photo or a recording added on the phone goes into
+`attachments/` in the note's folder, embedded as `![[…]]`, and shows in the
+note here as a picture or a player.
+
+What the link can and cannot reach is in [PRIVACY.md](../PRIVACY.md#the-network).
 
 ## Theming
 
@@ -233,6 +359,16 @@ dark enough to read as text on a sheet.
 your own words, the way a highlighter is, in the colour you picked in the
 panel. Its yellow is lemon rather than find's amber, so a find hit inside a
 highlight still reads as one.
+
+**The fourth is the graph's keystones**, in teal (`--graphKey`). A keystone
+is a fact about the vault's shape that no grey can say — on the graph every
+note is already a grey dot, picked notes and open ones are ink, and a ramp
+step more would read as one more rank of the same thing, not as *the notes the
+rest hang on*. It is the only hue the graph adds, it marks only keystones, and
+*keystones* in the graph's SHOW takes it off. Teal because it is clear of every
+other exception: not find's amber, the clock's orange and red, or any
+highlight's wash; in light it is dark enough to read as text on a sheet, and
+lighter in the dark theme for the same reason. See [the graph](graph.md#keystones-and-islands).
 
 Nothing else gets one. A lane, a state, a role, a tool failure and every other
 warning are facts *about* the document, and they stay on the ramp.

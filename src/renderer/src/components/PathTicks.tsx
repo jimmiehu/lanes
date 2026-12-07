@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 /**
  * WHERE THIS THREAD FORKS, down its left margin.
  *
@@ -83,7 +84,7 @@ export default function PathTicks({
       <div style={{ width: '100%', maxWidth: 620, position: 'relative' }}>
         <div
           data-path-ticks="1"
-          aria-label="Where this thread forks"
+          aria-label={t('Where this thread forks')}
           style={{
             position: 'absolute',
             left: -HIT - 8,
@@ -117,10 +118,10 @@ export default function PathTicks({
                 onClick={() => onGo(i)}
                 title={
                   m.busy === 'answering'
-                    ? `Still answering — ${m.label}`
+                    ? t('Still answering — {label}', { label: m.label })
                     : m.busy === 'asking'
-                      ? `Waiting on you — ${m.label}`
-                      : `Go to where this parts — ${m.label}`
+                      ? t('Waiting on you — {label}', { label: m.label })
+                      : t('Go to where this parts — {label}', { label: m.label })
                 }
                 style={{
                   position: 'absolute',

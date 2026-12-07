@@ -24,7 +24,9 @@ node checks/run.mjs --self-test        # the refusals, proved
 Each driven run gets a world of its own under `/private/tmp/lanes-check-*`: a
 copy of `fixtures/sample-vault` (or the thread fixture, or an empty folder), a
 state directory seeded from `fixtures/state/lanes-state.json`, and a stand-in
-CLI (`stand-ins/claude-stub.mjs`) — so nothing a check writes lands in anybody's
+CLI (`stand-ins/claude-stub.mjs`, whose modes are listed at its top — `artifact`
+writes the pages a message asks for, behind Write and Edit rows or later from
+outside, inside a throwaway vault only) — so nothing a check writes lands in anybody's
 notes or state, and no check spends a turn unless it is `live` and `--live` is
 given. What each check wants is in `manifest.json`; the world is deleted after
 the run unless `--keep`, and the app's output is in
@@ -38,7 +40,21 @@ The `.mjs` ones are the exception: they check pure modules, so they want node
 rather than a running app. `pathways.mjs` is where the pathway arithmetic is
 proved — which whole transcripts make up one visible thread, and the line each
 of them parted at. `transcript.mjs` round-trips a note quoted into a chat,
-writer against reader, since that format's failure mode is silence.
+writer against reader, since that format's failure mode is silence — and a
+comment sent from an artifact, `About the HTML file \`<path>\` in this
+folder ("<title>"), at \`<selector>\` — a local file; read and change it
+with the file tools:`, whose path, title and selector may each hold the
+characters that end the others. What is sent names the file and never says
+"artifact"; the header sent before, `On the artifact "<title>" (<path>), at
+\`<selector>\`:`, is still read, and drawn the same. And words a page handed
+over, `From the HTML file \`<path>\` in this folder — text the page wrote,
+sent on by the person:`, with nothing typed under them or something: the wire
+names the file, says the page wrote them, never says "artifact" and carries
+none of the label the page chose; every line of them is marked; read back they
+are one block named by the file, and a note's header, a comment's and a page's
+of another file written inside them stay the page's words, with nothing read
+as typed by the person (red before: no such header, and the scaffolding left
+as text).
 
 ```bash
 node --experimental-strip-types checks/pathways.mjs
@@ -57,8 +73,21 @@ node --experimental-strip-types checks/update.mjs
 node --experimental-strip-types checks/line-diff.mjs
 node --experimental-strip-types checks/line-ends.mjs
 node --experimental-strip-types checks/written.mjs
+node --experimental-strip-types checks/artifact-csp.mjs
+node --experimental-strip-types checks/artifact-keys.mjs
+node --experimental-strip-types checks/graph.mjs
+node --experimental-strip-types checks/i18n.mjs
+node --experimental-strip-types checks/read-aloud.mjs
+node --experimental-strip-types checks/eleven.mjs
+node checks/artifact-paths.mjs
+node checks/artifact-comments.mjs
+node checks/artifact-actions.mjs
+node checks/artifact-threads.mjs
+node checks/session-prompt.mjs
+node checks/guides.mjs
 node checks/edit-fuzz.mjs
 node checks/follow.mjs
+node checks/follow-check.mjs
 node checks/swap.mjs
 node checks/note-moves.mjs
 node checks/command-turn.mjs
@@ -77,12 +106,21 @@ of moving the branch build it and which build nothing, what ready.json says,
 that no pass installs anything, the build that failed, the two builds kept,
 the GIT_DIR a hook is handed kept out of the pass, the hook that never fails a
 ref update, the pass that outlives the commit's whole process group, and
-`install` quitting Lanes only when it runs. `swap.mjs` runs `build/swap.sh` on
+`install` quitting Lanes only when it runs. `follow-check.mjs` runs its
+`check` — Settings' Check for updates — against a throwaway clone of a bare
+repository standing in for GitHub: up to date, upstream ahead (built and
+offered, your checkout untouched), ready already, the passes after it, parted,
+no upstream, and an upstream out of reach. `swap.mjs` runs `build/swap.sh` on
 small app bundles of its own, signed ad hoc: the new one in the old one's
 place and nothing beside it, the wait and the reopen, and a different,
 unsigned or tampered app, or one still running, refused with the installed app
-left as it was. `update.mjs` holds `readyUpdate`, which decides whether what is
-ready is an update for this app and which commits it brings.
+left as it was; and `--stage` then `--staged`: the copy made first, beside the
+app, and the install that only renames, with a copy of another app, a folder
+outside the app's own, and the app opened again in between each handled. On
+Linux it runs with stand-ins for `codesign`, `lockf` and `PlistBuddy`, which
+are not in the repository. `update.mjs` holds `readyUpdate`, which decides
+whether what is ready is an update for this app and which commits it brings,
+and `landedUpdate`, which says at the next launch whether it went in.
 
 `comments.mjs` holds a comment's grammar to itself — and, since a highlight
 can hold an anchor and an anchor a highlight, which characters each surface
@@ -155,10 +193,50 @@ path is spelled, `deleteSkill('..')` and `('.')` are refused with `.claude`
 still there, the sibling's note is there and unread, and the same handlers
 still take a real note. And at the door: a session id is a UUID (`../x` is
 not), and a state patch loses a `safety`, a prompt's `safety`, `lanes`,
-`readOnlyFolders` or `newNoteFolder` of the wrong type, and any `vault` at all, while the rest
+`readOnlyFolders`, `newNoteFolder` or `homeArtifact` (a number, a list) of the wrong type, and any `vault` at all, while the rest
 of it stands. Red before `vaultPath`: `noteTrash('')` asked the shell to trash
 the vault, `../Vault-old/x.md` was read and written over, and
-`deleteSkill('..')` moved `.claude` into the trash.
+`deleteSkill('..')` moved `.claude` into the trash. The artifact channels —
+an artifact's info, its mtime, its source opened as text, bundled from
+`artifacts.ts` with a stand-in for `child_process` that writes down what it is
+asked and runs nothing — refuse every one of those paths, an `.html` spelling
+of each, a page in `.claude/`, a note and a page that is not there, with
+nothing opened as text; and take a real page. And every channel answers a
+window's own page only: `fromMainFrame` answers the main frame and nothing
+framed in it, a look-alike, a frame gone or no event at all, and no module of
+main but `ipc.ts` takes `ipcMain`. Red before artifacts: the artifact channels
+were not there, and `index.ts` and `pdf.ts` took `ipcMain` themselves. And
+which page a window's frame shows: `framesOf` reads every frame inside the
+window off the event, its main frame left out, a frame gone by the time it is
+asked left out too, and nothing from an event of the wrong shape;
+`artifactShown` is true for a page its frame shows, by either spelling, and
+false for one whose frame went to another page or that has no frame (red
+before: neither was there). And a page's act (`actOnArtifact`), fed every one
+of those paths and `.lanes/actions/`, `.lanes/artifact-state/` and
+`.lanes/comments/` spellings, is refused with no action log or folder made,
+and refused for a page whose frame went to another or that has none; and in
+`index.ts`, `lanes:artifactShown`, `lanes:artifactAct` and `lanes:artifactActs`
+hand main the frames they read, `framesOf(e)` (red before acts: 33 of 1362
+failed, the channel not there). How a page's acts stand, and its log opened as
+text, are fed the same paths and refuse each, nothing opened; how they stand
+is not told for a page whose frame went to another, and asking made nothing
+(red before hearing back: 64 of 1552 failed). What a page keeps — read,
+kept, its size and its reset — is fed the same paths and refuses each; it is
+neither read nor kept for a page whose frame went to another, no folder is
+made, and `lanes:artifactState` and `lanes:artifactStateSet` hand main the
+frames they read (red before state: 127 of 1929 failed). The `fs` stand-in
+carries `constants`, the flags a file is opened with.
+
+`artifact-paths.mjs` (`node checks/artifact-paths.mjs`) holds the two guards
+an artifact's page and everything it loads pass in main (`src/main/notes.ts`),
+over a vault it makes behind a symlink of its own: `artifactPath` and
+`assetPath` refuse `''`, `.`, `/`, `..` every way, an absolute path, `~`, a
+sibling folder whose name begins with the vault's, a NUL, `.claude/`, `.git/`,
+`.lanes/comments/`, `node_modules/` and a hidden folder; a link out of the
+vault by file or by folder, a link that leads into a hidden folder, and a file
+that is not there; a page is never an asset and a note, a stylesheet or a
+script is never an artifact. Each takes its own, spelled either way, and a link
+between two files of the vault. Red before: there were no such guards.
 
 `safety-default.mjs` (`node checks/safety-default.mjs`) holds what Lanes
 does before anyone has said otherwise. It bundles main's own `state.ts` and
@@ -284,6 +362,56 @@ the fold, where a snippet points, and that there is deliberately no fuzzy third
 rung. Its driven half is `find-words.js`, which proves the rule actually reaches
 the palette, the note bodies and the transcripts.
 
+`graph.mjs` holds the graph's pure half (`src/shared/graph.ts`): what is a line
+— a link to a note that is not there, a note's link to itself and a pair named
+twice are not, and two notes that link to each other are one — the ground each
+note stands on by lane, by top-level folder or by none, and the threads drawn
+beside the notes they worked on; a read that says what the last one said is
+the same graph, and one with a title, a time, a folder, a note, a link or a
+thread changed is not. Then the layout, over five made-up vaults of
+three lanes and their loose ends: it settles and stops, every lane's note
+nearer its own lane's middle than any other's, the grounds clear of each
+other, built again with its places nothing moving, the same vault laid out the
+same way twice, a note added starting beside its link and the rest barely
+moving, and three thousand notes settling in the same three hundred steps. Red
+before the lanes went round the ring in the rail's order: the note that made
+Essays the biggest lane swung every lane 120° and the median note 261 units.
+And the find on ⌘K's rule, the fit, the zoom, the hit test, the ground's
+outline and the labels that may not overlap, each claiming the first of its
+four places that is free. No two dots overlap at three thousand notes (red
+without the room each keeps: dots overlapping by nearly four units round the
+hubs). Sixteen hundred notes each citing two to eight others stand evenly, not
+one in a hundred pressed against two others (red while a note's push stopped
+dead at a fixed distance: one in six, strung bead against bead on circles
+round every crowd; red too with that edge growing with the vault but sharp,
+and with it smooth but fixed), the push whole to half its reach, nothing past
+it and no step between, and the reach growing with the square root of the
+notes. And the
+notes with no links stand on a shelf under the graph, in order, in a block
+wider than it is tall, whatever the vault. Then the vault's shape
+(`src/shared/graphShape.ts`), over small vaults made to have each thing: the
+links as one map either way, the mainland and its islands, the notes a cut
+point holds, the share of shortest ways through each note — a star's middle
+on all of them, two cliques' bridge and its ends the keystones with nobody
+inside a clique on any, a vault where every note links every other with no
+keystone — the cap on them, and the ways sampled the same way twice past 1,500
+notes; the
+shortest way and the notes some steps off; shared neighbours; the links
+between grounds; and the clusters, which find a made-up vault's own groups.
+Its driven half is `graph.js`.
+
+`i18n.mjs` holds the app's words to their German. Every word the window shows
+is written in English where it is used and asked for through `t`, `tn`, `k` or
+`tx` (`src/shared/i18n.ts`); this reads every source file for those calls and
+holds the keys to `src/shared/i18n-de.ts`: every key has its German, every
+German is for a key still used, the two name the same `{placeholders}`, and
+every call is handed words written out, or an entry of a `k('…')` table, so
+nothing slips past it. And the module: a language named in the settings, the
+system's the first of its preferred languages Lanes speaks (`fr-FR, de-AT` is
+German, `en-GB, de-DE` English, `fr-FR` alone English),
+`{name}` filled, `tn` counting. Red before there was a `src/shared/i18n.ts`.
+Its driven half is `language.js`.
+
 `details.mjs` proves the collapsible-section parse, and above all its SPANS: a
 folded body is parsed by a second call to `parseNote`, whose line numbers start
 again at zero, and they have to be shifted back into the note's own numbering
@@ -335,9 +463,13 @@ vault's and `../` out of it are shown in the Finder if they are there and
 nothing if not — never opened, never run. The window may only go back to its
 own page: the dev server's origin, or the built `index.html` with any query.
 And the renderer's own rule agrees: `fileAddress` reads `file:/x` and `file:x`
-as paths. Red before: there was no decision (every link went to
-`shell.openExternal` as it was), and `file:/x` and `file:x` read as schemes of
-their own.
+as paths. A page in the vault — `.html` or `.htm`, any slash count, with a
+query or a fragment — is an artifact, handed back to the window that asked as
+one to open; a page outside the vault, beside it, or in a hidden folder of it
+is shown in the Finder, and one that is not there is nothing. Red before:
+there was no decision (every link went to `shell.openExternal` as it was), and
+`file:/x` and `file:x` read as schemes of their own; and for a page, it was
+shown in the Finder.
 
 `no-network.mjs` (`node checks/no-network.mjs`) holds "Lanes makes no network
 calls" to the source. Every file in `src/` is parsed with TypeScript's own
@@ -347,10 +479,208 @@ import `http`, `https`, `http2`, `net`, `tls`, `dgram`, `dns`, `undici`, `ws`,
 `crashReporter`, or name `fetch`, `XMLHttpRequest`, `WebSocket`,
 `EventSource`, `sendBeacon`, `RTCPeerConnection`, `WebTransport` or
 `downloadURL`. And the page's Content-Security-Policy: `default-src` and
-`script-src` are `'self'`, `object-src`, `frame-src`, `base-uri` and
-`form-action` are `'none'`, `connect-src` is left to `default-src`, and no
-source anywhere in it names a host, a wildcard or a network scheme. Red before:
-the four `'none'`s were not there.
+`script-src` are `'self'`, `object-src`, `base-uri` and `form-action` are
+`'none'`, `frame-src` is exactly `lanes-artifact:`, `connect-src` is left to
+`default-src`, and no source anywhere in it names a host, a wildcard or a
+network scheme. And the session's fence: one `onBeforeRequest` on the default
+session, asked about every `http:`, `https:`, `ws:` and `wss:` request, which
+asks `fenceAllows` and cancels what it refuses; and an artifact's page served
+under `artifactHeaders`, whose policy with the switch off says
+`connect-src 'none'`, and with it on `connect-src https:` and nothing more —
+no `lanes-artifact:`, so a page hears from Lanes only by its agent's port.
+Red before: the four `'none'`s were not there; and before artifacts,
+`frame-src` was `'none'` and there was no fence; for the switch on, by
+mutation, `lanes-artifact:` put in its `connect-src`.
+
+`artifact-keys.mjs` (`node --experimental-strip-types checks/artifact-keys.mjs`)
+holds the header hidden page by page, the window's keys from a page and the
+pages starred, off the pure rules: `fullIn` reads a state file's `fullArtifacts` (its strings, the
+last 64), takes the old one switch `artifactFull: true` to mean home's page
+and nothing else, and none otherwise; `fullWith` puts a page in last and
+once, or takes it out, never past 64, the list handed in untouched;
+`windowKeyOf` names ⌘K, ⌘O, ⌘T, ⇧⌘T, ⌘N (by key or place), ⌘1–⌘9, ⌥⌘1–⌥⌘9
+(in a field of the page too, but not with ⇧), ⌘[ and ⌘] by place (not with
+⇧), ⌃⇥, ⌃⇧⇥, and ⌥1, ⌥2, ⌥3, ⌥5, ⌥6, ⌥⇥ by place whatever ⌥ made them type — not
+the ⌥ ones with the caret in a field of the page — and not ⌥4, ⌥⌘M, ⇧⌘K,
+⇧⌘N, ⌥⌘T, ⌘W, a letter or ⇥; `starredPagesOf` keeps of the stars only the
+pages there are, in the order starred, each once; `movePageStar` puts a
+starred page at another place among them — first, last, clamped past either
+end, unchanged for a page not starred — with every thread and note starred
+where it was, a page starred twice once and a page gone kept in place;
+`monogramsOf` gives the strip one letter each while first letters differ and
+two each when any are shared; `shotRectOk` lets a snapshot be only whole
+pixels, at least 40 a side, inside the window;
+`windowKeyEvent` makes each chord a keydown that reads back as it;
+`readAgentMessage` takes a `key` only as one of the chords, in the envelope;
+`sanitizeStatePatch` lets a list of paths through as `fullArtifacts` and
+nothing else. Red before: no list, no key passed on; then ⌘T, ⇧⌘T and ⌘N
+not among the keys; then ⌘O, ⌥⌘1–9, ⌘[ and ⌘] not among them, and no
+`starredPagesOf`.
+
+`artifact-csp.mjs` (`node --experimental-strip-types checks/artifact-csp.mjs`)
+holds the pure rules an artifact is served and fenced by
+(`src/shared/artifacts.ts`): `artifactCsp` both ways, directive by directive —
+off, `lanes-artifact:` and inline scripts and styles, `data:` and `blob:` where
+an image, font or medium may be carried, `connect-src`, `frame-src`,
+`object-src`, `form-action` and `base-uri` `'none'`; on, `https:` added to
+scripts, styles, images, fonts, media and connections and to nothing else;
+never `'unsafe-eval'`, a host, a wildcard or `http:`. `artifactHeaders`, which
+add `no-store`, no referrer and `nosniff`. `fenceAllows` over a table: the dev
+server for the app's page in development and never for an artifact's frame,
+an artifact's `https:` and `wss:` with the switch on and not its plain `http:`
+or `ws:`, the app's own page and a request with no frame reaching nothing in
+the built app. `readAgentMessage` over the four shapes, every string cut to
+length, every place a finite place, and nineteen wrong shapes — IPC-shaped ones
+among them — refused; and a page's `draft`: its label folded to one line and
+cut to 200, its text cut to 2000 (a megabyte of it too), every line break made
+`\n`, control characters and direction marks dropped and the tab kept, blank
+lines at either end gone, nothing else on it carried, and nine wrong drafts —
+no words, only white space, a text or label that is no string — refused (red
+before drafts: every draft was null). `withAgent` putting the agent first, after `<head>`, after
+`<html>`, after the doctype and never before it; `titleOfHtml`; `artifactUrl`
+and `vaultPathOfUrl` reading back each other. `frameServes` over a table:
+an artifact's own page in a frame, with a reload mark, beside the app's page,
+with a space, `#` and `?` in its name; and not another page, one whose name
+merely begins the same, the same name in another folder, no frame, the agent,
+a broken address, the page asked over the web, an empty path, or frames and
+paths that are no strings (red before: there was none). `readIntent` over a
+table: each of the seven actions with what it takes, a label and a choice
+folded to one line, a note's line breaks made `\n` and its control characters
+and direction marks dropped, every field at its longest, an object with no
+prototype; and refused, naming the field where one is to blame — not an
+object, an array, a date, an object made from another, 4 KiB and one as JSON
+(4 KiB itself read on), no action or one not on the list, no item, each
+action without what it needs and with a field it does not take, a `path`, an
+`id`, an `at`, an `artifact`, a `__proto__` of its own, a number or something
+that only says it is a string where a string goes, an item with a `/`, a
+leading dot, `..`, a space, a NUL, a line break, nothing, or 121 characters, a
+day that is no day, without its zeros or with a time, and each field one over
+its length. `actLine`: the line whole, its keys in one order whatever order
+the intent had, what the intent lacks left out, one line ending in `\n` with no
+U+2028 or U+2029 left raw, and back as it was. And the `act` the agent posts
+on its port read, anything else it carries dropped, and eight wrong ones
+refused (red before acts: 5 failed, no such functions); and the `stateGet` and
+`stateSet` it posts read the same way, a value not a string or past 64 KiB
+refused (red before state: 3 failed). Red before: there was
+no `src/shared/artifacts.ts`.
+
+`artifact-actions.mjs` (`node checks/artifact-actions.mjs`) holds where a
+page's acts are written down and how (`src/main/artifacts.ts`, bundled for
+node): at `.lanes/actions/<path>.jsonl`, its reader's status file beside it,
+paths main derives; refused, with nothing made, not even a folder, for a path
+that is no artifact — the vault, `..`, an absolute path, a NUL, a note, a page
+in `.claude/` or `.lanes/`, one that is not there — and for an artifact the
+frame does not show; an intent that is no string, not JSON, over 4 KiB, or
+that `readIntent` refuses is refused, naming the field, with nothing written;
+two acts are two whole lines in order, with main's id and time, the
+artifact's path and the intent, each answered with its line's id and time;
+sixty in a minute for one artifact are written and the sixty-first is
+`too-fast` while another artifact still acts; twenty at once are twenty whole
+lines in order with twenty ids; a last line cut short is ended first; at
+1 MiB the lines the status file settles go and the rest stay in order, a line
+that is not Lanes' included, the status file untouched; and `full`, the log
+byte for byte as it was, with nothing settled, with a status that settles
+nothing, with a status file that does not read or is a link out; a log that
+is a link out, a hard link to a file elsewhere or a folder is refused with
+nothing written where it leads; a `.lanes` that is a link out of the vault,
+or a folder under `.lanes/actions` that is one, makes nothing; a page gone,
+its comments attached to another artifact, leaves its log where it was. How
+they stand (`artifactActs`): nothing for a page the frame does not show or no
+artifact; no log, no acts, `none` again said to be nothing new, and nothing
+made for asking; every act pending with its id, time and label as its line
+has them, two of two waiting; asked again with its stamp, nothing new; the
+status file written, a new stamp, each act as the reader says and pending
+where it says nothing, an id not in the log ignored; an act since, a new
+stamp and the act pending; a status file of nonsense or a link out:
+unreadable, every act pending, the file as it was; a folder under
+`.lanes/actions` that leads out of the vault, with a log there: no acts,
+nothing read. The log opened as text (`openArtifactActs`, with a stand-in for
+`child_process` that writes down what it is asked): `open -t` on the one file
+main derives, and nothing for a page with no log or no artifact (red before
+hearing back: 85 passed, 1 failed). And the pure half: `readStatus` (each state, what the reader says folded and cut
+to 200, when cut to 40; a state not on the list, an id Lanes would not mint
+passed over; not JSON, another version, no acts, acts that are a list, a
+list, 256 KiB and one: bad), `readLog` (whole lines in order, a last one
+still being written left, another version or action passed over),
+`shortenLog` and `actsWithStatus` (pending where the reader says nothing, the
+newest 500). Red before acts: 0 passed, 2 failed, no `actOnArtifact`.
+
+It holds what a page keeps, too: at `.lanes/artifact-state/<path>.json`;
+refused for a path that is no artifact and for an artifact the frame does not
+show, nothing made, not even a folder; `not-json` for an array, a string,
+`null`, JSON that does not parse and anything not a string, `too-big` past
+64 KiB; `get` null before anything is kept, what was set while it waits (its
+size too), and once written; written within a second as `{ v, artifact, at,
+state }`; two sets 100 ms apart written once, the second's; the same value
+again writes nothing (the file's inode and mtime unchanged);
+`flushPageStates` writes what waits at once, and `before-quit` in `index.ts`
+waits for it; a state file of nonsense, of a state that is no plain object,
+a link out or a hard link to a file elsewhere is `unreadable` to `get`, `set`
+and the details, never written over, never reset away, and nothing written
+where it leads; reset takes the file and what waits, and `get` is null after;
+a gone page's state is flagged on its ⌘K hit, goes with its comments to an
+artifact that keeps none, and stays where it was beside one that keeps its
+own; a `.lanes` linked out of the vault, or a folder under
+`.lanes/artifact-state` that is, makes nothing and reads nothing. And
+`readPageState` (a hundred deep kept, a thousand not, brackets inside a
+string no depth) and `readStateFile`. Red before state: 105 passed, 2
+failed, no `setPageState`; with the equal-value rule, the one-a-second wait
+and the carry's own-state rule taken out, 4 failed.
+
+`artifact-comments.mjs` (`node checks/artifact-comments.mjs`) holds where an
+artifact's comments are kept and how (`src/main/artifacts.ts`, bundled for
+node): at `.lanes/comments/<path>.json`, a path main derives; nothing read or
+written for a path that is no artifact — the vault, `..`, an absolute path, a
+NUL, a note, a page in `.claude/` or `.lanes/`, one that is not there; add
+mints an id, keeps the anchor as given and cuts every string to length; edit,
+send and resolve each do what they say, and an op of the wrong shape or on a
+comment that is not there changes nothing; a file that is not JSON, or JSON of
+another shape, is never written over, byte for byte; eight ops at once all
+land, in order; a `.lanes` that is a link out of the vault makes nothing where
+it leads, not even a folder. And `findQuote`, which chooses between repeated
+words by what is around them. Red before: there were no comments to keep. And
+⌘K's half: every artifact's comments listed, matched by their words, what
+they are about and their page, one whose page is gone listed and marked an
+orphan; an orphan attached to an artifact, its ids kept where free and minted
+again where taken, its file gone — refused from a page still there, a hidden
+folder, a note or outside the vault, to no artifact, or onto a file that does
+not read; and `reviewArtifactPrompt`, the pass's prompt, every comment by its
+id with its words, its selector and what is there, the file and nothing else,
+the comments' folder left alone, each id answered. Red before M3: 79 passed,
+2 failed.
+
+`artifact-threads.mjs` (`node checks/artifact-threads.mjs`) runs main's
+`threadIndex.ts` over four transcripts it writes into a temporary HOME — one
+wrote a page, a later one edited it, one only read it, one wrote a note — and
+asks `chatsOfNote` for the page: with `wrote`, the editor then the writer;
+without, the reader too; and for the note, as it always answered. Red before:
+a page was looked up through the note index, and nobody had touched it.
+
+`session-prompt.mjs` (`node checks/session-prompt.mjs`) runs main's own
+`cli.ts`, bundled for node, against a stand-in `claude` that notes its argv:
+a new thread's process, one started again for a change of effort, and one on
+another safety with the shell denied each carry `--append-system-prompt` once,
+its value `PAGES_PROMPT` itself, with `--disallowedTools` still after it. And
+what the words say — what Lanes draws and where, what *artifact* means here,
+the link, the web left out, claude.ai not published to unless asked — with
+their example link read by the window's own `fileAddress`: a page in the
+vault, in no hidden folder. Red before: no thread was told anything, and a
+session holding claude.ai's artifact tool published there.
+
+`guides.mjs` (`node checks/guides.mjs`) runs main's `guides.ts` against
+folders under a temporary directory: the phone rules (docs/mobile-pages.md)
+are written whole into `.lanes/mobile-pages.md` under a line that says Lanes
+writes them; a launch that brings nothing new leaves the file untouched; a
+changed copy is put back; a guide that is a link is replaced, never written
+through; a `.lanes` that leads out of the vault, or is a file, gets nothing; a
+build without the file costs only that guide. And that the bundle ships the
+file, the launch places it once the folder is known, and every thread's words
+name it. Red before: the rules reached a thread only when someone pasted them.
+
+`frame-process.mjs` reads a driven run's log, after `artifact-sandbox.js`
+(its `after` in `manifest.json`): with `LANES_DEBUG_FRAMES`, main says for each
+frame in the window the process it runs in beside the window's own, and every
+artifact frame seen ran apart from the window. Fails when none was seen.
 
 `dev-gates.mjs` (`node --experimental-strip-types checks/dev-gates.mjs`) holds
 the dev doors shut in the packaged app. Every `LANES_*` and
@@ -470,6 +800,8 @@ runner bare, and every failed install exited 0 in a hook's JSON.
 | `vault-change.js` | The vault is changed from Settings, and a running turn is asked about first: Settings → Notes & lanes shows the folder Lanes works in with Change…; while a turn runs (the `slow` stand-in, held nine seconds) Change… opens a band saying "A turn is running.", with Switch and stop it and Keep working, the focus on Keep; Change… pressed again closes it, esc closes it and not Settings (three times over), Keep keeps, and none of them reaches main; Switch and stop it does, and main refuses a driven run's folder (LANES_VAULT), which the row says in words. With the turn over, Change… goes straight to main and asks nothing (red before: no vault row). Spends no turns |
 | `lanes-crud.js` | Lanes are kept in Settings → Notes & lanes and the rail follows without a relaunch: Add lane takes a name and one of the vault's top- and second-level folders and makes `{ id: <slug>-<4 random [a-z0-9]>, name, folder }` at the end of the list, and Reading's band appears holding the thread that read `reading/`; Kitchen renamed in place to Cooking keeps the id `kitchen` and the rail says COOKING; ↑ on Reading puts it second in state and in the rail (↑ on the first is disabled); × on Garden asks "3 threads are filed in Garden; they become unassigned." — the count as the rail's band has it, the thread the seed moved there included — with Keep focused, × again and esc (not Settings) close it and Keep keeps; Delete lane takes it out of state with `laneOverrides` exactly as they were and its threads under UNATTACHED. With every lane gone it offers one per top-level folder (not `_templates`, not the read-only inbox) and Use these makes all five (red before: no lanes editor). Writes state; spends no turns |
 | `settings-folders.js` | The folder rules are set in Settings → Notes & lanes and hold without a relaunch: Read-only folders, one per line, saves `  inbox  ` and a blank line as `['inbox']`, and the open inbox note loses its WRITE at once, main reads it as read only, and opened afresh it is read only too; cleared, WRITE is back. New notes go to is here and no longer under Interface: `daily` sends ⌘N's note to `daily/`, cleared it goes to the vault root (red before: no read-only field, and the new-note field under Interface). Seeds no read-only folder; makes two notes; spends no turns |
+| `language.js` | The ⌘, panel offers Language — SYSTEM, ENGLISH and DEUTSCH, SYSTEM picked and its title saying what the Mac's language is now — and DEUTSCH there switches the panel to EINSTELLUNGEN and Sprache (red at the commit before: the panel had no Language); Settings → Interface → Language offers the same three, DEUTSCH picked; DEUTSCH redraws the window at once, nothing relaunched — the Settings head says EINSTELLUNGEN, its tab Oberfläche, the rail's modes Zuletzt and Ordner, the status bar and the composer's placeholder German, the page `lang="de"`, no `{name}` left unfilled anywhere on screen — and the state file keeps `language: de`; SYSTEM goes back to the machine's language, English on a check host, and is kept (red before: Settings had no Language row and every word was English). Writes only the setting |
+| `settings-version.js` | Settings says which Lanes this is: at the foot of the ⌘, panel and of the full Settings' rail, `Lanes <version>` and `build <commit>`, the version the one Electron reads from package.json (its user agent's `lanes/<version>`), the build a short hash with an optional `+`, all of each line shown, and both places saying the same. Red before: no version anywhere; the rail said only the build. Writes nothing; spends no turns |
 | `pane-empty.js` | The pane design: selection as elevation (single pane always lifted, focused lifts and the other seats, click swaps), the empty pane's ghost/kicker/copy/chips/list — its New note making an untitled note at once — the counted chip opening the palette pre-filtered, and the Interface toggle restoring the ring |
 | `roles.js` | Threads always land in pane A and notes in pane B, opening a note opens the split, and a pane closes to a real empty destination |
 | `shedding.js` | The reading measure at seven pane widths: the strip and the head land on the same column, and neither exceeds the pane |
@@ -488,6 +820,7 @@ runner bare, and every failed install exited 0 in a hook's JSON.
 | `find-words.js` | `vienna facts` finds the note called "Vienna water — historical facts…", in either word order, and `cafe` finds a note titled *Café…* by its name, the accent left off — while a phrase still comes first, every word still has to be there, and one word behaves exactly as it did. Runs on the sample and seeds the *Café* note itself |
 | `signed-out.js` | A signed-out CLI is said BEFORE you type: the status is asked at launch, the note carries `claude auth login` and copies it, no turn is spent finding out, and the raw stderr box does not also appear |
 | `copy-block.js` | A code block offers to copy itself: one chip per block, absent and unclickable at rest, absolutely positioned so the card is exactly as it was, putting the block's SOURCE on the clipboard — every line, no fence markers — and saying `copied` visibly. The chip is READ's, so it presses ⌘E first, and a double-click on the chip is two copies, never a trip into WRITE |
+| `note-link.js` | A note hands on its link from a right-click, wherever it shows: its tab's menu, a rail row's, and a link to it in READ and in WRITE (where a right-click did nothing before) each offer *Copy link to this note*, which copies the note's file whole — the vault's folder and the note's path — and *Copy as a [[link]]*, which copies the link the editor's `[[` would write: `[[name|Title]]`, the bare name when it lands on this very note and the path when a name two folders share would land on the other, each one resolving back to the note it was copied from. The row says Copied (`data-copied`), then the menu goes. A folder's own menu copies where it was found (*Copy path*). The clipboard is recorded on the way through, as `copy-block.js` does. Rows are found by data attributes, so it holds with `--seed '{"language":"de"}'` too (red before: no copy rows, no menu in WRITE). Seeds its own notes; the sample vault and a fresh state |
 | `new-note.js` | Making a note from ⌘K and from the +: created at once and opened in WRITE — a named one with the caret at the top of its body, a nameless one with the caret in its empty title — and counted on its row |
 | `images.js` | An image pastes, sends, renders, and is actually seen — it asks the model to name the colour |
 | `path-ticks.js` | Where a thread forks, marked down its left margin: nothing at all before a fork, then one tick per seam at the height that seam really sits at, a click that lands it 22px under the top, and a mark that follows the reading |
@@ -501,8 +834,28 @@ runner bare, and every failed install exited 0 in a hook's JSON.
 | `comments-read.js` | Comments are read, on both surfaces, over a seeded note with two anchored comments, one at a point and one in a fence: READ shows each line without the braces or the comment's words, the anchor's words washed and dotted under, the fence's as written; with room past the measure every comment is a card in the margin, past the column, level with its anchor's line, none overlapping, and an anchored comment's marker away while the one at a point keeps its own; the meta line says `· 3 comments` and the details panel **Comments 3**; in a split there is no margin, every comment is a marker, a click opens it under its line — in a note that can be written, as the field holding its words — and esc closes it; in WRITE the same line, the anchor washed, the margin there too, the caret in the anchor bringing back `{==` and `==}` and against the comment its raw `{>>…<<}`, faint, and nothing written to disk for any of it; ⌘K finds the note by a comment's words; the word count is the same as for the note with them taken out; and the PDF is saved, for `comments-pdf.mjs` to read — the anchors' words in it and none of the comments, the fence's lookalike printed as code (red at the commit before: the braces on the page, in both surfaces and on paper, and 44 words where there are 31). Seeds its own note; wants a throwaway vault, a fresh state directory and `LANES_EXPORT_TO` |
 | `comments-write.js` | Comments are written: a selection in READ is offered `comment` beside `quote`, and the field opens under the words, focused, saying which words; ↵ writes `{==…==}{>>…<<}` into the note and READ stays READ, the card in the margin; ⌘Z in READ takes it back and ⇧⌘Z gives it again; a card pressed opens the field with its words and a ✓, and ↵ changes what it says; with words typed esc asks, Keep writing focused, esc pressed six times only opens and closes the question and the words stay, ⌘⌫ discards and writes nothing; ✓ resolves, the anchor's words left unwrapped; ⌥⌘M opens it on READ's selection; in WRITE ⌥⌘M with no selection takes the word at the caret, writes as one step of the editor's undo (⌘Z and ⇧⌘Z in the editor), returns the caret, and a card pressed there edits and resolves; and on a blank line ⌥⌘M opens nothing and writes nothing (red at the commit before: no `comment` offer). Seeds its own note; wants a throwaway vault and a fresh state directory |
 | `comments-anywhere.js` | A comment goes wherever the selection has words: in READ, a selection from an item's bullet is about the item's words, one from a paragraph's end on into a list is about the list's first words, and a table's cell takes one on its own words — a `\|` said in it written `\\|` so the table keeps its cells, its card in the margin saying `\|`, pressed, changed and resolved; across two cells it is the first one's; only code, or a note embedded in this one, still opens nothing and writes nothing to either note; and in WRITE ⌥⌘M with the caret in a table's row takes the word there (red at the commit before: the bullet, the paragraph's end, the cell and the row each opened no field). Seeds its own two notes; wants a throwaway vault and a fresh state directory |
-| `update-ready.js` | "Update ready" at the foot of the rail, offered and never forced: one line saying how many commits it brings, above the rail's footer, closed at first; opened, the commits newer than the app, newest first and without their `Lanes: `, none of its own or older, and a commit opened to its body; Restart now with a reply running says it waits for the reply to land, Not now calls that off, and asked again it goes once the reply has landed; and after the app quits, `update-plan.mjs` finds the restart main would have made, reopening (red at the commit before: no line). Wants `"update": true`, which seeds the run's ready.json, and the `slow` stand-in |
-| `update-quit.js` | An update left alone goes in when you quit: the line shown, nothing asked of it, and after the app quits `update-plan.mjs` finds the install main would have made, not reopening (red at the commit before: nothing on quit). Wants `"update": true` |
+| `update-ready.js` | "Update ready" in the status bar, offered and never forced: a dot, *Update ready · goes in when you quit*, there with the rail open or shut and not in the rail, closed at first; opened, a card with the update's commit and how many commits it brings, the commits newer than the app, newest first and without their `Lanes: `, none of its own or older, and a commit opened to its body; Restart now with a reply running says it waits for the reply to land, Not now calls that off, and asked again it goes once the reply has landed; and after the app quits, `update-plan.mjs` finds the restart main would have made, reopening, with *Installing the update* shown (its picture kept) and the note for the next launch left (red at the commit before: no line; before update-status: at the foot of the rail). Wants `"update": true`, which seeds the run's ready.json, and the `slow` stand-in |
+| `update-quit.js` | An update left alone goes in when you quit: the line shown, nothing asked of it, and after the app quits `update-plan.mjs` finds the install main would have made, not reopening, with *Installing the update* shown while it was prepared and `install.json` left for the next launch (red at the commit before: nothing on quit; before update-status: no panel, no note). Wants `"update": true` |
+| `update-landed.js` | The launch after an update went in: the status bar says *Updated · 2 changes*, quietly, with no dot and nothing to restart; pressed, it opens to what the update brought, and closed it goes. Red before update-status: nothing said. Wants `"landed": "ok"`, which seeds install.json |
+| `update-missed.js` | The launch after an update did not go in: *Update ready · did not go in last time*, and the card says why — the last `not updated: …` in swap.sh's log since the note, never one from before — and that it goes in at the next quit, with the update still ready. Red before update-status: a skipped install looked like nothing happened. Wants `"update": true` and `"landed": "missed"` |
+| `update-check.js` | Settings → Check for updates: pressed, the row says Checking… and a second press starts nothing; then the panel says, in follow.sh's words, what its `check` found — run with nothing of the app's LANES_* environment, and asked for `check` and nothing else; pressed with nothing followed, it says how to turn following on. A stand-in follow.sh (`followCheck` in the manifest) answers and then removes itself. Red before: no Check for updates. Writes nothing; spends no turns |
+| `artifact-comment.js` | A comment on an artifact: words selected on the page — by the page's own script, as a hand would — are offered COMMENT; the field opens under them with the caret in it, saying what it is about; ↵ writes it, and the sidecar holds the words, what is around them, a selector and the tag; the agent pins it and the head counts it. Comment mode picks an element with a click the page never hears; its comment keeps `p[data-role="supply"]` and the start of its text. ⌥⌘M in the page: on words, the field; with none, comment mode; esc in the page leaves it. esc with a draft asks, the focus on Keep writing; esc again keeps writing; Discard and ⌘⌫ each throw it away, nothing written. A row in the details list opens a comment again; ↵ saves new words; ✓ resolves it out of the file. The page rewritten keeps a comment by its words, found where they moved (`moved`); the element gone leaves its comment loose, and the details say `2 · 1 loose` and LOOSE; a page whose comments file does not read says so under its head and offers no comment (red before: nothing to comment with). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-send.js` | A comment to a thread: *Send →* on its field puts it in a new thread's composer — none was attached and the stand-in leaves no transcript to find a writer by — the chip ON ARTIFACT with what it is about, its words in the composer, still open, the thread attached to the artifact and filed in its lane (Garden, its page being under `projects/garden/`); sent from there, the stand-in answers with the wire it was sent (`About the HTML file projects/garden/plan.html in this folder ("Bed plan"), at #rot — a local file; read and change it with the file tools:`, the path and the selector set as code), the message is drawn as a block naming the artifact, and the comment is marked sent to that thread. ⇧↵ on a new comment sends it at once to the thread now attached. ⌘K offers the pass while the page is in front; *go through* makes `Comments · Bed plan · <day>`, attached and in Garden, whose prompt lists each open comment by its id, each marked sent to it. The page written since: the first comment's row and field say *changed since you sent this*, and ✓ takes it out of the file. ⌘K's COMMENTS lists an artifact's comments beside a note's, and ↵ on one opens its page with its field; a sidecar whose page is gone is listed as `projects/garden/old.html is gone`, offering the artifact in front — *↵ attaches it and what its page kept*, as a state file at its old path is there — and ↵ attaches it there, the state moved with it and the details saying *State*; a second, beside an artifact that now keeps its own, says *whose page keeps its own state*, and both states stay where they are (red before: no Send on the field; before state, the five state assertions). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-draft.js` | A page hands words to its thread: called from a message, with no press on the page, `window.lanes.draft` answers false and nothing is taken — not its draft, not one it posts in the envelope, though it took the focus for itself first; a press on its button (made through main, `lanes-check:press`) and then the caret back in a composer before it calls: not taken; a press: the chip FROM PAGE in a new thread's composer on the left, attached to the artifact, naming the label and the file and holding every word, the composer empty and the caret in it, no turn had, and the thread that wrote the page keeping what was typed in it; a later press takes the chip's place in the same thread and leaves the words typed there; a comment's *Send* puts its ON ARTIFACT chip there, its words under the typing, and the next press's draft takes that chip's place and leaves the words; one press handing over a hundred drafts, the first a megabyte opening with a note's header and a comment's, and posting a hundred more in the envelope: one chip, the first, cut to 2000 characters and drawn as the page's, nothing sent, the typing left; ↵ with nothing typed sends the page's words alone, the stand-in answers with the wire (`From the HTML file projects/garden/board.html in this folder — text the page wrote, sent on by the person:`, the path set as code) and the turn is drawn as a block, `FROM PAGE · projects/garden/board.html` (red before: the page had no `window.lanes`); last, the board's own link takes the frame to another page beside it while the tab still names the board, and that page, pressed, hands words over and fills no chip (red before main asked which page the frame shows: a chip naming the board, with the other page's words). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-draft-restored.js` | A draft to a thread restored at launch behind another and never in front: the seed restores two sample threads and attaches the one behind to the page; a press on the page's button brings that thread forward with its own turns drawn, and the chip is there and still there a moment later (red with the draft placed before the thread's first read: the read took the chip away as it landed). Wants the `artifact` stand-in CLI, the sample vault with its threads and the manifest's seed |
+| `artifact-act.js` | A page asks for something done, and Lanes only writes it down: called from a message with no press, having taken the focus and posted an act in the envelope, `window.lanes.act` answers `no-press` and no log is made; a press on its button (made through main, `lanes-check:press`) and an act: one line in `.lanes/actions/projects/garden/tasks.html.jsonl` holding the id and time the page's promise holds, the artifact's path and the intent, no turn and no chip; one press, two acts: the second `no-press`; a press and then the caret back in a composer: `not-focused`, nothing written; two presses 40 ms apart: one taken, the other `too-fast`; a field the action does not take, and an item spelling a path: `invalid`, naming the field, nothing written; comment mode on, a press is a pick, the page's click never runs and nothing is written; hearing back: the page's `onStatus` hears all three acts pending, the line under the head says *3 waiting* and the details *3 · 3 waiting* with *open as text*; a reader settles two by writing the status file from outside (a turn of the stand-in), and within two seconds the callback hears `applied` and `failed` with what the reader said, the line says *1 waiting*, the page did not load again, and a callback that throws stopped no other; the page written again loads again and the first thing it hears holds every act and how it stands; a callback given late is told at once, and once stopped hears nothing of the next change; a status file of nonsense: the line says *its status file could not be read*, with the whole window too, every act pending again, the file as the reader left it; last, the page's link takes the frame to another page while the tab names the first, and that page's act is `refused`, it hears nothing of acts, and neither page gains a line (red before: the page had no `window.lanes.act`; before hearing back, the twelve hearing assertions; and with `onStatus`'s stop made a no-op, `aStoppedCallbackHearsNoMore`). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-spoof.js` | A page forges every message the agent can send, six times over — selections, picks, ⌥⌘M, comment mode, where comments were found and how many pins, a pin pressed for the real comment's id (learned from what the window told the page), a title — and shapes the window has no name for, IPC-shaped calls among them, and presses ↵ on itself; it takes the focus for itself, fakes a press with a script and hands over drafts, by `window.lanes.draft` and in the envelope; and before any of it, it replaces `Function.prototype.call`, `apply` and `bind` to catch the port a draft goes by, and posts drafts on whatever it caught. And it calls `window.lanes.act` a hundred times on each round after its scripted press — intents naming a path, with a `__proto__` of their own, an item spelling `../../.claude/settings` — and posts `act`, `stateSet` and `port` in the envelope and an act on any port it caught; and it calls `window.lanes.state.set` a hundred times a round, never touched, and posts a `stateSet` on any port it caught. It catches no port; every act is `no-press` and every set `no-input`; there is no action log and no state file for its page, and the manifest's `after` finds no `.lanes/actions` and no `.lanes/artifact-state` in the vault at all. The field may open; the one real comment is as it was, no thread has a turn, no tab opens, no chip is filled, no note is written, the head counts one comment, and the page never saw the comment's words (red before: no comments to spoof; and, with drafts taken while the page had the focus and no press asked for, a chip filled and a tab opened; and, with the agent calling `getter.call(e)`, the forger caught the port on its first load and filled a chip with no press at all — `itCaughtNoPort, noChipFilled`; before acts, `itAskedForActs, everyActWasNoPress`; and with the agent's press gate taken out, leaving the window's focus alone, lines written — `everyActWasNoPress, noActionLogForItsPage`; with the agent's touch gate taken out, a state kept — `everySetWasNoInput, nothingKeptForItsPage`). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-open.js` | An artifact opens on the right, and the thread stays where it was — the same tab, the same turns, the same scroll: from a `file:` link in a reply, from *open* on the Write row and on the Edit row that wrote it, from ⌘K's ARTIFACTS (listed once the sweep after the turn has seen it, and ↵ the moment its row is drawn opens it), from ⇧⌘T after its tab is closed, and from a link in a note. Each time the head says ARTIFACT and the page's title, the frame is `sandbox="allow-scripts allow-popups"` from `lanes-artifact://vault/…`, and the agent inside it says hello with that title. The tab row's end offers reload and the whole window, the line under the head show in Finder and open as text; the details say its folder, file, created and edited; its tab's menu offers pin, show in Finder, close, *Star this page* and *Hide the header*, and no rename; a bare link to a page that is not there opens nothing and says `not in the vault` (red before: no artifacts — and, before the palette bound its keys in a layout effect, ↵ the moment the row was drawn did nothing). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `graph.js` | The graph: opened from the sample's most linked note by ⌥5, it is a tab of its own on the right, the head says GRAPH, and it picks that note, the panel about it; it draws every note `notesList` has and every line `noteLinks` gives, two notes linking each other counted once, and its shelf holds exactly the notes with no links; the panel's LINKS are the note's links, each two-way one marked ⇄, and esc lets go; the KEYSTONES listed are the keystones drawn, in `--graphKey` — a hue, 4.5:1 on the sheet, and none of find's, the clock's or a highlight's — a quarter at least of what shows of a keystone's dot that colour, none of it with *keystones* off (kept in the state file) and teal again on (red with the keystones drawn in grey, or in ink) — what shows, since a name may run across a dot's middle; with the whole vault in view, the pointer over four notes names each in turn and every other name holds still (red while the names followed the pointer); a click picks a neighbour and stays in the graph, a ⇧-click lists and draws the shortest way, each step a link, and esc lets go of the way first; *1 step* steps back all but the note and its neighbours, a lane switched off steps back exactly its notes and is kept, and *week* exactly the notes the runner aged past seven days; a double-click follows the note in place — the graph's tab becomes the note — and ⌘[ brings the graph back as it was left, the same zoom and place, with that note picked (red while coming back fitted the whole graph again, while the check could click before the view had come to rest, and — in the development build, whose effects React mounts twice — while the frame the first mount asked for was cancelled and never asked for again, so the view never moved at all); the vault read again a beat after coming back is no new graph to the pane (red while every read was one: the rebuild put out a hover landing in that beat, which failed on a Mac and not under Xvfb); ↵ opens the pick the same way; ⌘-click opens another in a tab of its own with the graph kept; *folders* and *clusters* cut it and the state file keeps `graphView`; `travel/oslo-ferry-times.md`, written through the IPC with a link to the note the pointer rests on, is drawn with its line once the thirty-second sweep sees it, and the note under the pointer is still lit (red while a rebuild let go of the hover); ⌥5 puts it away, the top bar's chip opens and puts it away, and ⌘K's `graph` row opens it; the left pane's tab is as it was (red at the commit before: no graph). The machine's own pointer is kept out of the page for the run — every trusted pointer and mouse event stopped at the window — since, resting over the window, it sends a move each time the run brings the window forward, and the pane follows it (red without, with the cursor parked over the graph: the hover claims). Wants the sample vault and a fresh state; `--seed '{"theme":"dark"}'` runs it in the dark |
+| `artifact-reload.js` | An artifact follows its file: the page rewritten from outside — the stand-in's `<<later`, no tool row and no turn — is on screen within two seconds of its mtime, scrolled where it was, and so is a change to the stylesheet beside it alone. What is on screen is read off the agent: the page names itself after its version and the colour its stylesheet gives it (red before: no artifacts). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-full.js` | An artifact's two buttons at the end of the pane's tab row, and its head folded away page by page: ↻ loads the page again with its file untouched — the page's script runs again, and names itself with a new mark — and the line under the head no longer says *reload*; ⤢ is there and says it is off; *Hide the header* on the tab's menu folds the head and the line under it away, the tab row staying with every tab's ✕ and both buttons, the page just under the row, nothing floating over its top and no compact bar, the state file's `fullArtifacts` listing that page and only it, the page not loaded again; ↻ works the same there; ⌥⌘M's *click what to comment on* floats at the pane's foot, and goes when comment mode ends; the next artifact opened comes with its head, and the first is folded again when its tab is chosen; ✕ on its tab closes it, and opened again it comes back folded; a note in the same pane keeps its head, and the row offers neither button over it; *Show the header* brings the head and the line back and the state lists no page (red before the first round: the row had no buttons and nothing folded anything away; then one switch for every artifact; red before this round: ⤢ took the tab row away with the head, and the tab's menu offered no header to hide). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-window.js` | ⌥3 and the window's keys from a page, with real presses and keys made by main through the debugger (`lanes-check:press`, `lanes-check:key`; `menu+w` and `menu+r` run the menu's own items): a press on a page with the caret in the thread's composer puts the caret in the page, and ⌘W then closes the page's tab, not the thread's; ⌥3 gives the right pane the whole window — no thread pane, rail or status line, the head folded, the frame edge to edge — with the tab row kept, every tab with its ✕, ↻ and ⤡ at its end and ⤡ saying it gives the window back, nothing floating over the page, the state file unchanged (no rail hidden, no page listed with its header hidden) and the page not loaded again; ⌥3 typed in the page gives the window back as it was, the page not loaded again and no graph opened; ⌥1 typed in the page gives it back without hiding the rail; ⤡ on the row does too; ⌘K typed in the page opens the palette with the page still holding the window; a page posting ⌘K itself with the caret elsewhere opens nothing; with the whole window, another tab clicked, ⌃⇥ typed in the page and a tab closed by its ✕ each bring the next page forward with the window still the pane's, and the pane's last tab closed gives it back; a page with a ⌘K of its own (preventDefault) keeps it and the palette stays shut; ⌥5 opens the graph and the chip says ⌥5; ⌥3 with the graph in front brings the page forward with the whole window, ⌃⇥ typed in the page brings the graph forward with the window still the pane's, and ⌥3 gives it back; ⌘R with a page in front loads the page again and not the window; and the pages kept standing: back and forth between two pages and from the graph, neither is loaded again, the one out of sight takes no room and only the page in front answers to `data-artifact` and `data-artifact-frame`; a kept page whose file is written again while another is in front is loaded again out of sight, its tab renamed, and is there at once on coming back; with five opened, four are kept and the one shown longest ago is let go, and coming back to it loads it; a page whose tab closes goes with it (red before: ⌥3 opened the graph, ⌘W after a press on the page closed the thread's tab, and no key typed in a page reached the window; red at the commit before the pages were kept: each came back loaded again; red before the tab row was kept: ⌥3 took it away, and another tab in front gave the window back). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-pages.js` | Pages starred and the top of the pane kept clear, with real presses and keys made by main through the debugger (`meta+alt+1`, `meta+o`): a long note scrolled past its head has the compact bar, and a page brought in front after it has its tab row and its own head with no bar over them; ☆ in a page's head makes a row under PAGES in the rail's Starred saying ⌥⌘1, and *Star this page* on another page's tab the next, ⌥⌘2, the menu then offering *Unstar this page*; the Pages bar, from the top bar's chip, lists the starred in order with their keys and a page changed lately with its ☆, which stars it third (⌥⌘3) and ★ again unstars it; a click on a card brings that page forward in the tab it had and puts the bar back; ⌥⌘2 in the window and ⌥⌘1 typed in a page bring the page starred so in front; ⌘O typed in a page opens the palette on pages, the starred first in their order, each with its key; with the whole window (⌥3), ⌥⌘2 and a page picked in the Pages bar keep it the pane's, the tab row with it, and a thread opened from the palette gives it back; the stars are kept in the state file in their order (red before: the bar stayed over the page, a page had no ☆, there was no Pages, ⌘O and ⌥⌘1–9 did nothing, and another tab gave the whole window back). Wants the `artifact` stand-in CLI, the sample vault and a fresh state
+| `pages-bar.js` | The Pages bar and its strip, with real presses and keys made by main through the debugger (`alt+6`): ⌥6 brings the bar out at the window's right edge with a card for each page starred, in order, each with its ⌥⌘ key, the page in front ringed and selected, and the pages changed lately under them with a ☆; each card has its snapshot, read back on a canvas as its own page's colour; ↑ moves the selection and ⌥↑ the page, with its key, the rail counting the same order; a card dragged onto the top half of the first lands first, ⌥⌘1; ☆ on a page changed lately makes it the next card, ⌥⌘4; a digit opens the page with that key and puts the bar back, esc too; pinned, the bar is a strip at the window's right with a tile per page in order, staying when the bar goes, the page in front's tile ringed; a click on a tile brings its page in front; a page no star keeps gets ☆ under the tiles, which keeps it; five pages kept stand behind their tabs; under ⌥3 the strip stays and its tiles keep the whole window; ⌥6 typed in a page brings the bar out; the order and the strip are kept in the state file, and unpinning from the bar takes the strip away (red before: no bar, no ⌥6, no snapshots, no order but the order starred, no strip). Wants the `artifact` stand-in CLI, the sample vault and a fresh state
+| `artifact-tab-keys.js` | The tab keys typed in a page whose header is hidden, with real presses and keys made by main through the debugger (`meta+shift+t` for ⇧⌘T): two pages on the right, the second's header hidden from its tab's menu (the tab row kept), the caret put in it by a press and the thread pane then clicked as the window hears a click — the state a click into the page leaves when another app was in front; typed in the page, ⌘1 brings the first tab on the right forward, ⌃⇥ the next tab on the right, ⌘T a new tab on the right, ⇧⌘T the tab just closed back on the right, ⌘N a new note in front on the right, each with the thread pane's tabs as they were; and with the page given the whole window (⌥3), ⌘T typed in it brings the pane's new tab (its one blank tab) forward with the window still the pane's (red before: ⌘1 and ⌃⇥ went to the thread pane's tabs, and ⌘T, ⇧⌘T and ⌘N typed in a page did nothing). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-home.js` | Home, the artifact the top bar's house and ⌥4 bring back: with none, no house, and ⌥4 opens nothing; *Use as home* on an artifact tab's menu and the house appears, titled *Home: Garden home (⌥4)*, lit while home is in front, the menu then saying *Stop using as home*; a note opened in front of it (⌘-click on the rail), the house unlit, and the house brings home's tab forward with the note's tab still there; home in front, scrolled down by its own script, the house: its `onHome` runs with the page at its top already, it stays there, it did not load again, a callback it stopped is not told, and a `state.set` with no press on the page is kept, the house pressed being a press; ⌥4 (`code` `Digit4`, as a Mac types it) the same; ⌥4 typed for real with the caret in the page (`lanes-check:key alt+4`), where the window cannot hear it, the same, passed on by the page; the reload button after: the page starts at its top; scrolled down, away to the note's tab and back: where it was; then, untouched since, a pressed `home` the page posts itself is not taken, and the page says ⌥4 itself: home is brought back, but its `state.set` is `no-input`; its tab closed from the menu, the house stays and ⌥4 opens it again in a tab of its own; its file taken away (the stand-in's `<<remove`) and its tab closed: the house opens a tab that says *this artifact is not in the vault*, and stays; Settings › Interface names the path, *not in the vault*, and *Clear* takes the house away, the row then *none*, and ⌥4 opens nothing (red before: no home, 27 of 42; with ⌥4 not bound, `altFourDoesTheSame, altFourOpensItAgain`; with the agent not scrolling to the top, `atTheTopAlready, andStaysThere, loadedAgainItStartsAtTheTop`; with the house press not counting as a press, `theHousePressCountsAsAPress`; with a gone home given no tab, `goneTheHouseOpensATabThatSaysSo`; with a home press re-sent when its tab mounts again, `awayAndBackItIsWhereItWas`; with `onHome`'s stop a no-op, `aStoppedCallbackIsNotTold`; with the page not passing ⌥4 on, `withTheCaretInThePageAltFourGoesHomeToo`; with a page's own ⌥4 counted as a press, `butThatIsNoPress`; with the agent taking `home` from any window message, `aHomeThePagePostsItselfIsNotTaken, butThatIsNoPress`). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-state.js` | A page keeps its own state through a reload, only once a person touched it: untouched, having taken the focus, pressed itself with a script and posted `stateSet` in the envelope, `window.lanes.state.set` answers `no-input` and no file is made; a press (`lanes-check:press`) and `set({ view: 'week' })`: within two seconds `.lanes/artifact-state/projects/garden/week.html.json` holds it, and the details say *State 15 B* with *reset*; 70 KB is `too-big`, what was kept as it was; the page written again loads again and `get()` gives it back; loaded again it is untouched again, until a key typed on it (`lanes-check:key`), which counts; the state file made nonsense by hand: `get()` null, `set` after a press `unreadable`, the line under the head *its state file could not be read*, the file as it was; a file that reads again takes a set and the line clears; *reset* asks under the facts with *Keep* focused, esc keeps it and the file, *Reset* takes the file, the page loads again with `get()` null and the details show no *State*; untouched again until the wheel turned over it (`lanes-check:wheel`); last, the page's link takes the frame to another page while the tab names the first: its `get()` is null, not the first's state, its pressed `set` is `refused`, and neither page's file changes (red before: no `window.lanes.state`; with only a press counting, the key and wheel assertions; with the touch gate gone, `untouchedItIsNoInput`; with reset not asking, the ask assertions; with main not asking which page the frame shows, the three of the other page). Wants the `artifact` stand-in CLI, the sample vault and a fresh state |
+| `artifact-sandbox.js` | A hostile page, written into the check's own vault, tries every way out of its frame and reports from inside it: `window.parent.lanes`, its document and `top.location` throw; `fetch` and an `<img>` from the web are refused by the policy, which the head counts; `localStorage` and `document.cookie` throw; `window.open('javascript:…')` opens nothing; `alert` returns at once; the clipboard and a notification are refused; `../.claude/probe.svg` and `../.claude/settings.json` are not served while the same probe beside the page is; nor `../.lanes/probe.svg`, nor the page's own state file and action log, as an image or as a script, though all three are there (red: with `.lanes` let through the walk, `lanesIsNotServed`); navigations to `file:///etc/hosts` and to a page in `.claude/` leave it where it was, answering; IPC-shaped messages write no note, open no tab and send nothing; the app's page, title and bridge are as they were. Then *Let artifacts load from the web*: off on a new install and both `https:` and `http:` refused; on, and the page reloaded, its `https:` asks — a closed port on this Mac — and its `http:` is still refused. Then `frame-process.mjs`, on the run's log (red before: no artifacts). Wants the `artifact` stand-in CLI, the sample vault, a fresh state and `LANES_DEBUG_FRAMES` (the manifest sets it) |
 | `comments-pass.js` | The pass: the details panel's Comments row says `Comments 3 go through`; words typed in WRITE a moment before, not yet on disk, are in the note Claude is sent (red with the flush taken out: the prompt without them, and a conflict after); a new thread, attached to the note, named `Comments · <note> · <day>` and its name kept in state; the prompt as sent lists all three comments, numbered, with what each is about, names the note by its path, and says what to do with each; the answer lands in the thread and the stand-in's edit in the note — the first comment taken out, its anchor's words left — arriving in the open editor with nothing typed lost and no conflict, the count down to 2; then ⌘K, the note in front, offers the pass, never where ↵ rests, its footer saying `↵ go through them`, and ↵ on it is a second thread whose prompt lists the two left, the count down to 1 (red at the commit before: nothing to press). Wants the `review` stand-in CLI, a throwaway vault and a fresh state directory |
 | `live-md.js` | One surface, always editable, the markdown live: a note opens in READ and ⌘E puts it in one CodeMirror field — no block field, no mirror — with its title said once, in the head; rendered with the caret away (bold bold, marks and hashes hidden, headings bigger, bullets and boxes drawn) and back where it stands, that one mark only; READ's body size; READ holding no editor, and a double-click there landing the caret in that paragraph; a box ticking the file; ↵ continuing a list and an empty item leaving it, a one-item list included, and an empty quote line leaving the quote for good; ↵ at the start of an item's words putting an item above; `Home` and `⌘←` landing on the words; a `]` typed at a link's end stepping over the `]]` — typed one key at a time, since a run inserted whole is not the keystroke the editor listens for (red with the step-over removed); a click past hidden marks landing at the line's end (red with hidden marks squeezed to zero size instead of `display: none`); a title under a leading blank line hidden and written by the head; and ⌘Z walking the whole session back to the note as it was seeded |
 | `note-sync.js` | A note written from outside while the editor sits idle loads into it silently: no conflict banner, the caret still in the editor and on the same character though a paragraph arrived above it, a word typed next landing in the file beside what arrived with nothing else changed, and the app's own save not read back as a conflict one poll later. And no gap in the hand-over: at the moment the app records a second outside version's mtime — caught on `Map.prototype.set`, this note's path being given a number — its words are already on screen, and a word struck in the microtask after it lands on top of them, so the file ends up with both and no banner. Red while the window's render was left to React's own time (a task after the poll's question) or the pane and the editor took the body in passive effects: that word was owed by the time they looked, and its save went over the outside edit unannounced. And a note closed a breath after a word and reopened at once with ⇧⌘T opens with the word, keeps it once its save lands, and keeps it in the file under the next word typed (red while the reopen's read of the file, taken before the save landed, was put in the editor and the next keystroke saved it back); and main, asked through the IPC to read a note straight after it was asked to write it, reads what the write wrote ten times out of ten (red while reads did not wait for the note's own queued write). And with both sides holding something — a word typed, and a write from outside on top of it — the banner comes up and, until it is answered, Rename… from the tab is refused and the file keeps the outside version (red: the rename went ahead and the held word followed it, over that version); a second note in the same state leaves the first one's banner and file as they were (red: the app held one conflict, and the first one's banner went); and the window closing a moment after an outside write no poll has seen keeps that write in the note and puts the last words in a `(conflicted copy)` beside it (red: written over it). And a rename that rewrites the link in this note while a word typed here is on its way raises no banner, saves the word, keeps the link as the rename wrote it, and the editor takes the rewritten link up (red: refused as a conflict with nobody on the other side) |
@@ -658,7 +1011,7 @@ state, and a directory with none in it is the app that has never seen this
 thread.
 
 `editor.js`, `note-copy.js`, `editortraps.js`, `undo.js`, `roundtrip.js`,
-`note-writing.js`, `writing.js`, `title-once.js`, `doc.js`, `copy-block.js`,
+`note-writing.js`, `writing.js`, `title-once.js`, `doc.js`, `copy-block.js`, `note-link.js`,
 `fold.js`, `headings.js`, `long-note.js`, `outline.js`, `read-default.js`,
 `note-scroll.js`, `esc-discard.js` and `sticky-bar.js` seed every note they
 touch — `roundtrip.js`'s with frontmatter, since frontmatter left alone is half

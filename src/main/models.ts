@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { resolveClaude } from './which'
+import { t } from '../shared/i18n.ts'
 
 /**
  * Does the CLI know this model?
@@ -43,19 +44,19 @@ const cleanReason = (out: string): string => {
     .split('\n')
     .map((l) => l.trim())
     .find((l) => /issue with the selected model|does not exist|not have access|invalid/i.test(l))
-  return line || out.trim().split('\n')[0] || 'The CLI would not accept that model.'
+  return line || out.trim().split('\n')[0] || t('The CLI would not accept that model.')
 }
 
 export function checkModel(cliId: string): Promise<{ ok: boolean; reason?: string }> {
   const id = cliId.trim()
-  if (!id) return Promise.resolve({ ok: false, reason: 'Give it a model id.' })
+  if (!id) return Promise.resolve({ ok: false, reason: t('Give it a model id.') })
 
   return new Promise((resolve) => {
     let claude: ReturnType<typeof resolveClaude>
     try {
       claude = resolveClaude()
     } catch {
-      return resolve({ ok: false, reason: 'Could not find the `claude` command.' })
+      return resolve({ ok: false, reason: t('Could not find the `claude` command.') })
     }
 
     const child = spawn(
@@ -79,13 +80,13 @@ export function checkModel(cliId: string): Promise<{ ok: boolean; reason?: strin
       resolve(v)
     }
     const timer = setTimeout(
-      () => done({ ok: false, reason: 'The CLI did not answer in time. Try again.' }),
+      () => done({ ok: false, reason: t('The CLI did not answer in time. Try again.') }),
       TIMEOUT_MS
     )
 
     child.stdout.on('data', (d: Buffer) => (out += d.toString()))
     child.stderr.on('data', (d: Buffer) => (out += d.toString()))
-    child.on('error', (err) => done({ ok: false, reason: `Could not run claude: ${err.message}` }))
+    child.on('error', (err) => done({ ok: false, reason: t('Could not run claude: {why}', { why: err.message }) }))
     child.on('close', (code) =>
       done(code === 0 ? { ok: true } : { ok: false, reason: cleanReason(out) })
     )

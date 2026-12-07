@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FindEngine } from './NoteEditor'
+import { t } from '@shared/i18n'
 
 interface Props {
   /** The pane this bar belongs to; matches are scoped to its content. */
@@ -292,7 +293,7 @@ export default function FindBar(p: Props): React.JSX.Element {
             p.onClose()
           }
         }}
-        placeholder="Find in this pane"
+        placeholder={t('Find in this pane')}
         style={{ width: 150, font: '400 11.5px var(--sans)', color: 'var(--ink)' }}
       />
       {/*
@@ -318,7 +319,7 @@ export default function FindBar(p: Props): React.JSX.Element {
         <div
           key={g}
           onClick={() => step(i === 0 ? -1 : 1)}
-          title={i === 0 ? 'Previous (⇧↵ · ⇧⌘G)' : 'Next (↵ · ⌘G)'}
+          title={i === 0 ? t('Previous (⇧↵ · ⇧⌘G)') : t('Next (↵ · ⌘G)')}
           className="tab"
           style={{
             width: 20,
@@ -337,7 +338,7 @@ export default function FindBar(p: Props): React.JSX.Element {
       ))}
       <div
         onClick={p.onClose}
-        title="Close (esc)"
+        title={t('Close (esc)')}
         className="tab"
         style={{
           width: 20,

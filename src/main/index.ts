@@ -1,5 +1,5 @@
-import { app, BrowserWindow, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron'
-import { readdir, readFile, writeFile } from 'node:fs/promises'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, type MenuItemConstructorOptions } from 'electron'
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { CliSession, knownFlags } from './cli'
@@ -11,6 +11,7 @@ import {
   createUntitled,
   listNotes,
   noteLinks,
+  vaultGraph,
   noteMtime,
   noteOwnChange,
   notesChanged,
@@ -28,13 +29,47 @@ import {
   setReadOnlyFolders,
   writeNote,
   writeNoteSync,
-  drainWrites
+  drainWrites,
+  artifactPath,
+  notePath,
+  artifactsMoved,
+  listArtifacts,
+  mediaPath,
+  saveAttachment
 } from './notes'
+import {
+  actOnArtifact,
+  artifactActs,
+  flushPageStates,
+  getPageState,
+  pageStateInfo,
+  resetPageState,
+  setPageState,
+  artifactComments,
+  artifactInfo,
+  artifactMtime,
+  artifactShown,
+  changeArtifactComments,
+  openArtifactActs,
+  openArtifactSource,
+  reattachArtifactComments,
+  searchArtifactComments,
+  registerArtifactScheme,
+  serveArtifacts
+} from './artifacts'
+import { fenceAllows, isArtifactPath, isArtifactUrl, typeOf, vaultPathOfUrl } from '../shared/artifacts'
+import { MEDIA_MAX } from '../shared/link'
+// The agent every artifact's page is served with, bundled from TypeScript at
+// build time (see `agentScript` in electron.vite.config.ts).
+import AGENT from '../renderer/src/artifact/agent.ts?agent'
+import { handle, listen } from './ipc'
 import { forkThread, loadThread } from './sessions'
+import { checkElsewhere, transcriptStamp } from './elsewhere'
 import { searchThreads, warmThreadText } from './threadText'
 import { deleteSkill, listSkills, writeSkill } from './skills'
 import { flushNow, loadState, patchState, readVaultSync } from './state'
 import { exportNotePdf } from './pdf'
+import { clearVoiceCache, keyState, listVoices, say, setKey } from './voice'
 import { locate, openFound, revealFound } from './locate'
 import { loadWindows } from './windows'
 import { checkModel } from './models'
@@ -42,10 +77,25 @@ import { titleFor } from './title'
 import { runShown, settleRuns, startScheduler } from './scheduler'
 import { driveRefusal } from './guard'
 import { DEV, devEnv } from './dev'
-import { openOutside, stays } from './open'
-import { foldersIn, isSessionId, lanesIn, sanitizeStatePatch } from './ipcGuard'
-import { changeVault, ensureVault } from './vaultChooser'
-import { cancelRestart, currentUpdate, installOnQuit, restartIntoUpdate, startUpdates } from './update'
+import { openOutside, openSpokenContent, stays } from './open'
+import { foldersIn, framesOf, isSessionId, lanesIn, sanitizeStatePatch } from './ipcGuard'
+import { pageShots, takePageShot } from './pageShots'
+import { changeVault, ensureVault, pickFolder, takeSample } from './vaultChooser'
+import { runSetup, takeWelcome, type SetupDeps } from './setup'
+import { langOf, setLang, systemLangOf, t, type Lang } from '../shared/i18n.ts'
+import {
+  cancelRestart,
+  checkForUpdates,
+  currentUpdate,
+  installBusy,
+  installOnQuit,
+  restartIntoUpdate,
+  startUpdates,
+  updateLanded
+} from './update'
+import { installingPanel, showInstalling } from './installing'
+import { forgetPhone, linkEvent, linkStatus, linkThreadsMoved, pairAgain, startLink, stopLink, switchLink } from './link'
+import { placeGuides } from './guides'
 
 /*
  * dev.ts answers "is this the packaged app?" without asking electron, for a
@@ -98,6 +148,11 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
   process.exit(0)
 }
+/*
+ * The scheme an artifact's page is served under, said before `ready`: only a
+ * scheme registered by then is one a page may be loaded from. See artifacts.ts.
+ */
+registerArtifactScheme()
 
 /**
  * The page this app is: the dev server in development, the built `index.html`
@@ -112,8 +167,13 @@ const OWN_PAGE = RENDERER_URL ?? pathToFileURL(INDEX).href
  * what every copy button does (`navigator.clipboard.writeText`). Nothing in
  * the app asks for a camera, a location, notifications or anything else, so
  * nothing else is granted — to the page or to anything that got into it.
+ * And only to a window's own page: an artifact's frame is granted nothing,
+ * the clipboard included. (A press on an artifact's page can still copy with
+ * `document.execCommand('copy')`, which asks no permission: docs/known-gaps.md.)
  */
 const GRANTED = new Set<string>(['clipboard-sanitized-write'])
+const grants = (permission: string, url: string | undefined, origin: string | undefined, mainFrame: boolean | undefined): boolean =>
+  GRANTED.has(permission) && mainFrame !== false && !isArtifactUrl(url) && !isArtifactUrl(origin)
 
 /**
  * NOWHERE TO GO. Every web contents the app makes — the window, and the hidden
@@ -125,7 +185,12 @@ const GRANTED = new Set<string>(['clipboard-sanitized-write'])
  *    `loadFile` never ask), which is why the print window still prints.
  *  - A new window is never made. What a `target=_blank` link asked for goes
  *    through the one door out (open.ts).
- *  - No `<webview>`, and no permission but the one above.
+ *  - A frame inside a page — an artifact's, the one frame the window holds —
+ *    may go only to another artifact in the vault, as `artifactPath` allows
+ *    it. A link in it to the web or to mail goes out through the one door;
+ *    anywhere else, it stays where it is.
+ *  - No `<webview>`, and no permission but the one above, to a window's own
+ *    page alone.
  */
 app.on('web-contents-created', (_e, contents) => {
   const stay = (e: Electron.Event<{ url: string }>): void => {
@@ -135,13 +200,44 @@ app.on('web-contents-created', (_e, contents) => {
   }
   contents.on('will-navigate', stay)
   contents.on('will-redirect', stay)
+  /*
+   * A page's link to a note of the vault — `href="plan.md"`, beside the page
+   * or anywhere in it — shows the note first, in a card over the page, and the
+   * page stays where it is: a dashboard is where you were, and a glance at a
+   * note should not take you away from it (`NotePeek`, its Open takes it to a
+   * tab). A ⌘-click, or a shift-click, which ask for a tab of their own,
+   * open the note in one at once, as the same link in a note would. Only a
+   * note the walk would list: nothing in a hidden or skipped folder, nothing
+   * that is not there.
+   */
+  const noteOfPage = (url: string): string | null => {
+    const rel = vaultPathOfUrl(url)
+    return rel === null ? null : notePath(rel)
+  }
+  contents.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame) return
+    const rel = vaultPathOfUrl(e.url)
+    if (rel !== null && isArtifactPath(rel) && artifactPath(rel) !== null) return
+    e.preventDefault()
+    const note = noteOfPage(e.url)
+    if (note !== null) contents.send('lanes:peekNote', note)
+    else if (/^(https?|mailto):/i.test(e.url)) void openOutside(e.url, contents)
+    else console.warn(`lanes: frame navigation stopped: ${e.url.slice(0, 200)}`)
+  })
   contents.on('will-attach-webview', (e) => e.preventDefault())
-  contents.setWindowOpenHandler(({ url }) => {
-    void openOutside(url, contents)
+  contents.setWindowOpenHandler(({ url, disposition }) => {
+    const note = noteOfPage(url)
+    const ownTab = disposition === 'background-tab' || disposition === 'new-window'
+    if (note !== null) contents.send(ownTab ? 'lanes:openNote' : 'lanes:peekNote', note)
+    else void openOutside(url, contents)
     return { action: 'deny' }
   })
-  contents.session.setPermissionRequestHandler((_wc, permission, grant) => grant(GRANTED.has(permission)))
-  contents.session.setPermissionCheckHandler((_wc, permission) => GRANTED.has(permission))
+  contents.session.setPermissionRequestHandler((_wc, permission, grant, details) =>
+    grant(grants(permission, details.requestingUrl, undefined, details.isMainFrame))
+  )
+  contents.session.setPermissionCheckHandler((_wc, permission, origin, details) =>
+    grants(permission, details.requestingUrl, origin, details.isMainFrame)
+  )
 })
 import {
   chatsOfNote,
@@ -150,6 +246,7 @@ import {
   refresh,
   relatedThreads,
   setLanes,
+  threadNotes,
   threads,
   threadsCached
 } from './threadIndex'
@@ -159,6 +256,7 @@ import type {
   ForkExpect,
   ForkResult,
   Pathways,
+  Quote,
   StartOptions,
   StreamEvent
 } from '../shared/types'
@@ -197,6 +295,8 @@ function tell(channel: string, payload: unknown): boolean {
 
 function send(e: StreamEvent): void {
   win?.webContents.send('lanes:event', e)
+  // And to the phone, when the link is on (link.ts): every thread's turn as it happens.
+  linkEvent(e)
   // A finished turn has just grown its own transcript; the index wants to know,
   // and so does the sidebar, whose state line for that thread is now wrong.
   if (e.type === 'done' || e.type === 'exit') {
@@ -229,6 +329,20 @@ let sweepTimer: NodeJS.Timeout | null = null
 /** The second look after a turn, for the name the CLI writes late. See `send`. */
 let titleTimer: NodeJS.Timeout | null = null
 
+/** Lanes' own process for a session, by pid — what elsewhere.ts leaves out. */
+const ownPid = (id: string): number | undefined => sessions.get(id)?.pid
+
+/**
+ * Asks which threads another process holds (elsewhere.ts) and tells the window
+ * when the answer changed. `maxAge` 0 asks afresh; the sweep's tick is happy
+ * with an answer the window asked for a moment ago.
+ */
+async function lookElsewhere(maxAge?: number): Promise<ReturnType<typeof checkElsewhere>> {
+  const res = await checkElsewhere(ownPid, maxAge)
+  if (res.changed) win?.webContents.send('lanes:elsewhere', res.list)
+  return res
+}
+
 function scheduleRefresh(delay: number): void {
   if (refreshTimer) clearTimeout(refreshTimer)
   refreshTimer = setTimeout(() => {
@@ -238,9 +352,12 @@ function scheduleRefresh(delay: number): void {
     // would report the age of the last change instead — a quiet vault would
     // read as hours out of date while being re-checked every thirty seconds.
     win?.webContents.send('lanes:swept', Date.now())
+    // A phone session that came up, or went, since the last tick.
+    void lookElsewhere()
     void refresh().then(async (changed) => {
       if (changed) {
         win?.webContents.send('lanes:threads', threadsCached((await loadState()).pathways))
+        linkThreadsMoved()
       }
     })
     // The vault moves too, and mostly because a turn just wrote to it. Nothing
@@ -249,6 +366,8 @@ function scheduleRefresh(delay: number): void {
     if (devEnv('LANES_DEBUG_NOTES')) console.log('[n] sweep tick')
     void notesChanged().then((changed) => {
       if (devEnv('LANES_DEBUG_NOTES')) console.log('[n] changed=', changed)
+      // The artifacts came off the same walk; told only when they moved.
+      if (artifactsMoved()) void listArtifacts().then((a) => win?.webContents.send('lanes:artifacts', a))
       if (!changed) return
       // The weights hold the note index they were resolved against, so a note
       // written since the last weigh is invisible to them — and a note's chat
@@ -279,6 +398,11 @@ function sessionFor(
   // A session id becomes a transcript's file name and a `--resume` argument;
   // one that is not an id is dropped, and the session gets a fresh one.
   if (opts.sessionId && !isSessionId(opts.sessionId)) opts = { ...opts, sessionId: undefined }
+  // On the go is the phone link's to say (link.ts), and said on every send it
+  // makes. A send from anywhere else is from the Mac, and clears it: the
+  // window's options never carry it, and a process the phone left on the go
+  // would otherwise stay so.
+  if (!('onTheGo' in opts)) opts = { ...opts, onTheGo: undefined }
   const existing = opts.sessionId ? sessions.get(opts.sessionId) : undefined
   // A safety or effort that is none of the values is not taken: the thread
   // keeps its own, and a new one gets the defaults it was handed.
@@ -314,26 +438,104 @@ async function defaultsFor(
  * keydown handler for it is dead code. Closing the *window* moves to ⇧⌘W.
  *
  * This replaces Electron's default menu, which means the standard roles have
- * to be re-declared rather than assumed — dropping `editMenu` here would take
- * ⌘C, ⌘V and ⌘A with it, in an app whose whole job is text.
+ * to be re-declared rather than assumed — dropping the Edit menu here would
+ * take ⌘C, ⌘V and ⌘A with it, in an app whose whole job is text.
  */
 function buildMenu(): void {
+  // Every item named, roles too: Electron names a role's item in English
+  // whatever the app speaks, so the app menu and Edit are spelled out here
+  // rather than taken whole from `appMenu` and `editMenu`.
+  const name = app.name
   const template: MenuItemConstructorOptions[] = [
-    { role: 'appMenu' },
-    { role: 'editMenu' },
-    { role: 'viewMenu' },
     {
-      label: 'Window',
+      label: name,
+      submenu: [
+        { role: 'about', label: t('About {app}', { app: name }) },
+        { type: 'separator' },
+        // The setup window again, on the folder Lanes has (setup.ts).
+        { label: t('Set Up This Folder…'), enabled: launched, click: () => void setUpAgain() },
+        { type: 'separator' },
+        { role: 'services', label: t('Services') },
+        { type: 'separator' },
+        { role: 'hide', label: t('Hide {app}', { app: name }) },
+        { role: 'hideOthers', label: t('Hide Others') },
+        { role: 'unhide', label: t('Show All') },
+        { type: 'separator' },
+        { role: 'quit', label: t('Quit {app}', { app: name }) }
+      ]
+    },
+    {
+      label: t('Edit'),
+      submenu: [
+        { role: 'undo', label: t('Undo') },
+        { role: 'redo', label: t('Redo') },
+        { type: 'separator' },
+        { role: 'cut', label: t('Cut') },
+        { role: 'copy', label: t('Copy') },
+        { role: 'paste', label: t('Paste') },
+        { role: 'pasteAndMatchStyle', label: t('Paste and Match Style') },
+        { role: 'delete', label: t('Delete') },
+        { role: 'selectAll', label: t('Select All') },
+        { type: 'separator' },
+        {
+          label: t('Speech'),
+          submenu: [
+            // Read aloud (renderer/src/lib/reader.ts): the note or thread in
+            // front, in the Mac's own voices, with the status bar as its
+            // player. Accelerators, so they work with the caret anywhere —
+            // in the editor, the composer, an artifact's page.
+            {
+              label: t('Read Aloud'),
+              accelerator: 'Alt+CmdOrCtrl+R',
+              click: () => win?.webContents.send('lanes:readAloud', 'toggle')
+            },
+            {
+              label: t('Stop Reading Aloud'),
+              accelerator: 'Alt+CmdOrCtrl+.',
+              click: () => win?.webContents.send('lanes:readAloud', 'stop')
+            },
+            { type: 'separator' },
+            // The system's own: whatever is selected, in the system voice.
+            { role: 'startSpeaking', label: t('Start Speaking') },
+            { role: 'stopSpeaking', label: t('Stop Speaking') }
+          ]
+        }
+      ]
+    },
+    {
+      // The View menu as Electron makes it, but ⌘R: an artifact in front is
+      // the page you mean to load again, not the whole window around it. The
+      // window decides — with no page in front it loads itself again, as ⌘R
+      // always did — and ⇧⌘R still loads the window whatever is in front.
+      label: t('View'),
       submenu: [
         {
-          label: 'Close Tab',
+          label: t('Reload'),
+          accelerator: 'CmdOrCtrl+R',
+          click: () => win?.webContents.send('lanes:reloadPage')
+        },
+        { role: 'forceReload', label: t('Force Reload') },
+        { role: 'toggleDevTools', label: t('Toggle Developer Tools') },
+        { type: 'separator' },
+        { role: 'resetZoom', label: t('Actual Size') },
+        { role: 'zoomIn', label: t('Zoom In') },
+        { role: 'zoomOut', label: t('Zoom Out') },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: t('Toggle Full Screen') }
+      ]
+    },
+    {
+      label: t('Window'),
+      submenu: [
+        {
+          label: t('Close Tab'),
           accelerator: 'CmdOrCtrl+W',
           click: () => win?.webContents.send('lanes:closeTab')
         },
-        { role: 'close', label: 'Close Window', accelerator: 'Shift+CmdOrCtrl+W' },
-        { role: 'minimize' },
+        { role: 'close', label: t('Close Window'), accelerator: 'Shift+CmdOrCtrl+W' },
+        { role: 'minimize', label: t('Minimize') },
         { type: 'separator' },
-        { role: 'front' }
+        { role: 'front', label: t('Bring All to Front') }
       ]
     }
   ]
@@ -383,6 +585,20 @@ function createWindow(): void {
     })
   }
 
+  // LANES_DEBUG_FRAMES: each frame inside the window as it loads, with the
+  // process it runs in beside the window's own — how checks/frame-process.mjs
+  // knows an artifact's page runs apart from the app's.
+  if (devEnv('LANES_DEBUG_FRAMES')) {
+    win.webContents.on('did-frame-finish-load', (_e, isMainFrame) => {
+      if (isMainFrame || !win || win.isDestroyed()) return
+      const main = win.webContents.mainFrame
+      for (const f of main.framesInSubtree) {
+        if (f === main) continue
+        console.log(`[frames] ${f.url.slice(0, 160)} os=${f.osProcessId} window=${main.osProcessId}`)
+      }
+    })
+  }
+
   win.on('ready-to-show', () => {
     win?.show()
     // Dev affordance: LANES_CAPTURE=<path> renders once, writes a PNG and quits.
@@ -426,6 +642,57 @@ function createWindow(): void {
         } catch (err) {
           console.warn('lanes: focus emulation unavailable:', err)
         }
+        /*
+         * AND A REAL PRESS, for a check that needs one. Some things answer only
+         * to a press a person makes — an artifact's page hands over a draft
+         * only just after one — and a script's events are never that. So a
+         * check in the window's own page logs `lanes-check:press <x> <y>`, and
+         * it is pressed there, through the debugger, as the system would press
+         * it — or `lanes-check:key <letter>`, a letter typed wherever the focus
+         * is (`alt+3`, ⌥3; `alt+6`, ⌥6; `meta+k`, ⌘K; `meta+shift+t`, ⇧⌘T; `meta+alt+1`, ⌥⌘1; `ctrl+tab`, ⌃⇥; `menu+w`, the menu's
+         * ⌘W; `menu+read` and `menu+stop`, its ⌥⌘R and ⌥⌘.), or `lanes-check:wheel <x> <y>`, the wheel turned there. Only from
+         * the window's own page, and only here.
+         */
+        win?.webContents.on('console-message', (details) => {
+          if (details.frame?.parent || !win) return
+          const dbg = win.webContents.debugger
+          const m = /^lanes-check:(press|wheel) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)$/.exec(details.message)
+          const k = /^lanes-check:key ([a-z]|alt\+[1-6]|meta\+[a-z1-9]|meta\+shift\+[a-z]|meta\+alt\+[1-9]|ctrl\+tab|menu\+(?:[wr]|read|stop))$/.exec(details.message)
+          if (!m && !k) return
+          void (async () => {
+            const chord = /^(alt|meta|meta\+shift|meta\+alt)\+([a-z1-9])$/.exec(k?.[1] ?? '')
+            if (k?.[1] === 'menu+w' || k?.[1] === 'menu+r') {
+              // The menu's own item, as its accelerator runs it: a key sent
+              // through the debugger reaches the page, never the menu.
+              win.webContents.send(k[1] === 'menu+w' ? 'lanes:closeTab' : 'lanes:reloadPage')
+            } else if (k?.[1] === 'menu+read' || k?.[1] === 'menu+stop') {
+              // Edit → Speech: ⌥⌘R and ⌥⌘., menu accelerators as well.
+              win.webContents.send('lanes:readAloud', k[1] === 'menu+read' ? 'toggle' : 'stop')
+            } else if (chord || k?.[1] === 'ctrl+tab') {
+              // ⌥ and a digit, ⌘ and a letter or a digit, ⌃⇥ — typed wherever
+              // the caret is, as the system types them.
+              const [mod, ch] = chord ? [chord[1], chord[2]] : ['ctrl', 'tab']
+              const digit = /^[1-9]$/.test(ch)
+              const key = {
+                key: ch === 'tab' ? 'Tab' : mod === 'meta+shift' ? ch.toUpperCase() : ch,
+                code: ch === 'tab' ? 'Tab' : digit ? `Digit${ch}` : `Key${ch.toUpperCase()}`,
+                windowsVirtualKeyCode: ch === 'tab' ? 9 : ch.toUpperCase().charCodeAt(0),
+                modifiers: mod === 'alt' ? 1 : mod === 'ctrl' ? 2 : mod === 'meta+shift' ? 4 | 8 : mod === 'meta+alt' ? 4 | 1 : 4
+              }
+              await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...key })
+              await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+            } else if (k) {
+              const key = { key: k[1], code: `Key${k[1].toUpperCase()}`, windowsVirtualKeyCode: k[1].toUpperCase().charCodeAt(0) }
+              await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: k[1], ...key })
+              await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+            } else if (m?.[1] === 'wheel') {
+              await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Number(m[2]), y: Number(m[3]), deltaX: 0, deltaY: 40 })
+            } else if (m) {
+              const at = { x: Number(m[2]), y: Number(m[3]), button: 'left', clickCount: 1 }
+              for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await dbg.sendCommand('Input.dispatchMouseEvent', { type, ...at })
+            }
+          })().catch((err) => console.warn('lanes: press unavailable:', err))
+        })
         const hold = setInterval(() => {
           app.focus({ steal: true })
           win?.focus()
@@ -525,10 +792,73 @@ async function prunedState(): Promise<AppState> {
   return patchState({ pathways, pathwayActive, pathwayLabels })
 }
 
+/** The language the Mac asks for, out of the ones Lanes speaks (src/shared/i18n.ts). */
+const systemLang = (): Lang => systemLangOf(app.getPreferredSystemLanguages())
+
+/** What the setup window needs of main: the app's own page, the system's pickers, the sample. */
+const setupDeps: SetupDeps = {
+  load: (w, search) => (RENDERER_URL ? w.loadURL(`${RENDERER_URL}?${search}`) : w.loadFile(INDEX, { search })),
+  pick: (parent) =>
+    pickFolder(parent, {
+      title: t('Choose the folder Lanes works in'),
+      buttonLabel: t('Use This Folder')
+    }),
+  sample: (parent) => takeSample(parent),
+  systemLang
+}
+
+/**
+ * Setup again, on the folder Lanes has: from the app menu or Settings. Nothing
+ * stops until it is finished; then whatever runs is stopped, every note's last
+ * words written, what main holds of the setup read again, and the window
+ * reloaded on it — the new lanes, look and language, and the note to read
+ * first. `asked`: the window has already asked whether a running turn may stop.
+ */
+async function setUpAgain(asked = false): Promise<{ ok: boolean; reason?: string }> {
+  if (!VAULT) return { ok: false, reason: 'no folder' }
+  if (!asked && sessions.size > 0) {
+    const parent = win && !win.isDestroyed() ? win : undefined
+    const opts = {
+      type: 'question' as const,
+      buttons: [t('Set Up and Stop It'), t('Keep Working')],
+      defaultId: 1,
+      cancelId: 1,
+      message: t('A turn is running.'),
+      detail: t('Finishing setup reloads the window, which stops it where it is.')
+    }
+    const { response } = parent ? await dialog.showMessageBox(parent, opts) : await dialog.showMessageBox(opts)
+    if (response !== 0) return { ok: false, reason: 'cancelled' }
+  }
+  const done = await runSetup(setupDeps, { again: VAULT })
+  if (!done) return { ok: false, reason: 'cancelled' }
+  for (const s of sessions.values()) s.kill()
+  sessions.clear()
+  await drainWrites()
+  // The notes just written, in the index before the window asks for the first of them.
+  await notesChanged()
+  const st = await loadState()
+  setLanes(st.lanes)
+  setReadOnlyFolders(foldersIn(st.readOnlyFolders))
+  setLang(langOf(st.language, systemLang()))
+  buildMenu()
+  // The window closed meanwhile (the app outlives it on macOS): made again.
+  if (!win || win.isDestroyed()) createWindow()
+  else {
+    win.webContents.reload()
+    win.show()
+    win.focus()
+  }
+  return { ok: true }
+}
+
 app.whenReady().then(async () => {
-  // A folder to work in, before anything else: no folder, or one that is gone,
-  // and the person is asked. Quit there is Quit.
-  if (!(await ensureVault())) return
+  // The language the menu and every dialog speak, before the first of them:
+  // the one picked in Settings, or the Mac's.
+  setLang(langOf((await loadState()).language, systemLang()))
+  // A folder to work in, before anything else: no folder at all, and the
+  // setup window asks for it and for the rest of a first run (setup.ts); one
+  // that is gone, and the person is asked for it again. Quit there is Quit.
+  if (!(await ensureVault(() => runSetup(setupDeps)))) return
   launched = true
   // What main holds of the person's setup, for the questions asked too often
   // to wait on the state file: which lane a thread is in, and which notes are
@@ -540,24 +870,59 @@ app.whenReady().then(async () => {
   }
   // Before any turn can report its context: the windows the CLI has said.
   await loadWindows()
-  ipcMain.handle('lanes:bootstrap', async () => {
+  // The rules a thread reads before it writes a phone version of a page, the
+  // ones this Lanes ships, into the folder's .lanes/ (guides.ts). Not waited
+  // on: a launch never waits on a write to the folder, and it takes a moment.
+  void placeGuides()
+  /*
+   * ARTIFACTS, and the fence around the session. An artifact's page is served
+   * from the vault by artifacts.ts, under a policy the switch in Settings →
+   * Safety decides, read at each request. And every request any page makes
+   * for the web is put to `fenceAllows` before it goes: the dev server for the
+   * app's own page in development, an artifact's own `https:` with the switch
+   * on, and nothing else — so "Lanes makes no network calls" holds in the
+   * session, not only in the policies.
+   */
+  const web = async (): Promise<boolean> => (await loadState()).flags.artifactsWeb === true
+  serveArtifacts({ agent: AGENT, web })
+  const devOrigin = RENDERER_URL ? new URL(RENDERER_URL).origin : null
+  session.defaultSession.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (details, callback) => {
+      let frame = ''
+      try {
+        frame = details.frame?.url ?? ''
+      } catch {
+        // A frame gone by the time it is asked about is no artifact's.
+      }
+      void web().then((on) => {
+        const ok = fenceAllows(details.url, frame, on, devOrigin)
+        if (!ok) console.warn(`lanes: request fenced: ${details.url.slice(0, 200)}`)
+        callback({ cancel: !ok })
+      })
+    }
+  )
+  handle('lanes:bootstrap', async () => {
     const state = await prunedState()
-    return { vault: VAULT, models: MODELS, lanes: lanesIn(state.lanes), state }
+    return { vault: VAULT, models: MODELS, lanes: lanesIn(state.lanes), state, systemLang: systemLang() }
   })
 
   // An update follow.sh has ready, and restarting into it: see update.ts.
-  ipcMain.handle('lanes:update', () => currentUpdate())
-  ipcMain.handle('lanes:updateRestart', () => restartIntoUpdate())
-  ipcMain.handle('lanes:updateCancel', () => cancelRestart())
+  handle('lanes:update', () => currentUpdate())
+  handle('lanes:updateRestart', () => restartIntoUpdate())
+  handle('lanes:updateCancel', () => cancelRestart())
+  handle('lanes:updateCheck', () => checkForUpdates())
+  // What the last quit with an update did: said once, in the status bar, at this launch.
+  handle('lanes:updateLanded', () => updateLanded())
 
-  ipcMain.handle('lanes:note', (_e, path: string) => readNote(path))
-  ipcMain.handle('lanes:noteWrite', (_e, path: string, body: string, base?: number) => writeNote(path, body, base))
+  handle('lanes:note', (_e, path: string) => readNote(path))
+  handle('lanes:noteWrite', (_e, path: string, body: string, base?: number) => writeNote(path, body, base))
   // The window closing: whatever the renderer still owes a note is written
   // before the reply, because after the reply there is no renderer to wait on.
-  ipcMain.on('lanes:noteWriteSync', (e, path: string, body: string, base?: number, pending?: boolean) => {
+  listen('lanes:noteWriteSync', (e, path: string, body: string, base?: number, pending?: boolean) => {
     e.returnValue = writeNoteSync(path, body, base, pending)
   })
-  ipcMain.handle('lanes:noteCreate', async (_e, name: string, into: string) => {
+  handle('lanes:noteCreate', async (_e, name: string, into: string) => {
     const res = await createNote(name, into)
     // createNote grafts the new note into the live index so it opens straight
     // away, and that is exactly what stops the sweep noticing: the graft
@@ -569,19 +934,21 @@ app.whenReady().then(async () => {
     return res
   })
   // The nameless one ⌘N makes. Grafted the same way, so dropped the same way.
-  ipcMain.handle('lanes:noteCreateUntitled', async (_e, into: string) => {
+  handle('lanes:noteCreateUntitled', async (_e, into: string) => {
     const res = await createUntitled(into)
     if (res.ok) dropWeights()
     return res
   })
-  ipcMain.handle('lanes:noteMtime', (_e, path: string) => noteMtime(path))
-  ipcMain.handle('lanes:noteOwnChange', (_e, path: string) => noteOwnChange(path))
-  ipcMain.handle('lanes:reveal', (_e, path: string) => revealNote(path))
+  handle('lanes:noteMtime', (_e, path: string) => noteMtime(path))
+  handle('lanes:noteOwnChange', (_e, path: string) => noteOwnChange(path))
+  handle('lanes:reveal', (_e, path: string) => revealNote(path))
   // A path as written — in backticks in a note, in a thread — found, then
   // opened or shown. See locate.ts.
-  ipcMain.handle('lanes:locate', (_e, text: string, note: string) => locate(text, note))
-  ipcMain.handle('lanes:openFound', (_e, path: string) => openFound(path))
-  ipcMain.handle('lanes:revealFound', (_e, path: string) => revealFound(path))
+  handle('lanes:locate', (_e, text: string, note: string, link?: boolean) => locate(text, note, link === true))
+  handle('lanes:openFound', (_e, path: string) => openFound(path))
+  // Settings → Read aloud: the Mac's voices are downloaded there. No argument.
+  handle('lanes:openSpokenContent', () => openSpokenContent())
+  handle('lanes:revealFound', (_e, path: string) => revealFound(path))
   /*
    * The three that move a note around on disk. Each brings the note index up
    * to date itself — a rename or a move patches it in place, a trash drops it —
@@ -590,49 +957,74 @@ app.whenReady().then(async () => {
    * reason noteCreate gives: they count chats per note path, and each of these
    * changes which paths are notes.
    */
-  ipcMain.handle('lanes:noteRename', async (_e, path: string, name: string, free?: boolean) => {
+  handle('lanes:noteRename', async (_e, path: string, name: string, free?: boolean) => {
     const res = await renameNote(path, name, { freeName: Boolean(free) })
     if (res.ok) dropWeights()
     return res
   })
-  ipcMain.handle('lanes:noteMove', async (_e, path: string, folder: string) => {
+  handle('lanes:noteMove', async (_e, path: string, folder: string) => {
     const res = await moveNote(path, folder)
     if (res.ok) dropWeights()
     return res
   })
-  ipcMain.handle('lanes:noteTrash', async (_e, path: string) => {
+  handle('lanes:noteTrash', async (_e, path: string) => {
     const res = await trashNote(path)
     if (res.ok) dropWeights()
     return res
   })
-  ipcMain.handle('lanes:resolveLink', (_e, target: string) => resolveLink(target))
-  ipcMain.handle('lanes:title', (_e, ask: string, reply: string) => titleFor(ask, reply))
-  ipcMain.handle('lanes:modelCheck', (_e, cliId: string) => checkModel(cliId))
-  ipcMain.handle('lanes:notePdf', (_e, path: string) => exportNotePdf(path))
-  ipcMain.handle('lanes:searchNotes', (_e, query: string) => searchNotes(query))
-  ipcMain.handle('lanes:linked', (_e, threadId: string) => linkedNotes(threadId))
-  ipcMain.handle('lanes:related', async (_e, threadId: string) =>
+  handle('lanes:resolveLink', (_e, target: string) => resolveLink(target))
+  // A picture or a sound a note embeds (`![[photo.jpg]]`): its bytes, through the asset guard.
+  handle('lanes:noteMedia', async (_e, target: unknown, from: unknown) => {
+    if (typeof target !== 'string') return null
+    const rel = mediaPath(target, typeof from === 'string' ? from : null)
+    const type = rel === null ? null : typeOf(rel)
+    if (rel === null || type === null) return null
+    try {
+      const full = join(VAULT, rel)
+      if ((await stat(full)).size > MEDIA_MAX) return null
+      return { type, base64: (await readFile(full)).toString('base64') }
+    } catch {
+      return null
+    }
+  })
+  handle('lanes:title', (_e, ask: string, reply: string) => titleFor(ask, reply))
+  handle('lanes:modelCheck', (_e, cliId: string) => checkModel(cliId))
+  handle('lanes:notePdf', (_e, path: string) => exportNotePdf(path))
+  // Read aloud in an ElevenLabs voice: off unless switched on, with a key (voice.ts).
+  handle('lanes:voiceKey', (_e, key: unknown) => setKey(key))
+  handle('lanes:voiceKeyState', () => keyState())
+  handle('lanes:voiceList', () => listVoices())
+  handle('lanes:voiceSay', (_e, req: unknown) => say(req))
+  handle('lanes:voiceForget', () => clearVoiceCache())
+  handle('lanes:searchNotes', (_e, query: string) => searchNotes(query))
+  handle('lanes:linked', (_e, threadId: string) => linkedNotes(threadId))
+  handle('lanes:related', async (_e, threadId: string) =>
     relatedThreads(threadId, (await loadState()).pathways)
   )
-  ipcMain.handle('lanes:noteLinks', (_e, path: string) => noteLinks(path))
+  handle('lanes:noteLinks', (_e, path: string) => noteLinks(path))
+  // The vault as a graph — its notes, their links, and each thread's notes,
+  // for the graph tab. Read off the index; nothing opened, nothing written.
+  handle('lanes:graph', async () => vaultGraph(await threadNotes((await loadState()).pathways)))
   // Attachments live in the state file rather than the index, so they are read
   // here rather than passed across from the renderer — one source, and a
   // renderer that has not loaded yet cannot hand over a half-built map.
-  ipcMain.handle('lanes:chatsOfNote', async (_e, path: string) => {
+  // `wrote`: of the threads that touched a path that is no note — an
+  // artifact — only those that wrote or edited it.
+  handle('lanes:chatsOfNote', async (_e, path: string, wrote?: boolean) => {
     const { attachments, pathways } = await loadState()
     const attached = Object.entries(attachments)
       .filter(([, note]) => note === path)
       .map(([id]) => id)
-    return chatsOfNote(path, attached, pathways)
+    return chatsOfNote(path, attached, pathways, wrote === true)
   })
-  ipcMain.handle('lanes:skills', () => listSkills())
-  ipcMain.handle('lanes:writeSkill', (_e, id: string, name: string, description: string) =>
+  handle('lanes:skills', () => listSkills())
+  handle('lanes:writeSkill', (_e, id: string, name: string, description: string) =>
     writeSkill(id, name, description)
   )
-  ipcMain.handle('lanes:deleteSkill', (_e, id: string) => deleteSkill(id))
+  handle('lanes:deleteSkill', (_e, id: string) => deleteSkill(id))
 
-  ipcMain.handle('lanes:state', () => loadState())
-  ipcMain.handle('lanes:patchState', async (_e, patch: Partial<AppState>) => {
+  handle('lanes:state', () => loadState())
+  handle('lanes:patchState', async (_e, patch: Partial<AppState>) => {
     // Checked at the door: a key of the wrong type is dropped, the rest lands.
     const clean = sanitizeStatePatch(patch)
     const next = await patchState(clean)
@@ -649,12 +1041,17 @@ app.whenReady().then(async () => {
       tell('lanes:threads', threadsCached(next.pathways))
     }
     if ('readOnlyFolders' in clean) setReadOnlyFolders(foldersIn(next.readOnlyFolders))
+    // Another language: the menu is built again in it, and every dialog after.
+    if ('language' in clean) {
+      setLang(langOf(next.language, systemLang()))
+      buildMenu()
+    }
     return next
   })
   // Another folder to work in, from Settings: picked, written, relaunched on.
   // Whatever is running is stopped and every note's last words written first —
   // the window has already asked whether a running turn may be stopped.
-  ipcMain.handle('lanes:chooseVault', () =>
+  handle('lanes:chooseVault', () =>
     changeVault(win && !win.isDestroyed() ? win : null, async () => {
       for (const s of sessions.values()) s.kill()
       sessions.clear()
@@ -662,25 +1059,78 @@ app.whenReady().then(async () => {
     })
   )
   // The window made a scheduled run's tab, so the next one to open need not.
-  ipcMain.handle('lanes:runShown', (_e, promptId: string) => runShown(promptId))
-  ipcMain.handle('lanes:notesList', () => listNotes())
+  handle('lanes:runShown', (_e, promptId: string) => runShown(promptId))
+  handle('lanes:notesList', () => listNotes())
+  // Artifacts: what a tab opens on, the poll's one number, ⌘K's list, and the
+  // page's source as text. Each path through `artifactPath` (artifacts.ts).
+  handle('lanes:artifactInfo', (_e, path: string) => artifactInfo(path))
+  handle('lanes:artifactMtime', (_e, path: string) => artifactMtime(path))
+  handle('lanes:artifactsList', () => listArtifacts())
+  handle('lanes:artifactSource', (_e, path: string) => openArtifactSource(path))
+  // Whether the frame shows that artifact's own page, read off the frame's
+  // address, which only main can: a link inside a page can take its frame to
+  // another one while the tab still names the first.
+  handle('lanes:artifactShown', (e, path: string) => artifactShown(path, framesOf(e)))
+  // Its comments, kept by main in `.lanes/comments/` — the window names the
+  // artifact, never the file (artifacts.ts).
+  handle('lanes:artifactComments', (_e, path: string) => artifactComments(path))
+  handle('lanes:artifactComment', (_e, path: string, op: unknown) => changeArtifactComments(path, op))
+  handle('lanes:artifactReattach', (_e, from: string, to: string) => reattachArtifactComments(from, to))
+  // What a page asks done, written down in `.lanes/actions/` for whatever
+  // reads it, and never done: only for the page the frame shows, by the path
+  // main derives (artifacts.ts).
+  handle('lanes:artifactAct', (e, path: string, intent: unknown) => actOnArtifact(path, intent, framesOf(e)))
+  // And how they stand, on the window's tick — the reader's status file read,
+  // never written — for the page the frame shows; and the log, as text.
+  handle('lanes:artifactActs', (e, path: string, stamp: unknown) => artifactActs(path, stamp, framesOf(e)))
+  handle('lanes:artifactActsSource', (_e, path: string) => openArtifactActs(path))
+  // What a page keeps, in `.lanes/artifact-state/`: read and kept only for the
+  // page the frame shows; how much, and a person's reset, the window's own.
+  handle('lanes:artifactState', (e, path: string) => getPageState(path, framesOf(e)))
+  handle('lanes:artifactStateSet', (e, path: string, value: unknown) => setPageState(path, value, framesOf(e)))
+  handle('lanes:artifactStateInfo', (_e, path: string) => pageStateInfo(path))
+  handle('lanes:artifactStateReset', (_e, path: string) => resetPageState(path))
+  // The Pages bar's snapshots: the part of the window a starred page is drawn
+  // in, taken by main for a page a frame shows, and kept in Lanes' own folder
+  // (pageShots.ts); and those kept, read back for the bar.
+  handle('lanes:pageShot', (e, path: string, rect: unknown) => takePageShot(e.sender, path, rect, framesOf(e)))
+  handle('lanes:pageShots', (_e, paths: unknown) => pageShots(paths))
 
-  ipcMain.handle('lanes:searchTasks', (_e, q: string) => searchTasks(q))
-  ipcMain.handle('lanes:searchComments', (_e, q: string) => searchComments(q))
-  ipcMain.handle('lanes:openTasks', () => openTaskCount())
-  ipcMain.handle('lanes:searchContent', (_e, query: string) => searchContent(query))
+  handle('lanes:searchTasks', (_e, q: string) => searchTasks(q))
+  // A note's comments and an artifact's, in one list: each kind ranked by the
+  // same rule, the notes' first where the query ties.
+  handle('lanes:searchComments', async (_e, q: string) => {
+    const [notes, pages] = await Promise.all([searchComments(q), searchArtifactComments(q)])
+    return [...notes, ...pages].slice(0, 80)
+  })
+  handle('lanes:openTasks', () => openTaskCount())
+  handle('lanes:searchContent', (_e, query: string) => searchContent(query))
   // Cheap, tokenless, and asked at launch: a signed-out CLI should be known
   // before a message is composed, not after one has been lost to it.
-  ipcMain.handle('lanes:authStatus', () => authStatus())
+  handle('lanes:authStatus', () => authStatus())
+  // What a first setup left for the window to open on (setup.ts): asked once.
+  handle('lanes:setup:welcome', () => takeWelcome())
+  // Settings' Set up…: the window has asked already if a turn is running.
+  handle('lanes:setUpAgain', () => setUpAgain(true))
   // Threads by what was SAID in them, not by the name the CLI cut off the
   // opening prompt. The family's own pathways collapse a phrase that predates
   // a fork into the one thread that shows it.
-  ipcMain.handle('lanes:searchThreads', async (_e, query: string) =>
+  handle('lanes:searchThreads', async (_e, query: string) =>
     searchThreads(query, (await loadState()).pathways)
   )
 
-  ipcMain.handle('lanes:threads', async () => threads((await loadState()).pathways))
-  ipcMain.handle('lanes:thread', async (_e, id: string) => {
+  handle('lanes:threads', async () => threads((await loadState()).pathways))
+  /*
+   * The threads another process holds — a session the Claude app is running
+   * for the phone, most often. The window asks when it opens one and, while
+   * one on screen is held, every few seconds, so the hold lifts soon after the
+   * other side lets go. `fresh` asks the CLI again rather than taking the last
+   * answer; either way an ask is shared with any other in flight.
+   */
+  handle('lanes:elsewhere', async (_e, fresh?: boolean) => (await lookElsewhere(fresh ? 0 : undefined)).list)
+  /** How far a thread's transcript has got: the window re-reads one it is following when this moves. */
+  handle('lanes:threadStamp', (_e, id: string) => (isSessionId(id) ? transcriptStamp(id) : null))
+  handle('lanes:thread', async (_e, id: string) => {
     if (!isSessionId(id)) return null
     const st = await loadState()
     return loadThread(id, st.pathways, st.pathwayLabels, st.contextWindows)
@@ -696,7 +1146,7 @@ app.whenReady().then(async () => {
    * what forks were before any of this, while the reverse would leave a record
    * pointing at a file that was never written.
    */
-  ipcMain.handle(
+  handle(
     'lanes:fork',
     async (
       _e,
@@ -759,7 +1209,7 @@ app.whenReady().then(async () => {
    * complete transcript, so a child that loses its parent has lost a grouping
    * and not a word — it simply becomes a thread of its own.
    */
-  ipcMain.handle(
+  handle(
     'lanes:pathTrash',
     async (_e, id: string): Promise<{ ok: boolean; state?: AppState }> => {
       if (!isSessionId(id)) return { ok: false }
@@ -787,27 +1237,72 @@ app.whenReady().then(async () => {
     }
   )
 
-  ipcMain.handle(
+  handle(
     'lanes:send',
     async (
       _e,
       opts: StartOptions,
       text: string,
-      quote?: { label: string; text: string },
+      quote?: Quote,
       images?: Attachment[]
     ) => {
+      /*
+       * NOT INTO A THREAD SOMETHING ELSE IS RUNNING. A send that would start
+       * a process — the thread has none of Lanes' own yet — on a session
+       * another process holds is refused, and says so: the Claude app keeps a
+       * phone session up between turns, and a second writer on the same
+       * transcript would part the thread in two. Asked afresh, since the
+       * window's picture can be a sweep old. The window keeps the words and
+       * offers a copy to write in instead (ElsewhereNote).
+       */
+      const id = opts.sessionId
+      if (id && isSessionId(id) && !opts.fresh && !sessions.get(id)?.pid) {
+        const { list } = await lookElsewhere(0)
+        if (list.some((x) => x.id === id)) {
+          win?.webContents.send('lanes:elsewhere', list)
+          return null
+        }
+      }
       const s = sessionFor(opts, ...(await defaultsFor(opts)))
       s.send(text, quote, images)
       return s.sessionId
     }
   )
 
-  ipcMain.handle('lanes:configure', async (_e, opts: StartOptions) => {
+  /*
+   * CONTINUE ON PHONE. A thread's own process opened to the phone through
+   * Remote Control, or let go of it (CliSession.phoneOn/phoneOff). Not a
+   * thread another process holds: that one is on the phone already, through
+   * whoever holds it, and a process of Lanes' own beside it would split it.
+   */
+  handle('lanes:phone', async (_e, opts: StartOptions, on: boolean) => {
+    const id = opts?.sessionId
+    if (!isSessionId(id)) return null
+    if (on !== true) {
+      await sessions.get(id)?.phoneOff()
+      return null
+    }
+    if (!opts.fresh && !sessions.get(id)?.pid) {
+      const { list } = await lookElsewhere(0)
+      if (list.some((x) => x.id === id)) {
+        win?.webContents.send('lanes:elsewhere', list)
+        return null
+      }
+    }
+    return sessionFor(opts, ...(await defaultsFor(opts))).phoneOn()
+  })
+
+  /** Every thread on the phone now, for a window that was loaded since. */
+  handle('lanes:phones', () =>
+    [...sessions.values()].map((s) => s.phone).filter((p): p is NonNullable<typeof p> => p !== null)
+  )
+
+  handle('lanes:configure', async (_e, opts: StartOptions) => {
     sessionFor(opts, ...(await defaultsFor(opts)))
     return true
   })
 
-  ipcMain.handle('lanes:interrupt', (_e, sessionId: string) => {
+  handle('lanes:interrupt', (_e, sessionId: string) => {
     sessions.get(sessionId)?.interrupt()
     return true
   })
@@ -818,9 +1313,12 @@ app.whenReady().then(async () => {
    * for a chat that was actually used, and the next open resumes it from the
    * transcript the same way a relaunch does.
    */
-  ipcMain.handle('lanes:close', (_e, sessionId: string) => {
+  handle('lanes:close', (_e, sessionId: string) => {
     const s = sessions.get(sessionId)
     if (!s) return false
+    // A thread on the phone keeps its process with no tab on it: the phone
+    // is talking to it. Stop, on its card, is what lets it go.
+    if (s.onPhone) return false
     s.kill()
     sessions.delete(sessionId)
     return true
@@ -832,11 +1330,29 @@ app.whenReady().then(async () => {
    * id against the refusal it emitted, and how wide a yes is comes from its
    * own record of that refusal, never from the request returned with it.
    */
-  ipcMain.handle('lanes:answer', (_e, request: unknown, approved: unknown) => {
+  handle('lanes:answer', (_e, request: unknown, approved: unknown) => {
     const said = (request ?? {}) as { sessionId?: unknown; id?: unknown }
     if (!isSessionId(said.sessionId)) return false
     void sessions.get(said.sessionId)?.answer({ id: said.id }, approved === true)
     return true
+  })
+
+  /*
+   * SETTINGS → IPHONE (link.ts). Whether the link runs, where it listens, the
+   * pairing link it draws as a QR code; a new key; the key forgotten. The
+   * switch is kept in the state too, so the link starts again at launch.
+   */
+  handle('lanes:linkStatus', () => linkStatus())
+  handle('lanes:linkSwitch', async (_e, on: unknown) => {
+    const st = await loadState()
+    await patchState({ phoneLink: { ...st.phoneLink, on: on === true } })
+    return switchLink(on === true)
+  })
+  handle('lanes:linkPairAgain', () => pairAgain())
+  handle('lanes:linkForget', async () => {
+    const st = await loadState()
+    await patchState({ phoneLink: { ...st.phoneLink, on: false } })
+    return forgetPhone()
   })
 
   // Worth printing before anything else: in a packaged app this is the single
@@ -852,6 +1368,46 @@ app.whenReady().then(async () => {
   buildMenu()
   createWindow()
   startSweeping()
+  void startLink({
+    state: loadState,
+    threads: async () => threads((await loadState()).pathways),
+    thread: async (id) => {
+      const st = await loadState()
+      return loadThread(id, st.pathways, st.pathwayLabels, st.contextWindows)
+    },
+    session: (id) => sessions.get(id),
+    sessionFor: (opts) => sessionFor(opts),
+    heldElsewhere: async (id) => (await lookElsewhere(0)).list.some((x) => x.id === id),
+    file: async (id, lane) => {
+      const st = await loadState()
+      await patchState({ laneOverrides: { ...st.laneOverrides, [id]: lane } })
+      // The window holds the state it patches from: told, or its next patch would drop this.
+      tell('lanes:filed', { sessionId: id, lane })
+    },
+    listNotes,
+    readNote,
+    createNote: async (name, into) => {
+      const res = await createNote(name, into)
+      if (res.ok) dropWeights()
+      return res
+    },
+    writeNote: async (path, body, base) => {
+      const res = await writeNote(path, body, base)
+      // A write by main's own hand re-signs the index, so the sweep finds nothing
+      // new: the window is told, or a note made on the phone stays out of the rail
+      // until something else moves.
+      if (res.ok) void listNotes().then((n) => tell('lanes:notes', n))
+      return res
+    },
+    saveAttachment: (folder, name, bytes) => saveAttachment(folder, name, bytes),
+    say,
+    setMarks: async (marks) => {
+      await patchState({ marks })
+      // The window patches the stars whole from its own copy: told, or its next star would undo this one.
+      tell('lanes:marks', marks)
+    },
+    changed: (status) => tell('lanes:link', status)
+  })
   startUpdates({
     tell,
     // A reply anywhere is said first: it lands on its own, while a question
@@ -859,11 +1415,17 @@ app.whenReady().then(async () => {
     holding: () => {
       const held = [...sessions.values()].map((s) => s.holding)
       return held.includes('reply') ? 'reply' : held.includes('question') ? 'question' : null
+    },
+    // "Installing the update", in the theme the window wears.
+    showInstalling: async (reopen) => {
+      const theme = (await loadState()).theme
+      return showInstalling(reopen, theme === 'dark' || (theme === 'auto' && nativeTheme.shouldUseDarkColors))
     }
   })
   scheduler = startScheduler({
     sessionFor,
     close: (id) => {
+      if (sessions.get(id)?.onPhone) return
       sessions.get(id)?.kill()
       sessions.delete(id)
     },
@@ -872,6 +1434,9 @@ app.whenReady().then(async () => {
   })
 
   app.on('activate', () => {
+    // Going in: the panel says so, and no window opens on the app that is leaving.
+    const installing = installingPanel()
+    if (installing) return installing.show()
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
 })
@@ -897,16 +1462,24 @@ app.on('window-all-closed', () => {
 let quitting = false
 
 app.on('before-quit', (e) => {
-  if (quitting) return
+  // A second ⌘Q while the update is being prepared would leave it half
+  // started: the first one finishes it, and goes.
+  if (quitting) {
+    if (installBusy()) e.preventDefault()
+    return
+  }
   quitting = true
-  // An update ready goes in once this process is gone (update.ts).
-  installOnQuit()
+  // An update ready goes in once this process is gone (update.ts): said in a
+  // panel while it is prepared, and the quit waits for that.
+  const installing = installOnQuit()
+  stopLink()
   for (const s of sessions.values()) s.kill()
   if (refreshTimer) clearTimeout(refreshTimer)
   if (sweepTimer) clearInterval(sweepTimer)
   e.preventDefault()
   // The notes' writes too, not only the state file: a save handed to main a
   // moment before quitting is still in the queue, and tearing the process
-  // down under it is the last few words of a note going nowhere.
-  void Promise.allSettled([flushNow(), drainWrites()]).finally(() => app.quit())
+  // down under it is the last few words of a note going nowhere. And what an
+  // artifact's page kept in its last second, still waiting to be written.
+  void Promise.allSettled([flushNow(), drainWrites(), flushPageStates(), installing]).finally(() => app.quit())
 })

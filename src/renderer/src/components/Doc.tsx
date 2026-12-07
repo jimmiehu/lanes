@@ -13,6 +13,7 @@ import {
   type Follow
 } from './Runs'
 import { parseNote, sliceHeading, type NoteBlock } from '@shared/doc'
+import { mediaKind } from '@shared/artifacts'
 import type { Run } from '@shared/blocks'
 import { offsetAtPoint, plainToRaw } from '../lib/sourceAt'
 import { classify } from '@shared/mdLive'
@@ -20,6 +21,7 @@ import { findComments, type NoteComment } from '@shared/comments'
 import CopyChip from './CopyChip'
 import { CommentGlyph } from './Comments'
 import { HEAD_AIR } from '../lib/headAir'
+import { locale, t } from '@shared/i18n'
 
 /**
  * A note rendered as markdown. `scale` is 1 in the column and pane, 1.2 in the
@@ -291,6 +293,58 @@ function EmbedShell({
   )
 }
 
+/**
+ * `![[photo.jpg]]` / `![[voice.m4a]]` — a picture, or a sound to play, from the
+ * vault: as the phone keeps them, in `attachments/` beside the note. Read through
+ * main's asset guard; a picture comes as a data: address and a sound as a blob:,
+ * the two the window's policy lets in.
+ */
+function MediaEmbed({ target, from }: { target: string; from: string }): React.JSX.Element {
+  const kind = mediaKind(target)
+  const [src, setSrc] = useState<string | null | undefined>(undefined)
+
+  useEffect(() => {
+    let live = true
+    let made: string | null = null
+    setSrc(undefined)
+    void window.lanes.noteMedia(target, from).then((got) => {
+      if (!live) return
+      if (!got) return setSrc(null)
+      if (kind === 'image') return setSrc(`data:${got.type};base64,${got.base64}`)
+      const raw = atob(got.base64)
+      const bytes = new Uint8Array(raw.length)
+      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
+      made = URL.createObjectURL(new Blob([bytes], { type: got.type }))
+      setSrc(made)
+    })
+    return () => {
+      live = false
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [target, from, kind])
+
+  const label = target.slice(target.lastIndexOf('/') + 1)
+  if (src === undefined) return <EmbedShell muted>{t('Loading {label}…', { label })}</EmbedShell>
+  if (src === null) return <EmbedShell muted>{t('Could not find “{label}”.', { label })}</EmbedShell>
+  if (kind === 'audio') {
+    return (
+      <div data-embed="1" style={{ margin: '4px 0' }}>
+        <audio controls preload="metadata" src={src} style={{ width: '100%', maxWidth: 420, height: 36 }} />
+      </div>
+    )
+  }
+  return (
+    <div data-embed="1" style={{ margin: '6px 0' }}>
+      <img
+        src={src}
+        alt={label}
+        draggable={false}
+        style={{ display: 'block', maxWidth: '100%', maxHeight: 520, borderRadius: 6, boxShadow: 'inset 0 0 0 1px var(--edge)' }}
+      />
+    </div>
+  )
+}
+
 /** `![[note]]` / `![[note#Heading]]` — the target's own content, inline. */
 function Embed({
   target,
@@ -336,15 +390,15 @@ function Embed({
 
   const label = heading ? `${target}#${heading}` : target
 
-  if (resolved.kind === 'loading') return <EmbedShell muted>Loading {label}…</EmbedShell>
-  if (resolved.kind === 'missing') return <EmbedShell muted>Could not find “{label}”.</EmbedShell>
+  if (resolved.kind === 'loading') return <EmbedShell muted>{t('Loading {label}…', { label })}</EmbedShell>
+  if (resolved.kind === 'missing') return <EmbedShell muted>{t('Could not find “{label}”.', { label })}</EmbedShell>
   if (resolved.kind === 'circular') {
-    return <EmbedShell muted>“{label}” embeds this note — stopped here.</EmbedShell>
+    return <EmbedShell muted>{t('“{label}” embeds this note — stopped here.', { label })}</EmbedShell>
   }
   if (resolved.kind === 'no-heading') {
     return (
       <EmbedShell muted>
-        “{target}” has no heading “{heading}”.
+        {t('“{target}” has no heading “{heading}”.', { target, heading: heading ?? '' })}
       </EmbedShell>
     )
   }
@@ -608,19 +662,21 @@ export default function Doc({
           data-doc-capped="1"
         >
           <div style={{ font: `400 ${px(12)}px/1.5 var(--sans)`, color: 'var(--ink3)' }}>
-            Showing the first {CAP.toLocaleString()} of {blocks.length.toLocaleString()} blocks.
-            A note this long is quicker to work in than to render.
+            {t('Showing the first {cap} of {all} blocks. A note this long is quicker to work in than to render.', {
+              cap: CAP.toLocaleString(locale()),
+              all: blocks.length.toLocaleString(locale())
+            })}
           </div>
           <div style={{ flex: 1 }} />
           {onWrite ? (
             <div onClick={onWrite} className="note-copy" data-doc-to-write="1"
               style={{ cursor: 'pointer', flex: 'none', font: `600 ${px(11)}px var(--sans)`, color: 'var(--ink)' }}>
-              Open it in WRITE
+              {t('Open it in WRITE')}
             </div>
           ) : null}
           <div onClick={() => setUncapped(true)} className="note-copy" data-doc-show-all="1"
             style={{ cursor: 'pointer', flex: 'none', font: `400 ${px(11)}px var(--sans)` }}>
-            Draw the rest anyway
+            {t('Draw the rest anyway')}
           </div>
         </div>
       ) : null}
@@ -826,7 +882,7 @@ export default function Doc({
               >
                 <div
                   onClick={onToggleTask ? () => onToggleTask(b.line, !b.done) : undefined}
-                  title={onToggleTask ? (b.done ? 'Mark not done' : 'Mark done') : undefined}
+                  title={onToggleTask ? (b.done ? t('Mark not done') : t('Mark done')) : undefined}
                   className={onToggleTask ? 'task-box' : undefined}
                   style={{
                     width: 14,
@@ -922,6 +978,7 @@ export default function Doc({
               </div>
             )
           case 'embed':
+            if (mediaKind(b.target) !== null) return <MediaEmbed key={i} target={b.target} from={path} />
             return (
               <Embed
                 key={i}
@@ -953,7 +1010,7 @@ export default function Doc({
                 className="copy-host"
                 style={{ position: 'relative', margin: '4px 0', minWidth: 0, maxWidth: '100%' }}
               >
-                <CopyChip text={b.text} title="Copy this code block" />
+                <CopyChip text={b.text} title={t('Copy this code block')} />
                 <div
                   {...hot(b)}
                   style={{

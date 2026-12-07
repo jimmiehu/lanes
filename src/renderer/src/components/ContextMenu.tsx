@@ -1,5 +1,8 @@
+import { useLayoutEffect, useRef, useState } from 'react'
 import type { LaneDef, LaneId } from '@shared/types'
 import { laneLabel } from '@shared/lanes'
+import { t } from '@shared/i18n'
+import { useCopied } from '../lib/useCopied'
 
 export interface CtxTarget {
   kind: 'chat' | 'note'
@@ -37,6 +40,12 @@ interface Props {
   onMoveNote: () => void
   /** Notes only — to the system Trash, where it can be got back. */
   onTrashNote: () => void
+  /**
+   * Notes only — the note handed on: its file, whole (`path`), or the
+   * `[[link]]` the editor would write for it (`link`). Answers whether it
+   * reached the clipboard.
+   */
+  onCopy: (as: 'path' | 'link') => Promise<boolean>
   onClose: () => void
 }
 
@@ -45,17 +54,22 @@ const Item = ({
   onClick,
   hint,
   color = 'var(--ink)',
-  pad = '6px 11px'
+  pad = '6px 11px',
+  copy
 }: {
   children: React.ReactNode
   onClick: () => void
   hint?: string
   color?: string
   pad?: string
+  /** A copy row: what it copies, and whether it just did. */
+  copy?: { as: string; done: boolean }
 }): React.JSX.Element => (
   <div
     onClick={onClick}
     className="ctx-item"
+    data-ctx-copy={copy?.as}
+    data-copied={copy?.done ? '1' : undefined}
     style={{
       display: 'flex',
       alignItems: 'center',
@@ -78,6 +92,22 @@ const Rule = (): React.JSX.Element => (
 )
 
 export default function ContextMenu(p: Props): React.JSX.Element {
+  const { copied, copy } = useCopied(p.onClose)
+  /*
+   * Folded back inside from its own height, measured, rather than a height
+   * guessed where it is opened: a note's menu and a thread's with a dozen
+   * lanes are not the same height, and either opened low enough ran off the
+   * bottom of the window.
+   */
+  const box = useRef<HTMLDivElement | null>(null)
+  const [top, setTop] = useState(p.ctx.y)
+  useLayoutEffect(() => {
+    const menu = box.current
+    const host = menu?.parentElement
+    if (!menu || !host) return
+    const room = host.clientHeight - 6
+    setTop(p.ctx.y + menu.offsetHeight > room ? Math.max(6, room - menu.offsetHeight) : p.ctx.y)
+  }, [p.ctx.y, p.ctx.kind, p.ctx.id])
   return (
     <div
       onClick={p.onClose}
@@ -88,12 +118,13 @@ export default function ContextMenu(p: Props): React.JSX.Element {
       style={{ position: 'absolute', inset: 0, zIndex: 45 }}
     >
       <div
+        ref={box}
         data-ctx-menu="1"
         onClick={(e) => e.stopPropagation()}
         style={{
           position: 'absolute',
           left: p.ctx.x,
-          top: p.ctx.y,
+          top,
           width: 208,
           background: 'var(--sheet)',
           borderRadius: 6,
@@ -116,7 +147,7 @@ export default function ContextMenu(p: Props): React.JSX.Element {
               flex: 'none'
             }}
           >
-            {p.ctx.kind === 'chat' ? 'CHAT' : 'NOTE'}
+            {p.ctx.kind === 'chat' ? t('CHAT') : t('NOTE')}
           </div>
           <div
             style={{
@@ -139,39 +170,56 @@ export default function ContextMenu(p: Props): React.JSX.Element {
           whichever of them you asked from. Two rows that did the same thing
           would be the menu lying about what it can do.
         */}
-        <Item onClick={() => p.onOpen()} hint={p.ctx.kind === 'note' ? 'note pane' : 'thread pane'}>
-          Open
+        <Item onClick={() => p.onOpen()} hint={p.ctx.kind === 'note' ? t('note pane') : t('thread pane')}>
+          {t('Open')}
         </Item>
-        <Item onClick={() => p.onOpenNewTab()} hint="new tab">
-          Open in a new tab
+        <Item onClick={() => p.onOpenNewTab()} hint={t('new tab')}>
+          {t('Open in a new tab')}
         </Item>
 
         {p.ctx.kind === 'note' ? (
           <>
             <Rule />
-            <Item onClick={p.onNewChat}>New thread on this note</Item>
+            <Item onClick={p.onNewChat}>{t('New thread on this note')}</Item>
             <Rule />
-            <Item onClick={p.onRenameNote}>Rename…</Item>
-            <Item onClick={p.onMoveNote}>Move to…</Item>
+            <Item onClick={p.onRenameNote}>{t('Rename…')}</Item>
+            <Item onClick={p.onMoveNote}>{t('Move to…')}</Item>
             <Rule />
-            <Item onClick={p.onToggleMark}>{p.marked ? 'Unstar' : 'Star'}</Item>
-            <Item onClick={p.onReveal}>Show in Finder</Item>
-            <Item onClick={p.onExportPdf}>Export as PDF…</Item>
+            <Item onClick={p.onToggleMark}>{p.marked ? t('Unstar') : t('Star')}</Item>
+            <Item onClick={p.onReveal}>{t('Show in Finder')}</Item>
+            <Item onClick={p.onExportPdf}>{t('Export as PDF…')}</Item>
+            {/* Handed on: the file, whole, for anywhere a path goes; and the
+                link the editor's [[ would write, for another note. */}
+            <Rule />
+            <Item
+              onClick={() => copy('path', () => p.onCopy('path'))}
+              hint={copied === 'path' ? '✓' : undefined}
+              copy={{ as: 'path', done: copied === 'path' }}
+            >
+              {copied === 'path' ? t('Copied') : t('Copy link to this note')}
+            </Item>
+            <Item
+              onClick={() => copy('link', () => p.onCopy('link'))}
+              hint={copied === 'link' ? '✓' : undefined}
+              copy={{ as: 'link', done: copied === 'link' }}
+            >
+              {copied === 'link' ? t('Copied') : t('Copy as a [[link]]')}
+            </Item>
             {/* Last, after a rule, and named for where it goes: the Trash is
                 recoverable, and saying so is the difference between a delete
                 you can undo and one you have to be sure about. */}
             <Rule />
-            <Item onClick={p.onTrashNote}>Move to Trash</Item>
+            <Item onClick={p.onTrashNote}>{t('Move to Trash')}</Item>
           </>
         ) : (
           <>
             <Rule />
-            {p.onRename ? <Item onClick={p.onRename}>Rename…</Item> : null}
+            {p.onRename ? <Item onClick={p.onRename}>{t('Rename…')}</Item> : null}
             {/* Threads are starrable too now: the Starred card holds both kinds,
                 so a menu that offered this only for notes was hiding half the
                 store it writes to. */}
             <Item onClick={p.onToggleMark}>
-              {p.marked ? 'Unstar this thread' : 'Star this thread'}
+              {p.marked ? t('Unstar this thread') : t('Star this thread')}
             </Item>
             {/* With no lanes there is nowhere to move it, so no heading over nothing. */}
             {p.lanes.length ? (
@@ -185,7 +233,7 @@ export default function ContextMenu(p: Props): React.JSX.Element {
                     color: 'var(--mute)'
                   }}
                 >
-                  MOVE TO LANE
+                  {t('MOVE TO LANE')}
                 </div>
               </>
             ) : null}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LIMIT_LABEL, clockAt, countdown, type LimitNotice } from '@shared/limit'
+import { t } from '@shared/i18n'
 
 /**
  * A usage limit, drawn as the one thing it actually is: a wait.
@@ -56,7 +57,7 @@ export default function LimitNote({
               flex: 'none'
             }}
           >
-            {LIMIT_LABEL[limit.scope]}
+            {t(LIMIT_LABEL[limit.scope])}
           </div>
           <div style={{ flex: 1 }} />
           {left === null ? null : (
@@ -72,17 +73,20 @@ export default function LimitNote({
                 flex: 'none'
               }}
             >
-              {over ? 'READY' : countdown(left)}
+              {over ? t('READY') : countdown(left)}
             </div>
           )}
         </div>
 
         <div style={{ font: '400 12px/1.6 var(--sans)', color: 'var(--ink2)' }}>
           {left === null
-            ? 'The CLI did not say when it lifts. Try again in a while.'
+            ? t('The CLI did not say when it lifts. Try again in a while.')
             : over
-              ? 'The window has reset — send it again.'
-              : `Back at ${clockAt(limit.resetsAt as number)}. The thread is where you left it — your message is in it, unanswered, and sending again is all it needs.`}
+              ? t('The window has reset — send it again.')
+              : t(
+                  'Back at {time}. The thread is where you left it — your message is in it, unanswered, and sending again is all it needs.',
+                  { time: clockAt(limit.resetsAt as number) }
+                )}
         </div>
 
         {/* What was actually said, kept at the size of a footnote. The clock is

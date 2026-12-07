@@ -156,9 +156,7 @@
   await close()
   const firstAnswer = pane(0)?.querySelectorAll('[data-msg-role="claude"]')[0]
   const fork = firstAnswer
-    ? [...firstAnswer.querySelectorAll('.msg-action')].find(
-        (d) => d.textContent.trim().toLowerCase() === 'fork'
-      )
+    ? firstAnswer.querySelector('.msg-action[data-act="fork"]')
     : null
   log.forkOffered = Boolean(fork)
   click(fork)

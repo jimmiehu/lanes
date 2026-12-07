@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { t } from '@shared/i18n'
+import { tx } from '../lib/i18n'
 
 /**
  * A NOTE'S COMMENTS, BESIDE THE WORDS THEY ARE ABOUT.
@@ -304,7 +306,7 @@ export function CommentMargin({
                 transform: `translateY(${s.top - 3}px)`
               }}
             >
-              {editing === s.key ? theField(true) : s.text || <span style={{ color: 'var(--faint)' }}>No words</span>}
+              {editing === s.key ? theField(true) : s.text || <span style={{ color: 'var(--faint)' }}>{t('No words')}</span>}
             </div>
           ))
         : null}
@@ -323,7 +325,7 @@ export function CommentMargin({
           className="cmt-card cmt-card-under"
           style={{ position: 'absolute', top: read.bottom + 6, left: geo.left, width: under }}
         >
-          {read.text || <span style={{ color: 'var(--faint)' }}>No words</span>}
+          {read.text || <span style={{ color: 'var(--faint)' }}>{t('No words')}</span>}
         </div>
       ) : null}
     </div>
@@ -340,11 +342,13 @@ export function CommentMargin({
  * a held esc is one press. Discarding is a click, or ⌘⌫. A press anywhere else
  * leaves the way esc does.
  */
-function CommentField({
+export function CommentField({
   initial,
   words,
   old,
+  note,
   onSubmit,
+  onSend,
   onResolve,
   onClose
 }: {
@@ -352,7 +356,14 @@ function CommentField({
   words: string | null
   /** A comment already written, which the field can resolve. */
   old: boolean
+  /** A line under what it is about — an artifact's comment that has changed since it was sent. */
+  note?: string | null
   onSubmit: (text: string) => void
+  /**
+   * An artifact's comment only: to a thread, with what it says. *Send* puts it
+   * in the thread's composer; ⇧↵ sends it at once.
+   */
+  onSend?: (text: string, now: boolean) => void
   onResolve: () => void
   onClose: () => void
 }): React.JSX.Element {
@@ -409,6 +420,9 @@ function CommentField({
     if (e.key === 'Escape') {
       e.preventDefault()
       if (!e.repeat) leave()
+    } else if (e.key === 'Enter' && e.shiftKey && onSend && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      if (text.trim()) onSend(text, true)
     } else if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
       if (text.trim()) onSubmit(text)
@@ -420,7 +434,12 @@ function CommentField({
     <div ref={root} data-cmt-field={old ? 'old' : 'new'} className="cmt-card cmt-field" onKeyDown={keys}>
       {words ? (
         <div className="cmt-field-on">
-          On <span>“{words}”</span>
+          {tx('On {words}', { words: <span>“{words}”</span> })}
+        </div>
+      ) : null}
+      {note ? (
+        <div className="cmt-field-on" data-cmt-note="1">
+          {note}
         </div>
       ) : null}
       <textarea
@@ -428,27 +447,39 @@ function CommentField({
         value={text}
         rows={1}
         spellCheck
-        placeholder={old ? 'Say something, or resolve it' : 'Comment'}
+        placeholder={old ? t('Say something, or resolve it') : t('Comment')}
         onChange={(e) => setText(e.target.value.replace(/\s*\n\s*/g, ' '))}
       />
       <div className="cmt-field-foot">
         {old ? (
-          <button type="button" data-cmt-resolve="1" className="cmt-resolve" onClick={onResolve} title="Resolve: the comment goes, its words stay">
-            ✓ Resolve
+          <button type="button" data-cmt-resolve="1" className="cmt-resolve" onClick={onResolve} title={t('Resolve: the comment goes, its words stay')}>
+            ✓ {t('Resolve')}
+          </button>
+        ) : null}
+        {onSend ? (
+          <button
+            type="button"
+            data-cmt-send="1"
+            onClick={() => {
+              if (text.trim()) onSend(text, false)
+            }}
+            title={t('To a thread: in its composer, to send — ⇧↵ sends it at once')}
+          >
+            {t('Send →')}
           </button>
         ) : null}
         <span style={{ flex: 1 }} />
-        <span className="cmt-field-hint">↵ {old ? 'save' : 'comment'} · esc</span>
+        <span className="cmt-field-hint">↵ {old ? t('save') : t('comment')}{onSend ? ` · ⇧↵ ${t('send')}` : ''} · esc</span>
       </div>
       {asking ? (
-        <div data-cmt-ask="1" role="alertdialog" aria-label="Discard what you wrote?" className="cmt-ask">
-          <span>Discard what you wrote?</span>
+        <div data-cmt-ask="1" role="alertdialog" aria-label={t('Discard what you wrote?')} className="cmt-ask">
+          <span>{t('Discard what you wrote?')}</span>
           <span style={{ flex: 1 }} />
           <button type="button" ref={keep} data-cmt-keep="1" onClick={() => setAsking(false)}>
-            Keep writing
+            {t('Keep writing')}
           </button>
           <button type="button" data-cmt-discard="1" className="cmt-discard" onClick={onClose}>
-            Discard
+            {t('Discard')}
           </button>
         </div>
       ) : null}

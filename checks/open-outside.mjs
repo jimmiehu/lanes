@@ -13,8 +13,10 @@
 //
 //  - `https:`, `http:` and `mailto:` go to the system, as they always did;
 //  - `file:`, written with any number of slashes, is a place on this Mac: a
-//    note in the vault opens as a note — handed back to the window that asked —
-//    and anything else is SHOWN in the Finder if it is there, never launched;
+//    note in the vault opens as a note, and an `.html` or `.htm` in it as an
+//    artifact — each handed back to the window that asked — and anything else
+//    is SHOWN in the Finder if it is there, never launched: an `.html` outside
+//    the vault, or in a hidden folder of it, included;
 //  - anything else is refused, said, and nothing opens.
 //
 // And the window may not leave its own page: a navigation is allowed only back
@@ -38,6 +40,12 @@ const vault = join(work, 'vault')
 await mkdir(join(vault, 'notes'), { recursive: true })
 await writeFile(join(vault, 'notes', 'a.md'), '# A\n')
 await writeFile(join(vault, 'notes', 'run.command'), 'echo hi\n')
+await writeFile(join(vault, 'notes', 'page.html'), '<title>Page</title>\n')
+await writeFile(join(vault, 'notes', 'OLD.HTM'), '<title>Old</title>\n')
+await mkdir(join(vault, '.claude'), { recursive: true })
+await writeFile(join(vault, '.claude', 'hooks.html'), '<p>not an artifact</p>\n')
+const outsidePage = join(work, 'elsewhere.html')
+await writeFile(outsidePage, '<p>not in the vault</p>\n')
 const outside = join(work, 'elsewhere.txt')
 await writeFile(outside, 'not in the vault\n')
 
@@ -175,6 +183,16 @@ if (M) {
   ok('a sibling of the vault is not the vault', d(`file://${vault}-old/x.md`), { kind: 'reveal', path: `${vault}-old/x.md` })
   ok('out of the vault by ..', d('file:../x.md'), { kind: 'reveal', path: join(work, 'x.md') })
 
+  // A page in the vault is an artifact, however the address is spelled.
+  const page = { kind: 'artifact', path: 'notes/page.html' }
+  ok('an artifact, file:///', d(pathToFileURL(join(vault, 'notes/page.html')).href), page)
+  ok('an artifact, file: relative', d('file:notes/page.html'), page)
+  ok('an artifact, file:// relative', d('file://notes/page.html'), page)
+  ok('an artifact, with a query and a fragment', d('file:notes/page.html?x=1#top'), page)
+  ok('an artifact, .HTM in capitals', d('file:notes/OLD.HTM'), { kind: 'artifact', path: 'notes/OLD.HTM' })
+  ok('a page outside the vault is shown', d(pathToFileURL(outsidePage).href), { kind: 'reveal', path: outsidePage })
+  ok('a page beside the vault is shown', d(`file://${vault}-old/x.html`), { kind: 'reveal', path: `${vault}-old/x.html` })
+
   // The window stays on its own page.
   const dev = 'http://localhost:5173/'
   ok('dev: its own page', stays('http://localhost:5173/?print=a.md', dev), true)
@@ -225,6 +243,23 @@ if (M) {
     calls: [['showItemInFolder', join(vault, 'notes/run.command')]],
     sent: []
   })
+  ok('an artifact goes back to the window', await run('file:notes/page.html'), {
+    ok: true,
+    calls: [],
+    sent: [['lanes:openArtifact', 'notes/page.html']]
+  })
+  ok('a page outside the vault is shown, not opened', await run(pathToFileURL(outsidePage).href), {
+    ok: true,
+    calls: [['showItemInFolder', outsidePage]],
+    sent: []
+  })
+  ok('a page in a hidden folder of the vault is shown, not opened', await run('file:.claude/hooks.html'), {
+    ok: true,
+    calls: [['showItemInFolder', join(vault, '.claude/hooks.html')]],
+    sent: []
+  })
+  const noPage = await run('file:notes/no-such-page.html')
+  ok('a page that is not there: nothing', [noPage.ok, noPage.calls, noPage.sent], [false, [], []])
   const gone = await run(pathToFileURL(join(work, 'nothing-here.app')).href)
   ok('a file that is not there: nothing', [gone.ok, gone.calls, gone.sent], [false, [], []])
   ok('nothing was ever launched', every.filter((c) => c[0] === 'openPath'), [])

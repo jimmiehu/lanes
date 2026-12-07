@@ -1,0 +1,970 @@
+/* Lanes UI 1.7. Built from src/ by build.py; edit the sources, not this file. */
+/* =====================================================================
+   LANES UI · tokens
+   Quiet paper, two inks. Every colour, size, space and
+   timing a page uses lives here. Change a value here and every page that
+   links lanes-ui.css changes with it.
+   ===================================================================== */
+
+/* The display face ships with the system, in ui/fonts/, so every page looks
+   the same on any Mac. Unbounded, SIL Open Font License. */
+@font-face {
+  font-family: "Unbounded";
+  src: url("fonts/unbounded.woff2") format("woff2");
+  font-weight: 200 900;
+  font-display: swap;
+}
+
+:root,
+[data-theme="light"] {
+  /* paper and ink */
+  --ln-paper: #f5f4f1;      /* the page */
+  --ln-surface: #fcfbf9;    /* panels, options, inputs */
+  --ln-sunk: #ebeae5;       /* wells: empty meter cells, bar tracks */
+  --ln-ink: #1b1d25;        /* text and rules */
+  --ln-ink-2: #4a4d59;      /* secondary text */
+  --ln-mute: #868893;       /* labels, hints */
+  --ln-line: #e2e1db;       /* hairlines */
+  --ln-line-2: #c9c8c1;     /* stronger hairlines, empty marks */
+  --ln-grain: transparent;  /* an optional dot grid behind the page; off */
+
+  /* two voices: rose is Claude, indigo is you, violet is where you agree */
+  --ln-claude: #cc5a8b;
+  --ln-you: #3c54c0;
+  --ln-both: #563c9a;
+  --ln-claude-wash: rgba(204, 90, 139, .10);
+  --ln-you-wash: rgba(60, 84, 192, .07);
+  --ln-on-you: #ffffff;
+  --ln-blend: multiply;     /* inks darken where they overlap */
+
+  /* signals: state, never a voice */
+  --ln-ok: #2c8659;
+  --ln-warn: #b47c18;
+  --ln-late: #c2453a;
+
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ln-paper: #111217;
+    --ln-surface: #17181f;
+    --ln-sunk: #20222b;
+    --ln-ink: #e8e8ee;
+    --ln-ink-2: #b1b3bf;
+    --ln-mute: #7b7e8b;
+    --ln-line: #23252f;
+    --ln-line-2: #353845;
+    --ln-grain: transparent;
+    --ln-claude: #e687b0;
+    --ln-you: #7d8ef0;
+    --ln-both: #bba7f3;
+    --ln-claude-wash: rgba(230, 135, 176, .12);
+    --ln-you-wash: rgba(125, 142, 240, .12);
+    --ln-on-you: #0e0f14;
+    --ln-blend: screen;       /* inks lighten where they overlap */
+    --ln-ok: #5bbf8a;
+    --ln-warn: #e0ab50;
+    --ln-late: #ec7266;
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --ln-paper: #111217;
+  --ln-surface: #17181f;
+  --ln-sunk: #20222b;
+  --ln-ink: #e8e8ee;
+  --ln-ink-2: #b1b3bf;
+  --ln-mute: #7b7e8b;
+  --ln-line: #23252f;
+  --ln-line-2: #353845;
+  --ln-grain: transparent;
+  --ln-claude: #e687b0;
+  --ln-you: #7d8ef0;
+  --ln-both: #bba7f3;
+  --ln-claude-wash: rgba(230, 135, 176, .12);
+  --ln-you-wash: rgba(125, 142, 240, .12);
+  --ln-on-you: #0e0f14;
+  --ln-blend: screen;
+  --ln-ok: #5bbf8a;
+  --ln-warn: #e0ab50;
+  --ln-late: #ec7266;
+  color-scheme: dark;
+}
+
+:root {
+  /* type: three roles */
+  --ln-display: "Unbounded", "Avenir Next", system-ui, sans-serif;
+  --ln-display-w: 600;        /* section heads and numerals */
+  --ln-title-w: 700;          /* the page title */
+  --ln-display-track: -.005em;
+  --ln-display-vars: normal;  /* variable-font settings for the display face, if it needs any */
+  --ln-title-scale: .82;        /* for wide or narrow faces */
+  --ln-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Inter", system-ui, sans-serif;
+  --ln-mono: ui-monospace, "SF Mono", Menlo, "JetBrains Mono", monospace;
+
+  /* type scale, on a 4 px baseline */
+  --ln-fs-label: 13px;  /* labels and metadata, 20 px line */
+  --ln-fs-small: 14px;  /* notes, reasons, 20 px line */
+  --ln-fs-body: 16px;   /* text, item titles, 24 px line */
+  --ln-fs-lead: 22px;   /* the living sentence, 32 px line */
+  --ln-fs-head: 20px;   /* section heads, display, 28 px line */
+  --ln-fs-stat: 44px;   /* readout numerals */
+  --ln-fs-title: 56px;  /* the page title, display */
+
+  /* space: a 4 px scale */
+  --ln-1: 4px;
+  --ln-2: 8px;
+  --ln-3: 12px;
+  --ln-4: 16px;
+  --ln-5: 24px;
+  --ln-6: 32px;
+  --ln-7: 48px;
+  --ln-8: 64px;
+  --ln-9: 96px;
+
+  /* grid: 12 columns in a window, 6 in the Lanes pane, 4 on a phone */
+  --ln-cols: 12;
+  --ln-gutter: 24px;
+  --ln-margin: 48px;
+  --ln-max: 1128px;     /* 12 × 72 px columns + 11 × 24 px gutters */
+
+  /* shape */
+  --ln-r: 6px;          /* buttons, options, tags */
+  --ln-r-2: 12px;       /* panels */
+  --ln-hair: 1px;
+  --ln-rule: 1px;       /* the hand-back bar */
+  --ln-plate: 0px;      /* 1.0 offset the rose plate; 1.1 keeps it flat */
+
+  /* motion */
+  --ln-fast: 120ms;     /* hover, press */
+  --ln-move: 280ms;     /* things changing place */
+  --ln-slow: 520ms;     /* bars and meters filling */
+  --ln-ease: cubic-bezier(.2, .8, .2, 1);
+  --ln-land: cubic-bezier(.4, 1.5, .5, 1); /* ink landing, a small overshoot */
+  --ln-arrive: 560ms;   /* a block rising in as the page opens */
+  --ln-beat: 70ms;      /* one block after the next as the page opens */
+  --ln-cascade: 45ms;   /* one row after the next when many land at once */
+  --ln-pulse: 2.4s;     /* kept for older pages; unused since 1.1 */
+}
+
+/* =====================================================================
+   LANES UI · base, page frame and grid
+   ===================================================================== */
+
+.ln-body { margin: 0; background: var(--ln-paper); }
+.ln-page, .ln-page * { box-sizing: border-box; }
+.ln-page {
+  container: ln / inline-size;
+  min-height: 100vh;
+  background-color: var(--ln-paper);
+  background-image: radial-gradient(var(--ln-grain) 1px, transparent 1.3px);
+  background-size: 24px 24px;
+  background-position: 12px 12px;
+  color: var(--ln-ink);
+  font: 400 var(--ln-fs-body)/1.5 var(--ln-text);
+  -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
+  font-variation-settings: var(--ln-display-vars);
+}
+:where(.ln-page) :where(button, input, textarea) { font: inherit; color: inherit; }
+:where(.ln-page) button { cursor: pointer; }
+.ln-page :focus-visible { outline: 2px solid var(--ln-you); outline-offset: 2px; }
+:where(.ln-page) :where(h1, h2, h3, p, ul, dl) { margin: 0; }
+
+.ln-wrap {
+  max-width: calc(var(--ln-max) + 2 * var(--ln-margin));
+  margin: 0 auto;
+  padding: var(--ln-8) max(var(--ln-margin), env(safe-area-inset-right, 0px)) 0 max(var(--ln-margin), env(safe-area-inset-left, 0px));
+  display: flex;
+  flex-direction: column;
+  gap: var(--ln-block, var(--ln-8));
+}
+
+/* The grid. Spans are written for 12 columns and fold down by themselves. */
+.ln-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--ln-cols), minmax(0, 1fr));
+  column-gap: var(--ln-gutter);
+  row-gap: var(--ln-7);
+  align-items: start;
+}
+.ln-grid > * { min-width: 0; }
+.ln-c-2 { grid-column: span 2; }
+.ln-c-3 { grid-column: span 3; }
+.ln-c-4 { grid-column: span 4; }
+.ln-c-5 { grid-column: span 5; }
+.ln-c-6 { grid-column: span 6; }
+.ln-c-7 { grid-column: span 7; }
+.ln-c-8 { grid-column: span 8; }
+.ln-c-9 { grid-column: span 9; }
+.ln-c-12 { grid-column: 1 / -1; }
+
+/* The Lanes pane (680 px) and anything up to 760: 6 columns. */
+@container ln (max-width: 760px) {
+  .ln-wrap { --ln-cols: 6; --ln-gutter: 16px; --ln-margin: 32px; --ln-block: var(--ln-7); --ln-fs-title: 40px; --ln-fs-stat: 36px; --ln-fs-lead: 19px; --ln-fs-head: 18px; padding-top: var(--ln-7); }
+  .ln-c-2 { grid-column: span 2; }
+  .ln-c-3, .ln-c-4 { grid-column: span 3; }
+  .ln-c-5, .ln-c-6, .ln-c-7, .ln-c-8, .ln-c-9 { grid-column: 1 / -1; }
+  .ln-wide { display: none !important; }
+}
+/* A phone: 4 columns. */
+@container ln (max-width: 480px) {
+  .ln-wrap { --ln-cols: 4; --ln-gutter: 12px; --ln-margin: 20px; --ln-block: var(--ln-6); --ln-fs-title: 32px; --ln-fs-stat: 30px; --ln-fs-lead: 18px; padding-top: var(--ln-6); }
+  .ln-c-2, .ln-c-3 { grid-column: span 2; }
+  .ln-c-4 { grid-column: 1 / -1; }
+}
+
+/* Show the columns (the reference sheet uses this; add it to any page to check alignment). */
+.ln-show-grid .ln-wrap { position: relative; }
+.ln-show-grid .ln-wrap::before {
+  content: "";
+  position: absolute;
+  inset: 0 max(var(--ln-margin), env(safe-area-inset-right, 0px)) 0 max(var(--ln-margin), env(safe-area-inset-left, 0px));
+  pointer-events: none;
+  z-index: 0;
+  background: repeating-linear-gradient(90deg,
+    var(--ln-you-wash) 0,
+    var(--ln-you-wash) calc((100% - (var(--ln-cols) - 1) * var(--ln-gutter)) / var(--ln-cols)),
+    transparent calc((100% - (var(--ln-cols) - 1) * var(--ln-gutter)) / var(--ln-cols)),
+    transparent calc((100% - (var(--ln-cols) - 1) * var(--ln-gutter)) / var(--ln-cols) + var(--ln-gutter)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ln-page *, .ln-page *::before, .ln-page *::after { animation: none !important; transition: none !important; }
+}
+
+/* =====================================================================
+   LANES UI · core elements
+   Frame:     mast, title, lead, legend, sec, panel, back, toast
+   Marks:     dot, led, tag, kbd
+   Controls:  slots, opts, btn, line, range
+   Readouts:  stat, ratio, meter, load, bar, plot
+   Lists:     rows, kv
+   Space separates; lines only where a list needs them. Colour only where
+   it means something: rose is Claude, indigo is you, signals are state.
+   ===================================================================== */
+
+/* ---------- shared label voice: quiet text, sentence case ---------- */
+.ln-label, .ln-ph, .ln-rowh, .ln-kv dt, .ln-gauge .l {
+  font: 500 var(--ln-fs-label)/20px var(--ln-text);
+  color: var(--ln-mute);
+}
+
+/* ---------- FRAME ---------- */
+
+/* Masthead: one quiet line saying where this page is. */
+.ln-mast {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: var(--ln-1);
+  font: 400 var(--ln-fs-label)/20px var(--ln-text);
+  color: var(--ln-mute);
+}
+.ln-mast > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.ln-mast > span + span:not(.end)::before { content: ""; width: 3px; height: 3px; margin: 0 var(--ln-1) 0 10px; border-radius: 50%; background: var(--ln-line-2); }
+.ln-mast > .end { margin-left: auto; padding-left: var(--ln-4); }
+.ln-mast b { font-weight: 500; color: var(--ln-ink-2); }
+.ln-mast .ln-pair { margin-right: 2px; }
+
+/* Title: the page's name, set large in Futura. */
+.ln-title {
+  font: var(--ln-title-w) calc(var(--ln-fs-title) * var(--ln-title-scale))/1.02 var(--ln-display);
+  letter-spacing: var(--ln-display-track);
+  color: var(--ln-ink);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+/* Lead: the living sentence. Values in ink; only trouble gets a colour. */
+.ln-lead {
+  max-width: 32em;
+  font: 400 var(--ln-fs-lead)/1.45 var(--ln-text);
+  letter-spacing: -.005em;
+  color: var(--ln-ink-2);
+  text-wrap: pretty;
+}
+.ln-v { color: var(--ln-ink); font-weight: 600; }
+.ln-v.bad { color: var(--ln-late); }
+.ln-v.go { cursor: pointer; text-decoration: underline 1px var(--ln-line-2); text-underline-offset: 6px; transition: text-decoration-color var(--ln-fast); }
+.ln-v.go:hover { text-decoration-color: currentColor; }
+
+/* Legend: which ink means what. */
+.ln-legend { display: flex; flex-wrap: wrap; gap: var(--ln-1) var(--ln-4); font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-legend > span { display: inline-flex; align-items: center; gap: var(--ln-2); }
+.ln-legend .ln-dot { width: 8px; height: 8px; }
+.ln-legend .ln-pair .ln-dot + .ln-dot { margin-left: -4px; }
+
+/* Section: a head in Futura, a quiet aside, then the body. No rule; space does the work. */
+.ln-sec { display: flex; flex-direction: column; gap: var(--ln-5); min-width: 0; }
+.ln-sh { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--ln-1) var(--ln-4); }
+.ln-sh .no { display: none; }
+.ln-sh h2 { font: var(--ln-display-w) var(--ln-fs-head)/28px var(--ln-display); letter-spacing: -.01em; color: var(--ln-ink); }
+.ln-sh .aside { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+
+/* Panel: one raised surface, used for the one thing in focus. */
+.ln-panel { background: var(--ln-surface); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); min-width: 0; }
+.ln-ph { display: flex; justify-content: space-between; align-items: center; gap: var(--ln-3); padding: 14px var(--ln-5); border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-ph b { font-weight: 600; color: var(--ln-ink); }
+.ln-pb { padding: var(--ln-5); display: flex; flex-direction: column; gap: var(--ln-5); }
+
+/* Hand-back bar: always last, always there. */
+.ln-back {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: var(--ln-4);
+  margin-top: var(--ln-4);
+  padding: var(--ln-4) 0 calc(var(--ln-4) + env(safe-area-inset-bottom, 0px));
+  border-top: var(--ln-rule) solid var(--ln-line);
+  background: color-mix(in srgb, var(--ln-paper) 92%, transparent);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.ln-back .st { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--ln-3); font: 500 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-back .keys { display: flex; align-items: center; gap: var(--ln-4); font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); white-space: nowrap; }
+.ln-back .keys span { display: inline-flex; align-items: center; gap: 6px; }
+@container ln (max-width: 1080px) { .ln-back .keys { display: none; } }
+@container ln (max-width: 480px) { .ln-back { flex-wrap: wrap; } .ln-back .st { flex-basis: 100%; } .ln-back .ln-btn:last-child { flex: 1; } }
+
+/* Toast: what just happened, with undo. */
+.ln-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 96px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: var(--ln-4);
+  max-width: calc(100vw - 32px);
+  padding: 10px 14px 10px 16px;
+  border-radius: var(--ln-r);
+  background: var(--ln-ink);
+  color: var(--ln-paper);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .18);
+  font: 500 var(--ln-fs-label)/20px var(--ln-text);
+  opacity: 0;
+  transform: translate(-50%, 8px);
+  pointer-events: none;
+  transition: opacity var(--ln-move) var(--ln-ease), transform var(--ln-move) var(--ln-ease);
+}
+.ln-toast.on { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.ln-toast button { border: 0; background: transparent; padding: 0; color: inherit; font: 600 var(--ln-fs-label)/20px var(--ln-text); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------- MARKS ---------- */
+
+/* Voice dot: rose Claude, indigo you; two together print violet. */
+.ln-dot { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 50%; mix-blend-mode: var(--ln-blend); }
+.ln-dot.cl { background: var(--ln-claude); }
+.ln-dot.you { background: var(--ln-you); }
+.ln-pair { display: inline-flex; isolation: isolate; }
+.ln-pair .ln-dot + .ln-dot { margin-left: -5px; }
+
+/* LED: state, not voice. */
+.ln-led { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ln-line-2); }
+.ln-led.ok { background: var(--ln-ok); }
+.ln-led.warn { background: var(--ln-warn); }
+.ln-led.late { background: var(--ln-late); }
+.ln-led.live { background: var(--ln-ok); }
+
+/* Tag: a short fact about an item, in words. */
+.ln-tag { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: var(--ln-r); background: var(--ln-sunk); font: 500 12px/1 var(--ln-text); color: var(--ln-ink-2); white-space: nowrap; }
+.ln-tag.late { color: var(--ln-late); background: color-mix(in srgb, var(--ln-late) 11%, transparent); }
+.ln-tag.warn { color: var(--ln-warn); background: color-mix(in srgb, var(--ln-warn) 13%, transparent); }
+.ln-tag.ok { color: var(--ln-ok); background: color-mix(in srgb, var(--ln-ok) 11%, transparent); }
+.ln-tag.cl { color: var(--ln-claude); background: var(--ln-claude-wash); }
+
+/* Keycap. */
+.ln-kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border: var(--ln-hair) solid var(--ln-line-2); border-radius: 4px; background: var(--ln-surface); font: 500 11px/1 var(--ln-mono); color: var(--ln-ink-2); }
+
+/* ---------- CONTROLS ---------- */
+
+/* Slots: the places an item can go. Claude's place shows rose, yours prints indigo over it. */
+.ln-slots { display: grid; grid-template-columns: repeat(var(--n, 4), var(--ln-slot, 64px)); }
+.ln-slot { position: relative; height: 40px; border: 0; border-radius: var(--ln-r); padding: 0; background: transparent; display: grid; place-items: center; isolation: isolate; }
+.ln-slot::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--ln-line-2); }
+.ln-slot .ln-dot { position: absolute; top: calc(50% - 8px); width: 16px; height: 16px; transition: transform var(--ln-move) var(--ln-land); }
+.ln-slot .ln-dot.cl { left: calc(50% - 10px); }
+.ln-slot .ln-dot.you { left: calc(50% - 6px); }
+.ln-slot .ghost { position: absolute; top: calc(50% - 8px); left: calc(50% - 6px); width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ln-you); opacity: 0; transition: opacity var(--ln-fast); }
+.ln-slot:hover .ghost { opacity: 1; }
+.ln-slot.y .ghost { display: none; }
+.ln-slot .k { position: absolute; right: 6px; top: 3px; font: 500 10px/1 var(--ln-mono); color: var(--ln-mute); opacity: 0; transition: opacity var(--ln-fast); }
+.is-sel .ln-slot .k, .ln-slot:hover .k { opacity: 1; }
+
+/* Options: choices in words. Claude's pick is marked, yours is outlined in indigo. */
+.ln-opts { display: flex; flex-direction: column; gap: var(--ln-2); }
+.ln-opt {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  gap: var(--ln-3);
+  align-items: center;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px var(--ln-4);
+  border: var(--ln-hair) solid var(--ln-line);
+  border-radius: var(--ln-r);
+  background: var(--ln-surface);
+  text-align: left;
+  font: 400 15px/22px var(--ln-text);
+  color: var(--ln-ink);
+  transition: border-color var(--ln-fast), box-shadow var(--ln-fast);
+}
+.ln-opt:hover { border-color: var(--ln-line-2); }
+.ln-opt .mk { position: relative; width: 22px; height: 16px; isolation: isolate; }
+.ln-opt .mk::before { content: ""; position: absolute; left: 7px; top: 6px; width: 4px; height: 4px; border-radius: 50%; background: var(--ln-line-2); }
+.ln-opt .mk .ln-dot { position: absolute; top: 0; width: 16px; height: 16px; }
+.ln-opt .mk .cl { left: 0; }
+.ln-opt .mk .you { left: 5px; }
+.ln-opt .by { font: 500 12px/1 var(--ln-text); color: var(--ln-claude); }
+.ln-opt.on { border-color: var(--ln-you); box-shadow: inset 0 0 0 1px var(--ln-you); }
+.ln-opt .kk { font: 500 11px/1 var(--ln-mono); color: var(--ln-mute); }
+
+/* Buttons: one primary per page (the hand-back), ghosts and quiet ones for the rest. */
+.ln-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ln-2);
+  height: 40px;
+  padding: 0 var(--ln-5);
+  border: 0;
+  border-radius: var(--ln-r);
+  background: var(--ln-you);
+  color: var(--ln-on-you);
+  font: 600 var(--ln-fs-small)/1 var(--ln-text);
+  white-space: nowrap;
+  transition: background var(--ln-fast) var(--ln-ease), box-shadow var(--ln-fast) var(--ln-ease);
+}
+.ln-btn:hover { background: color-mix(in srgb, var(--ln-you) 86%, var(--ln-ink)); }
+.ln-btn:active { background: color-mix(in srgb, var(--ln-you) 76%, var(--ln-ink)); }
+.ln-btn.ghost { background: transparent; color: var(--ln-ink); box-shadow: inset 0 0 0 1px var(--ln-line-2); }
+.ln-btn.ghost:hover { background: var(--ln-sunk); }
+.ln-btn.quiet { background: transparent; color: var(--ln-ink-2); padding: 0 var(--ln-3); }
+.ln-btn.quiet:hover { color: var(--ln-ink); background: var(--ln-sunk); }
+
+/* Line: one line of your own words. */
+.ln-line { display: flex; align-items: center; gap: var(--ln-3); padding: var(--ln-3) 0; border-bottom: var(--ln-hair) solid var(--ln-line-2); transition: border-color var(--ln-fast); }
+.ln-line b { font: 500 var(--ln-fs-lead)/1 var(--ln-text); color: var(--ln-you); }
+.ln-line input { flex: 1; min-width: 0; border: 0; padding: 0; background: transparent; font: 400 var(--ln-fs-lead)/32px var(--ln-text); color: var(--ln-ink); }
+.ln-line input:focus { outline: none; }
+.ln-line input::placeholder { color: var(--ln-mute); }
+.ln-line:focus-within { border-bottom-color: var(--ln-you); }
+
+/* Range. */
+.ln-range { width: 100%; accent-color: var(--ln-you); }
+
+/* ---------- READOUTS ---------- */
+
+/* Stat: a numeral, then what it counts. */
+.ln-stat { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ln-stat .n { font: var(--ln-display-w) var(--ln-fs-stat)/1 var(--ln-display); letter-spacing: var(--ln-display-track); color: var(--ln-ink); }
+.ln-stat .l { font: 500 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-stat .s { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-stat .dim { color: var(--ln-line-2); }
+
+/* Ratio: yours over the whole. */
+.ln-ratio { white-space: nowrap; }
+.ln-ratio .you { color: inherit; }
+.ln-ratio .cl, .ln-ratio .sep { color: var(--ln-line-2); }
+.ln-ratio .sep { margin: 0 .04em; font-weight: 300; }
+
+/* Meter: fine cells that fill. Filled is yours, rose is Claude's, red is over. */
+.ln-meter { display: grid; grid-template-columns: repeat(var(--n, 20), minmax(0, 1fr)); gap: 2px; height: 6px; }
+.ln-meter i { border-radius: 1px; background: var(--ln-sunk); transition: background var(--ln-slow) var(--ln-ease); }
+.ln-meter i.on { background: var(--ln-you); }
+.ln-meter i.ink { background: var(--ln-ink-2); }
+.ln-meter i.cl { background: var(--ln-claude); }
+.ln-meter i.over { background: var(--ln-late); }
+.ln-meter i.mark { box-shadow: 0 -4px 0 -1px var(--ln-claude); }
+.ln-gauge { display: grid; grid-template-columns: 80px minmax(0, 1fr) minmax(32px, auto); gap: var(--ln-4); align-items: center; }
+.ln-gauge .v { font: 500 var(--ln-fs-small)/20px var(--ln-text); text-align: right; color: var(--ln-ink); white-space: nowrap; }
+
+/* Load: one track. Indigo is what you've put in, rose what Claude would add, red past the limit. */
+.ln-load { position: relative; height: 6px; border-radius: 3px; background: var(--ln-sunk); overflow: hidden; }
+.ln-load i { position: absolute; top: 0; bottom: 0; transition: left var(--ln-slow) var(--ln-ease), width var(--ln-slow) var(--ln-ease); }
+.ln-load .on { background: var(--ln-you); }
+.ln-load .cl { background: color-mix(in srgb, var(--ln-claude) 55%, transparent); }
+.ln-load .over { background: var(--ln-late); }
+
+/* Bar: plan as an outline, what happened as ink, overrun in warn. */
+.ln-bar { position: relative; height: 8px; }
+.ln-bar .plan { position: absolute; left: 0; top: 0; bottom: 0; box-shadow: inset 0 0 0 1px var(--ln-line-2); border-radius: 2px; }
+.ln-bar .act { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ln-ink-2); border-radius: 2px; transition: width var(--ln-slow) var(--ln-ease); }
+.ln-bar .over { position: absolute; top: 0; bottom: 0; background: var(--ln-warn); border-radius: 0 2px 2px 0; }
+
+/* Plot: a 2 × 2 field. Indigo is where you put it, rose is what the evidence says. */
+.ln-plot { position: relative; aspect-ratio: 5 / 4; max-width: 100%; border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); background: var(--ln-surface); touch-action: none; }
+.ln-plot .ax { position: absolute; background: var(--ln-line); }
+.ln-plot .ax.x { left: 0; right: 0; top: 50%; height: 1px; }
+.ln-plot .ax.y { top: 0; bottom: 0; left: 50%; width: 1px; }
+.ln-plot .q { position: absolute; font: 500 12px/16px var(--ln-text); color: var(--ln-mute); }
+.ln-plot .q.tl { left: 14px; top: 12px; }
+.ln-plot .q.tr { right: 14px; top: 12px; color: var(--ln-ink-2); }
+.ln-plot .q.bl { left: 14px; bottom: 12px; }
+.ln-plot .q.br { right: 14px; bottom: 12px; }
+.ln-plot .al { position: absolute; font: 400 12px/16px var(--ln-text); color: var(--ln-mute); white-space: nowrap; }
+.ln-plot .al.x { right: 0; bottom: -26px; }
+.ln-plot .al.y { left: 0; top: -26px; }
+.ln-plot .field { position: absolute; inset: 40px 28px; }
+.ln-plot svg.links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.ln-plot svg.links line { stroke: var(--ln-claude); stroke-width: 1; stroke-dasharray: 2 4; opacity: .8; }
+.ln-ev { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%; background: var(--ln-claude); mix-blend-mode: var(--ln-blend); transition: left var(--ln-move) var(--ln-ease), top var(--ln-move) var(--ln-ease); }
+.ln-pt { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border: 0; border-radius: 50%; padding: 0; background: transparent; cursor: grab; z-index: 2; transition: left var(--ln-move) var(--ln-ease), top var(--ln-move) var(--ln-ease); }
+.ln-pt.dragging { transition: none; cursor: grabbing; z-index: 4; }
+.ln-pt i { position: absolute; left: 0; top: 0; width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font: 600 11px/1 var(--ln-text); font-style: normal; background: var(--ln-surface); color: var(--ln-you); box-shadow: inset 0 0 0 1.5px var(--ln-you); }
+.ln-pt.none i { box-shadow: inset 0 0 0 1.5px var(--ln-line-2); color: var(--ln-ink-2); }
+.ln-pt.test i { box-shadow: inset 0 0 0 2.5px var(--ln-you); }
+.ln-pt.bet i { background: var(--ln-you); color: var(--ln-on-you); box-shadow: none; mix-blend-mode: var(--ln-blend); }
+.ln-pt.park i { background: var(--ln-sunk); color: var(--ln-mute); box-shadow: none; }
+.ln-pt.is-sel i { outline: 1.5px solid var(--ln-ink); outline-offset: 3px; }
+.ln-pt span { position: absolute; left: 32px; top: 5px; white-space: nowrap; font: 400 13px/16px var(--ln-text); color: var(--ln-mute); pointer-events: none; }
+.ln-pt.is-sel span { left: 36px; color: var(--ln-ink); font-weight: 500; }
+.ln-pt.flip span { left: auto; right: 1px; top: -23px; }
+@container ln (max-width: 480px) { .ln-pt span { display: none; } .ln-pt.is-sel span { display: block; } }
+
+/* ---------- LISTS ---------- */
+
+/* Rows: one item per row. Grey until you decide, ink once you have. */
+.ln-rows { display: flex; flex-direction: column; }
+.ln-rowh { display: grid; grid-template-columns: var(--ln-rowcols, minmax(0, 1fr) auto 64px); gap: var(--ln-4); align-items: end; padding: 0 var(--ln-4) var(--ln-3); border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-rowh .sl { display: grid; grid-template-columns: repeat(var(--n, 4), var(--ln-slot, 64px)); text-align: center; font-size: 12px; }
+.ln-rowh .end { text-align: right; }
+.ln-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--ln-rowcols, minmax(0, 1fr) auto 64px);
+  gap: var(--ln-1) var(--ln-4);
+  align-items: center;
+  padding: 14px var(--ln-4);
+  border-bottom: var(--ln-hair) solid var(--ln-line);
+  cursor: default;
+  transition: background var(--ln-fast);
+}
+.ln-row .no { font: 500 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-row .tt { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ln-row .t { font: 500 var(--ln-fs-body)/24px var(--ln-text); color: var(--ln-ink); }
+.ln-row .m { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--ln-3); font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-row .m .due { font-weight: 500; color: var(--ln-ink-2); }
+.ln-row .m .due.late { color: var(--ln-late); }
+.ln-row .m .due.warn { color: var(--ln-warn); }
+.ln-row .end { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); text-align: right; }
+.ln-row .why { grid-column: 1 / -1; padding-top: var(--ln-1); font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-row .why b { font-weight: 600; color: var(--ln-claude); }
+.ln-row.pro .t { color: var(--ln-ink-2); font-weight: 400; }
+.ln-row.dec .end { color: var(--ln-ink-2); }
+.ln-row:hover { background: color-mix(in srgb, var(--ln-ink) 2.5%, transparent); }
+.ln-row.is-sel { background: var(--ln-you-wash); box-shadow: inset 2px 0 0 var(--ln-you); }
+
+/* Key and value pairs. */
+.ln-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--ln-2) var(--ln-5); margin: 0; }
+.ln-kv dd { margin: 0; font: 400 15px/22px var(--ln-text); color: var(--ln-ink); }
+
+@container ln (max-width: 480px) {
+  .ln-row, .ln-rowh { --ln-rowcols: minmax(0, 1fr) auto; padding-left: var(--ln-3); padding-right: var(--ln-3); }
+  .ln-row .end, .ln-rowh .end { display: none; }
+  .ln-slots, .ln-rowh .sl { --ln-slot: 36px; }
+  .ln-rowh .sl { font-size: 11px; letter-spacing: -.01em; }
+}
+
+/* =====================================================================
+   LANES UI · motion: six small moments, all timed by the tokens above.
+   Pages redraw from their data, so motion is keyed to what changed:
+     .ln-arrive   the first draw: blocks rise in a beat apart, readouts fill
+     .ln-just     where your ink just landed; --j orders a cascade
+     .ln-rolled   a number or a status that changed (.up when it grew)
+     .is-sel      a selection that moved (.ln-still when it did not)
+     .ln-fresh    a panel showing a new item
+     .ln-sent     the hand-back button, for a moment after it worked
+   Nothing loops. Reduce motion turns all of it off (base layer and LN).
+   ===================================================================== */
+
+@keyframes ln-rise { from { opacity: 0; transform: translateY(var(--ln-rise-y, 10px)); } }
+@keyframes ln-fade { from { opacity: 0; } }
+@keyframes ln-light { from { background-color: var(--ln-sunk); } }
+@keyframes ln-grow { from { transform: scaleX(0); } }
+@keyframes ln-meet-l { from { transform: translateX(-5px); } }
+@keyframes ln-meet-r { from { transform: translateX(5px); } }
+@keyframes ln-stamp { from { opacity: 0; transform: scale(.25); } }
+@keyframes ln-slide-on { from { opacity: 0; transform: translateX(10px) scale(.6); } }
+@keyframes ln-ripple { from { opacity: .6; transform: scale(1); } to { opacity: 0; transform: scale(2.6); } }
+@keyframes ln-ink { from { color: var(--ln-ink-2); } }
+@keyframes ln-on { from { border-color: var(--ln-line); box-shadow: inset 0 0 0 0 var(--ln-you); } }
+@keyframes ln-up { from { opacity: 0; transform: translateY(.45em); } }
+@keyframes ln-down { from { opacity: 0; transform: translateY(-.45em); } }
+@keyframes ln-sel { from { background-color: transparent; box-shadow: inset 0 0 0 var(--ln-you); } }
+@keyframes ln-wash { from { background-color: transparent; } }
+@keyframes ln-ring { from { outline-offset: 10px; outline-color: transparent; } }
+@keyframes ln-pop { from { transform: scale(.94); } }
+@keyframes ln-nudge { from { transform: translate(-50%, 5px) scale(.98); } to { transform: translate(-50%, 0); } }
+@keyframes ln-sweep {
+  0%     { background-size: 0% var(--ln-hl-h); background-position: 0 100%; }
+  38%    { background-size: 100% var(--ln-hl-h); background-position: 0 100%; }
+  38.01% { background-size: 100% var(--ln-hl-h); background-position: 100% 100%; }
+  100%   { background-size: 0% var(--ln-hl-h); background-position: 100% 100%; }
+}
+
+/* ---------- hover and press ---------- */
+.ln-btn { transition: background var(--ln-fast) var(--ln-ease), box-shadow var(--ln-fast) var(--ln-ease), transform var(--ln-fast) var(--ln-ease); }
+.ln-btn:active { transform: scale(.97); }
+.ln-opt { transition: border-color var(--ln-fast), box-shadow var(--ln-fast), transform var(--ln-fast) var(--ln-ease); }
+.ln-opt:active { transform: scale(.985); }
+.ln-slot { transition: transform var(--ln-fast) var(--ln-ease); }
+.ln-slot:active { transform: scale(.9); }
+.ln-slot .ghost { transform: scale(.5); transition: opacity var(--ln-fast), transform var(--ln-move) var(--ln-land); }
+.ln-slot:hover .ghost { transform: none; }
+.ln-pt i { transition: transform var(--ln-fast) var(--ln-ease); }
+.ln-pt:hover i { transform: scale(1.08); }
+.ln-toast { transition: opacity var(--ln-move) var(--ln-ease), transform var(--ln-move) var(--ln-land); }
+.ln-toast.on.ln-again { animation: ln-nudge var(--ln-move) var(--ln-land); }
+
+/* ---------- glide: a selection that moved ---------- */
+.ln-row.is-sel:not(.ln-still) { animation: ln-sel var(--ln-move) var(--ln-ease) both; }
+.ln-row.is-sel:not(.ln-still) .why { --ln-rise-y: 4px; animation: ln-rise var(--ln-move) var(--ln-ease) 60ms both; }
+.ln-dec.is-sel:not(.ln-still) { animation: ln-wash var(--ln-move) var(--ln-ease) both; }
+.ln-pt.is-sel:not(.ln-still) i { animation: ln-ring 380ms var(--ln-ease) both; }
+
+/* ---------- a panel showing a new item ---------- */
+.ln-fresh .ln-meter i[class] { animation: ln-light var(--ln-slow) var(--ln-ease) calc(40ms + var(--c, 0) * 12ms) both; }
+.ln-fresh .ln-stmt, .ln-fresh .ln-gap { animation: ln-fade var(--ln-move) var(--ln-ease) both; }
+
+/* ---------- land: where your ink just printed ---------- */
+.ln-just { --ln-jd: calc(var(--j, 0) * var(--ln-cascade)); }
+.ln-just .t { animation: ln-ink 480ms var(--ln-ease) var(--ln-jd) both; }
+.ln-just .ln-slot.y .ln-dot.you,
+.ln-just .ln-opt.on .mk .you { animation: ln-stamp 460ms var(--ln-land) var(--ln-jd) both; }
+.ln-just .ln-slot.c.y .ln-dot.you,
+.ln-just .ln-opt.c.on .mk .you { animation-name: ln-slide-on; }
+.ln-just .ln-slot.y::after,
+.ln-just .ln-opt.on .mk::after {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--ln-you);
+  opacity: 0;
+  pointer-events: none;
+  animation: ln-ripple 640ms cubic-bezier(.2, .6, .3, 1) calc(var(--ln-jd) + 90ms) forwards;
+}
+.ln-just .ln-slot.y::after { left: calc(50% - 6px); top: calc(50% - 8px); }
+.ln-just .ln-opt.on .mk::after { left: 5px; top: 0; }
+.ln-just .ln-slot.c.y::after, .ln-just .ln-opt.c.on .mk::after { box-shadow: 0 0 0 1.5px var(--ln-both); }
+.ln-just .ln-opt.on { animation: ln-on var(--ln-move) var(--ln-ease) var(--ln-jd) both; }
+.ln-just.ln-pt i { animation: ln-stamp 420ms var(--ln-land) both; }
+.ln-row.ln-just .m .ln-tag { animation: ln-fade var(--ln-move) var(--ln-ease) var(--ln-jd) both; }
+
+/* ---------- roll: a number that changed ---------- */
+.ln-stat .n.ln-rolled.up, .ln-gauge .v.ln-rolled.up, .ln-back .st.ln-rolled.up > span { animation: ln-up 420ms var(--ln-ease) both; }
+.ln-stat .n.ln-rolled.down, .ln-gauge .v.ln-rolled.down, .ln-back .st.ln-rolled.down > span { animation: ln-down 420ms var(--ln-ease) both; }
+.ln-stat .s.ln-rolled, .ln-sh .aside.ln-rolled { animation: ln-fade 420ms var(--ln-ease) both; }
+.ln-back .st.ln-rolled .ln-pair .cl { animation: ln-meet-l 640ms var(--ln-land) both; }
+.ln-back .st.ln-rolled .ln-pair .you { animation: ln-meet-r 640ms var(--ln-land) both; }
+/* values in the sentence: a quick ink sweep that passes over the word */
+.ln-v.ln-rolled {
+  --ln-hl: color-mix(in srgb, var(--ln-you) 20%, transparent);
+  --ln-hl-h: .42em;
+  background-image: linear-gradient(var(--ln-hl), var(--ln-hl));
+  background-repeat: no-repeat;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  animation: ln-sweep 1s var(--ln-ease) both;
+}
+.ln-v.cl.ln-rolled { --ln-hl: color-mix(in srgb, var(--ln-claude) 24%, transparent); }
+.ln-v.bad.ln-rolled { --ln-hl: color-mix(in srgb, var(--ln-late) 20%, transparent); }
+
+/* ---------- sent: the hand-back worked ---------- */
+.ln-btn.ln-sent, .ln-btn.ln-sent:hover { background: var(--ln-both); animation: ln-pop 460ms var(--ln-land) both; }
+
+/* ---------- arrive: the first draw ----------
+   --i is the block's place on the page, --ln-at how far the arrival had got
+   when the page last redrew, so a redraw carries on instead of restarting */
+.ln-arrive { --ln-ad: calc(var(--i, 0) * var(--ln-beat) - var(--ln-at, 0ms)); }
+.ln-arrive > :not(.ln-head), .ln-arrive > .ln-head > * { --ln-ad: calc(var(--i, 0) * var(--ln-beat) - var(--ln-at, 0ms)); animation: ln-rise var(--ln-arrive) var(--ln-ease) var(--ln-ad) both; }
+.ln-arrive .ln-mast .ln-pair .cl { animation: ln-meet-l 900ms var(--ln-land) calc(var(--ln-ad) + 180ms) both; }
+.ln-arrive .ln-mast .ln-pair .you { animation: ln-meet-r 900ms var(--ln-land) calc(var(--ln-ad) + 180ms) both; }
+.ln-arrive .ln-meter i[class] { animation: ln-light var(--ln-slow) var(--ln-ease) calc(var(--ln-ad) + 200ms + var(--c, 0) * 14ms) both; }
+.ln-arrive .ln-load i { transition-delay: calc(var(--ln-ad) + 200ms); }
+.ln-arrive .ln-bar .act { transform-origin: left; animation: ln-grow 640ms var(--ln-ease) calc(var(--ln-ad) + 200ms) both; }
+.ln-arrive .ln-bar .over { transform-origin: left; animation: ln-grow 360ms var(--ln-ease) calc(var(--ln-ad) + 800ms) both; }
+.ln-arrive .ln-day .col i[class] { animation: ln-light 360ms var(--ln-ease) calc(var(--ln-ad) + 200ms + var(--dd, 0) * 80ms + var(--c, 0) * 22ms) both; }
+.ln-arrive .ln-row.is-sel:not(.ln-still) { animation-delay: calc(var(--ln-ad) + 240ms); }
+.ln-arrive .ln-row.is-sel:not(.ln-still) .why { animation-delay: calc(var(--ln-ad) + 300ms); }
+.ln-arrive .ln-dec.is-sel:not(.ln-still) { animation-delay: calc(var(--ln-ad) + 240ms); }
+.ln-arrive .ln-pt.is-sel:not(.ln-still) i { animation-delay: calc(var(--ln-ad) + 300ms); }
+
+/* =====================================================================
+   LANES UI · page kinds (sort, review, map): layout only, built from
+   the elements above. One path for the eye: where you are, the sentence,
+   the few numbers that matter, then the work.
+   ===================================================================== */
+
+/* the head every kind shares: the line, the title, the sentence, the legend */
+.ln-head { display: flex; flex-direction: column; gap: var(--ln-5); }
+.ln-head .ln-mast { margin-bottom: var(--ln-2); }
+.ln-head .ln-legend { margin-top: var(--ln-1); }
+
+/* readouts: a row of numbers with space around them */
+.ln-reads { row-gap: var(--ln-6); }
+@container ln (min-width: 481px) and (max-width: 760px) { .ln-reads { grid-template-columns: repeat(4, minmax(0, 1fr)); } .ln-reads > * { grid-column: auto; } }
+
+/* sort: the buckets, with the load under the first */
+.ln-bucket { display: flex; flex-direction: column; gap: var(--ln-3); }
+.ln-bucket .ln-load { margin-top: var(--ln-1); }
+.ln-sort { display: flex; flex-direction: column; }
+.ln-sort .ln-rowh .sl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* lists inside sections (promises, hours) */
+.ln-list { display: flex; flex-direction: column; }
+.ln-li { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; gap: var(--ln-4); align-items: baseline; padding: 14px 0; border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-li:first-child { padding-top: 0; }
+.ln-li .ln-led { transform: translateY(-1px); }
+.ln-li .t { font: 500 var(--ln-fs-body)/24px var(--ln-text); }
+.ln-li.slip .t { color: var(--ln-ink-2); text-decoration: line-through 1px var(--ln-late); }
+.ln-li .s { font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-hr { display: flex; flex-direction: column; gap: var(--ln-2); padding: 14px 0; border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-hr:first-child { padding-top: 0; }
+.ln-hr .hl { display: flex; justify-content: space-between; gap: var(--ln-3); font: 500 var(--ln-fs-body)/24px var(--ln-text); }
+.ln-hr .v { font: 400 var(--ln-fs-label)/24px var(--ln-text); color: var(--ln-mute); }
+.ln-hr .v b { font-weight: 600; color: var(--ln-ink); }
+
+/* review: days */
+.ln-days { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--ln-gutter); }
+.ln-day { display: flex; flex-direction: column; gap: var(--ln-1); min-width: 0; }
+.ln-day .col { display: flex; flex-direction: column-reverse; gap: 3px; width: 40px; padding-bottom: var(--ln-2); margin-bottom: var(--ln-1); border-bottom: var(--ln-hair) solid var(--ln-line-2); }
+.ln-day .col i { display: block; height: 5px; border-radius: 1px; background: var(--ln-sunk); }
+.ln-day .col i.focus { background: var(--ln-ink-2); }
+.ln-day .col i.meet { background: var(--ln-line-2); }
+.ln-day .dn { display: flex; align-items: center; gap: 6px; font: var(--ln-display-w) var(--ln-fs-body)/24px var(--ln-display); }
+.ln-day .s { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-day .ship { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-ok); }
+@container ln (max-width: 480px) { .ln-day .s, .ln-day .ship { display: none; } .ln-days { gap: 8px; } }
+
+/* review: Claude noticed */
+.ln-notes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--ln-6) var(--ln-gutter); }
+.ln-note { display: grid; grid-template-columns: 10px minmax(0, 1fr); gap: var(--ln-2) var(--ln-3); align-content: start; }
+.ln-note .ln-dot { margin-top: 8px; }
+.ln-note p { font: 400 17px/26px var(--ln-text); color: var(--ln-ink); text-wrap: pretty; }
+.ln-note .s { grid-column: 2; font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+@container ln (max-width: 760px) { .ln-notes { grid-template-columns: minmax(0, 1fr); } }
+
+/* review: decisions */
+.ln-decs { row-gap: var(--ln-6); }
+.ln-dec { display: flex; flex-direction: column; gap: var(--ln-4); padding: var(--ln-4); margin: calc(-1 * var(--ln-4)); border-radius: var(--ln-r-2); transition: background var(--ln-fast); }
+.ln-dec.is-sel { background: var(--ln-you-wash); }
+.ln-dec .q { font: 500 17px/24px var(--ln-text); color: var(--ln-ink); text-wrap: balance; }
+.ln-dec .q .no { display: none; }
+.ln-dec .why { font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-dec .why b { font-weight: 600; color: var(--ln-claude); }
+@container ln (max-width: 760px) { .ln-decs > .ln-c-4 { grid-column: 1 / -1; } }
+
+/* map */
+.ln-plotwrap { padding: 28px 0; }
+.ln-detail .ln-pb { gap: var(--ln-5); }
+.ln-stmt { font: 500 20px/28px var(--ln-text); color: var(--ln-ink); text-wrap: balance; }
+.ln-gauges { display: flex; flex-direction: column; gap: var(--ln-3); }
+.ln-gap { font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-gap b { color: var(--ln-ink); font-weight: 600; }
+.ln-kv ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--ln-1); }
+.ln-kv li { padding-left: 14px; text-indent: -14px; }
+.ln-kv li::before { content: "–"; display: inline-block; width: 14px; text-indent: 0; color: var(--ln-mute); }
+.ln-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: var(--ln-2); }
+.ln-risk .ln-row { --ln-rowcols: 28px minmax(0, 1fr) 88px 32px; }
+.ln-risk .ln-row .no { font-weight: 600; }
+.ln-risk .ln-row .end { font-weight: 500; color: var(--ln-ink-2); }
+@container ln (max-width: 480px) { .ln-risk .ln-row { --ln-rowcols: 24px minmax(0, 1fr) 32px; } .ln-riskm { display: none; } .ln-risk .ln-row .end { display: block; } }
+
+/* =====================================================================
+   LANES UI · the reference sheet (kind "system")
+   ===================================================================== */
+
+.ln-prin { row-gap: var(--ln-6); }
+.ln-pr { display: flex; flex-direction: column; gap: var(--ln-2); }
+.ln-pr h3, .ln-kind h3 { font: var(--ln-display-w) 18px/24px var(--ln-display); color: var(--ln-ink); }
+.ln-pr p, .ln-kind p, .ln-role p { font: 400 15px/24px var(--ln-text); color: var(--ln-ink-2); max-width: 30em; }
+
+/* colour */
+.ln-sw-panel { display: flex; flex-direction: column; gap: var(--ln-5); padding: var(--ln-5); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); background: var(--ln-paper); color: var(--ln-ink); }
+.ln-sw-h { display: flex; justify-content: space-between; align-items: baseline; gap: var(--ln-3); }
+.ln-sw-h b { font: var(--ln-display-w) 18px/24px var(--ln-display); }
+.ln-sw-h span { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-sw-g { display: flex; flex-direction: column; gap: var(--ln-2); }
+.ln-sw-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ln-4) var(--ln-3); }
+.ln-sw { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ln-sw i { display: block; height: 40px; border-radius: var(--ln-r); box-shadow: inset 0 0 0 1px var(--ln-line); }
+.ln-sw b { font: 500 13px/18px var(--ln-text); margin-top: 6px; }
+.ln-sw code, .ln-sw .hex { font: 400 11px/16px var(--ln-mono); color: var(--ln-mute); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ln-sw-over { position: relative; display: flex; align-items: center; gap: var(--ln-3); isolation: isolate; }
+.ln-sw-over i { width: 28px; height: 28px; border-radius: 50%; mix-blend-mode: var(--ln-blend); flex: none; }
+.ln-sw-over .a { background: var(--ln-claude); }
+.ln-sw-over .b { background: var(--ln-you); margin-left: -26px; }
+.ln-sw-over span { font: 400 14px/20px var(--ln-text); color: var(--ln-ink-2); }
+
+/* type */
+.ln-role { display: flex; flex-direction: column; gap: var(--ln-3); }
+.ln-role-s { color: var(--ln-ink); }
+.ln-role-s.d { font: var(--ln-display-w) 40px/44px var(--ln-display); letter-spacing: var(--ln-display-track); }
+.ln-role-s.t { font: 400 24px/44px var(--ln-text); }
+.ln-role-s.m { display: flex; gap: 6px; align-items: center; height: 44px; }
+.ln-scale { display: flex; flex-direction: column; }
+.ln-sc { display: grid; grid-template-columns: 72px 96px 200px minmax(0, 1fr); gap: var(--ln-4); align-items: baseline; padding: 16px 0; border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-sc:first-child { padding-top: 0; }
+.ln-sc b { font: 500 15px/20px var(--ln-text); }
+.ln-sc code, .ln-sc .meta { font: 400 12px/16px var(--ln-mono); color: var(--ln-mute); }
+.ln-sc .spec { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ln-sc .k-title { font: var(--ln-title-w) calc(var(--ln-fs-title) * var(--ln-title-scale))/1.02 var(--ln-display); letter-spacing: var(--ln-display-track); }
+.ln-sc .k-stat { font: var(--ln-display-w) var(--ln-fs-stat)/1 var(--ln-display); letter-spacing: var(--ln-display-track); }
+.ln-sc .k-lead { font: 400 var(--ln-fs-lead)/32px var(--ln-text); color: var(--ln-ink-2); }
+.ln-sc .k-body { font: 500 var(--ln-fs-body)/24px var(--ln-text); }
+.ln-sc .k-small { font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-sc .k-head { font: var(--ln-display-w) var(--ln-fs-head)/28px var(--ln-display); }
+.ln-sc .k-label { font: 500 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+@container ln (max-width: 760px) { .ln-sc { grid-template-columns: 64px minmax(0, 1fr); } .ln-sc .meta, .ln-sc code { display: none; } }
+
+/* grid and space */
+.ln-grids { display: flex; flex-direction: column; gap: var(--ln-6); }
+.ln-gr { display: flex; flex-direction: column; gap: var(--ln-2); }
+.ln-gr-h { display: flex; gap: var(--ln-3); align-items: baseline; }
+.ln-gr-h b { font: var(--ln-display-w) 16px/24px var(--ln-display); }
+.ln-gr-h span, .ln-gr-s { font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); }
+.ln-gr-cols { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 6px; height: 48px; padding: 0 12px; border-left: 1px dashed var(--ln-line-2); border-right: 1px dashed var(--ln-line-2); }
+.ln-gr-cols i { border-radius: 2px; background: var(--ln-you-wash); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ln-you) 25%, transparent); }
+.ln-gr-note { font: 400 15px/24px var(--ln-text); color: var(--ln-ink-2); display: flex; flex-direction: column; align-items: flex-start; gap: var(--ln-4); }
+.ln-gr-note code { font: 500 13px/1 var(--ln-mono); color: var(--ln-ink); }
+.ln-space { display: flex; flex-direction: column; gap: 10px; }
+.ln-sp { display: grid; grid-template-columns: 48px 1fr 44px; gap: var(--ln-3); align-items: center; }
+.ln-sp code, .ln-sp span { font: 400 12px/16px var(--ln-mono); color: var(--ln-mute); }
+.ln-sp span { text-align: right; }
+.ln-sp i { display: block; height: 8px; border-radius: 1px; background: var(--ln-ink-2); }
+
+/* shape and motion */
+.ln-shapes { display: flex; flex-direction: column; gap: var(--ln-4); }
+.ln-shp { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--ln-4); align-items: center; font: 400 14px/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-shp b { color: var(--ln-ink); font-weight: 600; }
+.ln-shp i { display: block; height: 32px; }
+.ln-shp .r { border: 1px solid var(--ln-line-2); border-radius: var(--ln-r); background: var(--ln-surface); }
+.ln-shp .r2 { border: 1px solid var(--ln-line-2); border-radius: var(--ln-r-2); background: var(--ln-surface); }
+.ln-shp .hair { height: 1px; background: var(--ln-line-2); }
+.ln-shp .space { height: 32px; border-left: 1px solid var(--ln-line-2); border-right: 1px solid var(--ln-line-2); background: repeating-linear-gradient(135deg, var(--ln-sunk) 0 2px, transparent 2px 6px); }
+.ln-motion { display: flex; flex-direction: column; gap: var(--ln-3); align-items: flex-start; }
+.ln-mo { display: grid; grid-template-columns: 64px 112px minmax(0, 1fr) 220px; gap: var(--ln-4); align-items: center; width: 100%; font: 400 12px/16px var(--ln-mono); color: var(--ln-mute); }
+.ln-mo code { color: var(--ln-ink); }
+.ln-mo .u { font: 400 14px/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-mo .track { position: relative; height: 16px; border-bottom: 1px solid var(--ln-line); }
+.ln-mo .track i { position: absolute; left: 0; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ln-you); }
+.ln-motion.play .m0 { animation: ln-go var(--ln-fast) var(--ln-ease) forwards; }
+.ln-motion.play .m1 { animation: ln-go var(--ln-move) var(--ln-ease) forwards; }
+.ln-motion.play .m2 { animation: ln-go var(--ln-slow) var(--ln-ease) forwards; }
+.ln-motion.play .m3 { animation: ln-go var(--ln-slow) var(--ln-land) forwards; }
+.ln-motion.play .m4 { animation: ln-go var(--ln-arrive) var(--ln-ease) forwards; }
+.ln-mo .track.steps i { top: 2px; }
+.ln-motion.play .steps.s5 i { animation: ln-fade var(--ln-move) var(--ln-ease) calc(var(--c, 0) * var(--ln-beat)) both; }
+.ln-motion.play .steps.s6 i { animation: ln-fade var(--ln-move) var(--ln-ease) calc(var(--c, 0) * var(--ln-cascade)) both; }
+.ln-moments { row-gap: var(--ln-6); }
+.ln-mo-note { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ln-3) var(--ln-5); padding-top: var(--ln-5); border-top: var(--ln-hair) solid var(--ln-line); }
+.ln-mo-note p { font: 400 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); }
+@keyframes ln-go { from { left: 0; } to { left: calc(100% - 12px); } }
+@container ln (max-width: 760px) { .ln-mo { grid-template-columns: 56px 96px minmax(0, 1fr); } .ln-mo .u { display: none; } }
+
+/* anatomy */
+.ln-anat { display: flex; flex-direction: column; gap: var(--ln-2); max-width: 720px; padding: var(--ln-5); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); background: var(--ln-surface); }
+.ln-an-r.q { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--ln-2); margin: var(--ln-3) 0; }
+.ln-an-p { display: flex; align-items: center; gap: var(--ln-2); min-height: 32px; padding: 6px 10px; border: 1px dashed var(--ln-line-2); border-radius: var(--ln-r); font: 400 13px/18px var(--ln-text); color: var(--ln-ink-2); }
+.ln-an-p .n { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--ln-ink); color: var(--ln-paper); font: 600 11px/1 var(--ln-text); flex: none; }
+.ln-an-p.mast { min-height: 28px; }
+.ln-an-p.title { min-height: 52px; font: var(--ln-display-w) 20px/1 var(--ln-display); color: var(--ln-ink); }
+.ln-an-p.lead { min-height: 44px; }
+.ln-an-p.work { min-height: 132px; align-items: flex-start; margin-top: var(--ln-3); }
+.ln-an-p.back { margin-top: var(--ln-3); }
+
+/* element specimens */
+.ln-specs { row-gap: var(--ln-7); }
+.ln-spec { display: flex; flex-direction: column; gap: var(--ln-2); }
+.ln-spec-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ln-3); }
+.ln-spec-h b { font: 600 15px/20px var(--ln-text); }
+.ln-spec-h code { font: 400 12px/16px var(--ln-mono); color: var(--ln-mute); }
+.ln-spec-r { font: 400 14px/20px var(--ln-text); color: var(--ln-ink-2); max-width: 46em; }
+.ln-spec-d { margin-top: var(--ln-2); padding: var(--ln-5); border: 1px solid var(--ln-line); border-radius: var(--ln-r-2); min-width: 0; overflow: hidden; }
+.ln-spec-d .ln-title { --ln-fs-title: 44px; }
+.ln-spec-back .ln-back { position: static; margin-top: 0; border-top: 0; padding: 0; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.ln-toast.ln-static { position: static; transform: none; display: inline-flex; max-width: 100%; }
+.ln-row-flex { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ln-2) var(--ln-3); font: 400 14px/20px var(--ln-text); color: var(--ln-ink-2); }
+.ln-plot-mini { max-width: 360px; }
+
+/* kinds and flow */
+.ln-kind { display: flex; flex-direction: column; gap: var(--ln-2); padding: var(--ln-5); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); background: var(--ln-surface); }
+.ln-kind code { font: 400 12px/18px var(--ln-mono); color: var(--ln-mute); }
+.ln-flow { display: flex; flex-wrap: wrap; align-items: stretch; gap: var(--ln-3); }
+.ln-fl { display: flex; flex-direction: column; gap: var(--ln-1); flex: 1 1 160px; padding: var(--ln-4) var(--ln-5); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); background: var(--ln-surface); }
+.ln-fl b { font: var(--ln-display-w) 18px/24px var(--ln-display); }
+.ln-fl code { font: 400 12px/16px var(--ln-mono); color: var(--ln-ink-2); }
+.ln-fl span { font: 400 14px/20px var(--ln-text); color: var(--ln-mute); }
+.ln-flow .arr { align-self: center; font: 400 18px/1 var(--ln-text); color: var(--ln-line-2); }
+@container ln (max-width: 760px) { .ln-flow .arr { display: none; } .ln-sw-row { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ln-facts-pair { display: flex; flex-direction: column; gap: var(--ln-4); }
+
+/* =====================================================================
+   COLOUR SWITCH, TEXT FIELD, LINKS (1.4, 16 Nov 2026)
+   Tokens only.
+   ===================================================================== */
+.ln-theme { display: inline-flex; align-items: center; gap: 2px; }
+.ln-theme button { border: 0; background: transparent; font: 400 var(--ln-fs-label)/20px var(--ln-text); color: var(--ln-mute); padding: 2px var(--ln-2); border-radius: var(--ln-r); cursor: pointer; transition: color var(--ln-fast), background var(--ln-fast); }
+.ln-theme button:hover { color: var(--ln-ink); }
+.ln-theme button.on { color: var(--ln-ink); background: var(--ln-sunk); }
+.ln-text { display: flex; align-items: flex-start; gap: var(--ln-3); padding: var(--ln-3) 0; border-bottom: var(--ln-hair) solid var(--ln-line-2); transition: border-color var(--ln-fast); }
+.ln-text b { font: 500 var(--ln-fs-lead)/26px var(--ln-text); color: var(--ln-you); }
+.ln-text textarea { flex: 1; min-width: 0; min-height: 52px; border: 0; padding: 0; background: transparent; resize: none; overflow: hidden; font: 400 var(--ln-fs-body)/26px var(--ln-text); color: var(--ln-ink); }
+.ln-text textarea:focus { outline: none; }
+.ln-text textarea::placeholder { color: var(--ln-mute); }
+.ln-text:focus-within { border-bottom-color: var(--ln-you); }
+.ln-page a { color: var(--ln-ink-2); text-decoration: underline; text-decoration-color: var(--ln-line-2); text-underline-offset: 3px; transition: color var(--ln-fast), text-decoration-color var(--ln-fast); }
+.ln-page a:hover { color: var(--ln-ink); text-decoration-color: var(--ln-ink-2); }
+
+
+/* =====================================================================
+   FACTS (1.5, card since 1.7)
+   Full sentences on a quiet card: a head in the display face over a
+   hairline, a small rose point per fact (Claude's voice), hairlines
+   between facts, sources as soft tags. Add the class `you` when the
+   sentences are the person's own words: the points turn indigo.
+   Inside a panel the card drops its frame, since the panel is one.
+   With an empty list the head turns back into a quiet label.
+   One column at every width. Tokens only.
+   ===================================================================== */
+.ln-facts { display: flex; flex-direction: column; gap: var(--ln-3); min-width: 0; max-width: 46em; padding: var(--ln-5); background: var(--ln-surface); border: var(--ln-hair) solid var(--ln-line); border-radius: var(--ln-r-2); }
+.ln-panel .ln-facts, .ln-facts:has(> ul:empty) { padding: 0; background: none; border: 0; border-radius: 0; }
+@container ln (max-width: 480px) { .ln-facts { padding: var(--ln-4); } }
+.ln-facts > .ln-label { font: var(--ln-display-w) 15px/22px var(--ln-display); letter-spacing: var(--ln-display-track); text-transform: none; color: var(--ln-ink); padding-bottom: var(--ln-3); border-bottom: var(--ln-hair) solid var(--ln-line); }
+.ln-facts ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0; }
+.ln-facts li { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 0; padding: var(--ln-3) 0; }
+.ln-facts li + li { border-top: var(--ln-hair) solid var(--ln-line); }
+.ln-facts li:first-child { padding-top: var(--ln-1); }
+.ln-facts > ul:first-child > li:first-child { padding-top: 0; }
+.ln-facts li:last-child { padding-bottom: 0; }
+.ln-facts li::before { content: ""; align-self: start; width: 6px; height: 6px; margin-top: 9px; border-radius: 50%; background: var(--ln-claude); mix-blend-mode: var(--ln-blend); }
+.ln-facts.you li::before { background: var(--ln-you); }
+.ln-facts .t { font: 400 var(--ln-fs-body)/24px var(--ln-text); color: var(--ln-ink); text-wrap: pretty; }
+.ln-facts .s { grid-column: 2; justify-self: start; margin-top: 6px; padding: 1px var(--ln-2); border-radius: 999px; background: var(--ln-sunk); font: 500 12px/18px var(--ln-text); color: var(--ln-ink-2); }
+.ln-facts:has(> ul:empty) > .ln-label { font: 500 var(--ln-fs-label)/20px var(--ln-text); letter-spacing: 0; color: var(--ln-mute); padding-bottom: 0; border-bottom: 0; }
+
+
+/* =====================================================================
+   PICKS (1.6, 17 Nov 2026)
+   Short choices side by side, each a visible button. Claude's suggestion
+   has a dashed rose edge and a rose dot, your choice an indigo edge and
+   fill, violet where they agree. Tokens only.
+   ===================================================================== */
+.ln-picks { display: flex; flex-wrap: wrap; gap: var(--ln-2); }
+.ln-pick { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 40px; min-width: 76px; padding: 0 var(--ln-3); border: var(--ln-hair) solid var(--ln-line-2); border-radius: var(--ln-r); background: var(--ln-surface); font: 500 var(--ln-fs-small)/20px var(--ln-text); color: var(--ln-ink-2); cursor: pointer; transition: border-color var(--ln-fast), background var(--ln-fast), color var(--ln-fast), box-shadow var(--ln-fast); }
+.ln-pick:hover { border-color: var(--ln-ink-2); color: var(--ln-ink); }
+.ln-pick .mk { display: inline-flex; align-items: center; }
+.ln-pick .mk .ln-dot { width: 8px; height: 8px; }
+.ln-pick .mk .ln-dot + .ln-dot { margin-left: -3px; }
+.ln-pick.c { border-style: dashed; border-color: var(--ln-claude); color: var(--ln-ink); }
+.ln-pick.on { border-style: solid; border-color: var(--ln-you); background: var(--ln-you-wash); color: var(--ln-ink); box-shadow: inset 0 0 0 1px var(--ln-you); }
+.ln-pick.c.on { border-color: var(--ln-both); box-shadow: inset 0 0 0 1px var(--ln-both); }
+@media (prefers-reduced-motion: reduce) { .ln-pick { transition: none; } }

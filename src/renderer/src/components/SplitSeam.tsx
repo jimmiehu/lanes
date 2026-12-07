@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from 'react'
+import { t } from '@shared/i18n'
 
 /**
  * The draggable seam between the panes.
@@ -114,7 +115,7 @@ export default function SplitSeam({
         e.stopPropagation()
         onRatio(0.5, true)
       }}
-      title="Drag to resize · double-click for an even split"
+      title={t('Drag to resize · double-click for an even split')}
       className="split-seam"
       style={{
         position: 'absolute',

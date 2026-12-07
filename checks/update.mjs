@@ -22,6 +22,17 @@
 // it would cut short, a reply running or a Guarded question open, and says
 // which.
 //
+// And what the launch after an install says (`landedUpdate`): the note the
+// install left (install.json) against the commit the app now is — the update
+// itself, so it went in, with what it brought; or still the app that left the
+// note, so it did not, and why is the last `not updated: …` swap.sh logged
+// since the note, never one from before it; any other app, or a note that is
+// not one, says nothing. Main leaves that note as an install starts, says
+// "Installing the update" before it goes (its panel's page escapes its words
+// and runs no script), and the next launch reads the note once.
+//
+// Red before update-status: there was no landedUpdate, no note, and no panel.
+//
 // Red at the commit before: there was no src/shared/update.ts. Red before the
 // main side (21 pass, 14 fail): quitting an app it could not place, or one
 // built from no commit, put the update in — a downgrade, unasked — and a
@@ -51,7 +62,7 @@ if (!existsSync(mod)) {
   console.log(`${pass} pass, ${fail} fail`)
   process.exit(1)
 }
-const { readyUpdate, said, FEW } = await import(pathToFileURL(mod).href)
+const { readyUpdate, said, FEW, landedUpdate } = await import(pathToFileURL(mod).href)
 
 const sha = (n) => n.toString(16).padStart(2, '0').repeat(20)
 const APP = '/builds/x/mac-arm64/Lanes.app'
@@ -91,6 +102,49 @@ ok('and so is one built from no commit', local !== null && local.since === false
 const odd = readyUpdate({ ...READY, log: [log[0], { commit: 'nope', subject: 'x' }, null, { commit: sha(19) }, log[1], log[2]] }, own(18), there)
 ok('notes that are not commits are left out', JSON.stringify(odd?.notes.map((n) => n.commit)) === JSON.stringify([sha(20), sha(19)]), JSON.stringify(odd?.notes))
 ok('a subject without the `Lanes: ` it starts with', said('Lanes: the installed app follows a branch') === 'the installed app follows a branch' && said('Plain') === 'Plain')
+
+/* ---------- the launch after: did it go in? ---------- */
+
+{
+  const to = sha(20)
+  const from = own(17)
+  const at = Date.parse('2026-12-02T14:49:00')
+  const stamp = (ms) => {
+    const d = new Date(ms)
+    const p = (n) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+  }
+  const note = { from, to, notes: log.slice(0, 3), reopen: false, at }
+  const went = landedUpdate(note, own(20), '')
+  ok('the app is the update: it went in', went?.ok === true && went.short === to.slice(0, 7) && went.why === null)
+  ok('with what it brought', JSON.stringify(went?.notes.map((n) => n.subject)) === JSON.stringify(['Lanes: change 20', 'Lanes: change 19', 'Lanes: change 18']))
+  ok('and so with a dirty tree', landedUpdate(note, own(20, true), '')?.ok === true)
+  const before = `${stamp(at - 3_600_000)}  not updated: the copy's signature does not verify`
+  const after = `${stamp(at + 25_000)}  not updated: Lanes was opened again before it could be replaced`
+  const missed = landedUpdate(note, from, [before, after, ''].join('\n'))
+  ok('still the app that left the note: it did not go in', missed?.ok === false && missed.short === to.slice(0, 7))
+  ok('and why is what swap.sh logged since', missed?.why === 'Lanes was opened again before it could be replaced', JSON.stringify(missed))
+  ok('never a reason from before the note', landedUpdate(note, from, before)?.why === null)
+  ok('the last reason since, when there are two', landedUpdate(note, from, [after, `${stamp(at + 40_000)}  not updated: Lanes did not quit`].join('\n'))?.why === 'Lanes did not quit')
+  ok('a note left by a dirty app is the same app', landedUpdate({ ...note, from: from + '+' }, from, after)?.ok === false)
+  ok('any other app says nothing', landedUpdate(note, own(5), after) === null)
+  ok('nor does a note that is not one', [null, 3, [], {}, { ...note, to: 'abc' }, { ...note, at: 'then' }, { ...note, from: 7 }].every((n) => landedUpdate(n, own(20), '') === null))
+  ok('notes that are not commits are left out', landedUpdate({ ...note, notes: [log[0], { commit: 'x', subject: 'y' }, null] }, own(20), '')?.notes.length === 1)
+}
+
+/* ---------- the panel's page ---------- */
+
+{
+  const page = join(here, '../src/main/installingPage.ts')
+  const { installingPage, PANEL } = await import(pathToFileURL(page).href)
+  const words = { label: 'Lanes · Update', title: 'Installing the update', line: 'Lanes closes by itself <when> it is "done".' }
+  const light = installingPage(words, false)
+  const dark = installingPage(words, true)
+  ok('the panel says what is happening', light.includes('>Installing the update</h1>') && light.includes('Lanes closes by itself &lt;when&gt; it is &quot;done&quot;.'))
+  ok('and carries no script', !/<script/i.test(light) && /default-src 'none'/.test(light))
+  ok('in the theme the app wears', light.includes('#ffffff') && dark.includes('#1e1e1c') && !dark.includes('background: #ffffff'))
+  ok('at a size its window is made to', PANEL.width > 200 && PANEL.height > 60)
+}
 
 /* ---------- main's side: what goes in on quit, and what a restart waits for ---------- */
 // src/main/update.ts, bundled for node with a stand-in for electron's `app`.
@@ -167,6 +221,35 @@ const tried = (f) => {
   const c = await appAt(own(3))
   tried(() => c.main.restartIntoUpdate())
   ok('Restart now puts it in all the same, reopened', c.plan()?.reopen === true, JSON.stringify(c.plan()))
+}
+
+// Starting an install leaves the note the next launch reads, and says
+// "Installing the update" before the app goes; the launch after reads the
+// note once, and removes it.
+{
+  const a = await appAt(own(17))
+  let shown = null
+  a.main.startUpdates({ tell: () => true, holding: () => null, showInstalling: async (reopen) => ((shown = reopen), () => (shown = 'taken down')) })
+  await a.main.installOnQuit()
+  const home = process.env.LANES_FOLLOW_HOME
+  const note = existsSync(join(home, 'install.json')) ? JSON.parse(readFileSync(join(home, 'install.json'), 'utf8')) : null
+  ok('a quit with an update leaves the note', note?.from === own(17) && note?.to === sha(20) && note?.notes.length === 3 && note?.reopen === false, JSON.stringify(note))
+  ok('and says it is installing before it goes', shown === false && a.plan()?.shown === true, `${shown} ${JSON.stringify(a.plan())}`)
+
+  // The next launch, still this app: the install did not go in.
+  globalThis.__LANES_BUILD__ = own(17)
+  const again = await import(`${pathToFileURL(join(work, 'update.mjs')).href}?again`)
+  again.startUpdates({ tell: () => true, holding: () => null })
+  ok('the launch after reads it', again.updateLanded()?.ok === false && again.updateLanded()?.short === sha(20).slice(0, 7), JSON.stringify(again.updateLanded()))
+  ok('once: the note is gone', !existsSync(join(home, 'install.json')))
+
+  // A restart in a development run: the panel comes down again, nothing quits.
+  const b = await appAt(own(17))
+  let back = null
+  b.main.startUpdates({ tell: () => true, holding: () => null, showInstalling: async () => () => (back = 'came back') })
+  tried(() => b.main.restartIntoUpdate())
+  await tick()
+  ok('a development restart shows the panel, then brings the windows back', b.plan()?.reopen === true && b.plan()?.shown === true && back === 'came back', JSON.stringify(b.plan()))
 }
 
 // A restart waits for whatever it would cut short, and says which: a reply

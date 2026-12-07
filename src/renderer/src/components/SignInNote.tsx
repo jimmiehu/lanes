@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import { t } from '@shared/i18n'
+import { tx } from '../lib/i18n'
 import { SIGN_IN_COMMAND, type SignInFault } from '@shared/signin'
 
 /**
@@ -74,12 +76,12 @@ export default function SignInNote({
           }}
         >
           <div style={{ font: '600 8.5px var(--mono)', letterSpacing: '.18em', color: 'var(--mute)' }}>
-            NOT INSTALLED
+            {t('NOT INSTALLED')}
           </div>
           <div style={{ font: '400 12px/1.6 var(--sans)', color: 'var(--ink2)' }}>
-            Claude Code isn’t installed — Lanes runs its{' '}
-            <code style={{ font: '400 11.5px var(--mono)' }}>claude</code> command, so install it in a terminal,
-            then check again.
+            {tx('Claude Code isn’t installed — Lanes runs its {claude} command, so install it in a terminal, then check again.', {
+              claude: <code style={{ font: '400 11.5px var(--mono)' }}>claude</code>
+            })}
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <div
@@ -106,7 +108,7 @@ export default function SignInNote({
               onClick={() => copy(INSTALL_COMMAND)}
               style={{ ...small, color: copied ? 'var(--ink)' : 'var(--mute)' }}
             >
-              {copied ? 'copied' : 'copy'}
+              {copied ? t('copied') : t('copy')}
             </div>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, font: '400 11px var(--sans)' }}>
@@ -117,7 +119,7 @@ export default function SignInNote({
               rel="noreferrer"
               style={{ color: 'var(--ink2)' }}
             >
-              The setup guide
+              {t('The setup guide')}
             </a>
             <div style={{ flex: 1 }} />
             <div
@@ -130,7 +132,7 @@ export default function SignInNote({
               }}
               style={{ ...small, color: 'var(--ink)' }}
             >
-              {checking ? 'Checking…' : 'Check again'}
+              {checking ? t('Checking…') : t('Check again')}
             </div>
           </div>
         </div>
@@ -158,14 +160,14 @@ export default function SignInNote({
             color: 'var(--mute)'
           }}
         >
-          {fault?.lapsed === false ? 'NOT SIGNED IN' : 'SIGNED OUT'}
+          {fault?.lapsed === false ? t('NOT SIGNED IN') : t('SIGNED OUT')}
         </div>
 
         <div style={{ font: '400 12px/1.6 var(--sans)', color: 'var(--ink2)' }}>
-          Lanes runs the <code style={{ font: '400 11.5px var(--mono)' }}>claude</code> command you
-          already have and keeps no login of its own, so this is fixed in a terminal rather than
-          here. Run it, then send again — the thread is where you left it, with your message in it,
-          unanswered.
+          {tx(
+            'Lanes runs the {claude} command you already have and keeps no login of its own, so this is fixed in a terminal rather than here. Run it, then send again — the thread is where you left it, with your message in it, unanswered.',
+            { claude: <code style={{ font: '400 11.5px var(--mono)' }}>claude</code> }
+          )}
         </div>
 
         {/* The command, and the one act this app can honestly perform on it. */}
@@ -195,7 +197,7 @@ export default function SignInNote({
           >
             {/* The same word the note head, a message's action row and a code
                 block's chip all use. One verb, one vocabulary. */}
-            {copied ? 'copied' : 'copy'}
+            {copied ? t('copied') : t('copy')}
           </div>
         </div>
 
@@ -217,7 +219,7 @@ export default function SignInNote({
           </div>
         ) : (
           <div style={{ font: '400 10px/1.6 var(--mono)', color: 'var(--mute)' }}>
-            asked before you typed, so nothing was lost
+            {t('asked before you typed, so nothing was lost')}
           </div>
         )}
       </div>

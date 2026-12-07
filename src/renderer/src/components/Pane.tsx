@@ -12,6 +12,9 @@ import FindBar from './FindBar'
 import PaneHeader, { DetailsPanel, type Fact, type LinkRow } from './PaneHeader'
 import { EmptyBody, type EmptySurface } from './EmptyPane'
 import LimitNote from './LimitNote'
+import ElsewhereNote from './ElsewhereNote'
+import PhoneNote from './PhoneNote'
+import type { Phone, Via } from '@shared/elsewhere'
 import SignInNote from './SignInNote'
 import { limitIn } from '@shared/limit'
 import { signInFaultIn } from '@shared/signin'
@@ -32,12 +35,21 @@ import {
 } from '@shared/comments'
 import SplitSeam from './SplitSeam'
 import TabStrip from './TabStrip'
+import ArtifactPaneBody, { ArtifactTrail, KEPT_AWAY, type ArtifactBridge } from './ArtifactPane'
+import GraphPaneBody, { type GraphBridge } from './GraphPane'
+import { linkPairs } from '@shared/graph'
 import { MIN_PAD, paneGutter, paneGutters } from '../lib/layout'
 import { plainToRaw } from '../lib/sourceAt'
 import { isBlank, type PaneState, type TabState } from '../state/pane'
-import type { Attachment, EffortId, ModelDef, Note, SafetyId } from '@shared/types'
+import type { ArtifactInfo, Attachment, EffortId, ModelDef, Note, SafetyId } from '@shared/types'
+import type { ArtifactComments } from '@shared/artifacts'
 import { HEAD_AIR, LAND } from '../lib/headAir'
 import { handTypingOver } from '../lib/typeAhead'
+import { k, lang, t, tn } from '@shared/i18n'
+import { noteSegments, selectionSegments } from '@shared/speech'
+import { offerReading, type ReadJob } from '../lib/reader'
+import { NoteReadButton } from './ReadAloud'
+import { ACT_BOX, Icon, ICON } from './ActIcon'
 
 /**
  * What a pane's sheet wears, read as paper: the selected one is lifted off the
@@ -76,8 +88,21 @@ interface NoteBridge {
   quiet: () => boolean
 }
 
+/** What a pane hands one artifact's body, besides where it sits: its page's own, by its path. */
+export type ArtifactFor = Omit<
+  React.ComponentProps<typeof ArtifactPaneBody>,
+  'path' | 'hydrated' | 'padX' | 'header' | 'bridge' | 'active'
+>
+
+/** How many pages a pane keeps standing behind their tabs: the last ones shown. */
+const KEEP_PAGES = 4
+/** And the pages you keep, starred or home, on top of those: the nine with keys and home. */
+const KEEP_STARRED = 10
+
 interface Props {
   pane: PaneState
+  /** Pages that stand behind their tabs once shown, whatever else is shown after: the starred, and home. */
+  keepPages?: ReadonlySet<string>
   /** The pane's active tab — what this pane is actually showing. */
   tab: TabState
   index: 0 | 1
@@ -146,6 +171,14 @@ interface Props {
   onMoveNote: () => void
   /** Show the note behind a tab in the Finder, by index. */
   onRevealTab: (i: number) => void
+  /** Copy the file behind a tab, whole, or a note's [[link]], by index; answers whether it did. */
+  onCopyTab: (i: number, as: 'path' | 'link') => Promise<boolean>
+  /** Whether an artifact's tab is home, and making it home or not, by index. */
+  homeOf: (t: TabState) => boolean
+  onToggleHomeTab: (i: number) => void
+  /** Whether an artifact's tab draws its page with its head folded, and folding it or not, by index. */
+  headHiddenOf: (t: TabState) => boolean
+  onToggleHeadTab: (i: number) => void
   starredOf: (t: TabState) => boolean
   /** Reorder this pane's strip by dragging. */
   onReorderTab: (from: number, to: number) => void
@@ -177,10 +210,45 @@ interface Props {
   /** The images waiting to go out with the next message. */
   onImages: (next: Attachment[]) => void
   note: Note | null
+  /** The artifact this pane is showing, as main read it — null for anything else, or one not there. */
+  artifact: ArtifactInfo | null
+  /** Whether the artifact in front has its head folded: the tab row, and its page under it. */
+  artifactFull: boolean
+  /** Whether this pane has the whole window (⌥3): the rail and the other pane put away. */
+  artifactStaged: boolean
+  /** ⤢ and ⤡ at the end of the tab row: the whole window, or the window back. */
+  onArtifactStage: () => void
+  /** Its comments as main keeps them, or that they could not be read — for the head's count. */
+  artifactComments: ArtifactComments | null
+  /**
+   * Everything one artifact's body is handed, by its path: the page in front
+   * and every page kept standing behind its tab (see `kept`), each its own.
+   */
+  artifactFor: (path: string) => ArtifactFor
+  /**
+   * What the graph tab draws and does — handed over whole, and only for the
+   * graph: the pane gives it its gutter, its head and a find bar.
+   */
+  graph: Omit<React.ComponentProps<typeof GraphPaneBody>, 'padX' | 'header' | 'bridge'> | null
   /** The launch-time answer to "is the CLI signed in", when it said no. */
   signedOut: boolean
   /** No `claude` to ask at all: Claude Code is not installed. */
   cliMissing: boolean
+  /**
+   * The thread on screen is running in another process right now — the
+   * Claude app, for the phone — and what is known of where. Lanes follows it
+   * and does not send into it; see ElsewhereNote.
+   */
+  away?: { busy: boolean; remote: string | null; via: Via | null; nudge: number }
+  /** Carries on in a copy of the thread, which Lanes can write in. */
+  onCopyAway?: () => void
+  /**
+   * The thread on screen, open to the phone through its own process
+   * (Continue on phone) — see PhoneNote. Null or absent when it is not.
+   */
+  phone?: Phone | null
+  /** Opens the thread to the phone, or lets it go. Absent where it cannot be. */
+  onPhone?: (on: boolean) => void
   /** Asks again whether there is a CLI and whether it is signed in. */
   onCheckCli: () => Promise<void>
   onQuote: (text: string) => void
@@ -247,12 +315,12 @@ interface Props {
 
 function agoWords(ms: number): string {
   const s = Math.round((Date.now() - ms) / 1000)
-  if (s < 60) return `${s}s`
+  if (s < 60) return t('{n}s', { n: s })
   const m = Math.round(s / 60)
-  if (m < 60) return `${m}m`
+  if (m < 60) return t('{n}m', { n: m })
   const h = Math.round(m / 60)
-  if (h < 24) return `${h}h`
-  return `${Math.round(h / 24)}d`
+  if (h < 24) return t('{n}h', { n: h })
+  return t('{n}d', { n: Math.round(h / 24) })
 }
 
 export default function Pane(p: Props): React.JSX.Element {
@@ -267,6 +335,36 @@ export default function Pane(p: Props): React.JSX.Element {
   const padX = paneGutter(p.measure)
   const { tab } = p
   const noteBridge = useRef<NoteBridge | null>(null)
+  const graphBridge = useRef<GraphBridge | null>(null)
+  const artifactBridge = useRef<ArtifactBridge | null>(null)
+  /*
+   * THE PAGES KEPT STANDING. A page used to be taken down when its tab went
+   * behind another and loaded again when it came back — a blank sheet, its
+   * scripts run again, its place found again: a tenth of a second or more
+   * on every switch. So the last {@link KEEP_PAGES} pages this pane has shown
+   * stay up behind their tabs, out of sight, and coming back to one is the
+   * page as it was, at once. A page whose tab closes goes with it.
+   *
+   * Two orders: the last shown, to know which to let go; and the order they
+   * were first kept, which is the order they are drawn in and never changes
+   * — a frame moved in the document is a frame loaded again.
+   */
+  const lastShown = useRef<string[]>([])
+  const drawn = useRef<string[]>([])
+  const kept = useMemo(() => {
+    const open = new Set(p.pane.tabs.filter((t) => t.kind === 'artifact' && t.id).map((t) => t.id))
+    let last = lastShown.current.filter((x) => open.has(x))
+    if (tab.kind === 'artifact' && tab.id) last = [...last.filter((x) => x !== tab.id), tab.id]
+    // The pages you keep — starred, and home — stand on once shown, on top of
+    // the last four others: going between them is never a load.
+    const always = p.keepPages
+    const others = last.filter((x) => !always?.has(x)).slice(-KEEP_PAGES)
+    const yours = last.filter((x) => always?.has(x)).slice(-KEEP_STARRED)
+    last = last.filter((x) => others.includes(x) || yours.includes(x))
+    lastShown.current = last
+    drawn.current = [...drawn.current.filter((x) => last.includes(x)), ...last.filter((x) => !drawn.current.includes(x))]
+    return drawn.current
+  }, [p.pane.tabs, tab.kind, tab.id, p.keepPages])
   const titleEl = useRef<HTMLDivElement | null>(null)
   /** A note you can write in, in WRITE: its head's title is a field. */
   const writingNote = tab.kind === 'note' && Boolean(p.note) && p.writing && !p.note?.readOnly
@@ -289,8 +387,8 @@ export default function Pane(p: Props): React.JSX.Element {
    * "Untitled" only while there is nothing in it at all.
    */
   const headPlaceholder = useMemo(() => {
-    if (!p.note || headTitle) return 'Untitled'
-    return (UNTITLED.test(p.note.path) && firstWords(p.note.body)) || 'Untitled'
+    if (!p.note || headTitle) return t('Untitled')
+    return (UNTITLED.test(p.note.path) && firstWords(p.note.body)) || t('Untitled')
   }, [p.note, headTitle])
   const focusTitle = useCallback((atEnd: boolean) => {
     const el = titleEl.current
@@ -320,6 +418,10 @@ export default function Pane(p: Props): React.JSX.Element {
   const count = tab.messages.length
   const touched = count ? tab.messages[count - 1].timestamp : tab.started
   const isNote = tab.kind === 'note'
+  const isArtifact = tab.kind === 'artifact'
+  const isGraph = tab.kind === 'graph'
+  /** What the head calls this kind, in the caps every kind label wears. */
+  const kindLabel = isGraph ? t('GRAPH') : isArtifact ? t('ARTIFACT') : isNote ? t('NOTE') : t('THREAD')
   /*
    * The meta line under the title, and the two kinds say different things. A
    * thread reports its turns and when it last moved; a note reports when it was
@@ -343,20 +445,31 @@ export default function Pane(p: Props): React.JSX.Element {
   const words = useMemo(() => (countedBody ? wordCount(countedBody) : 0), [countedBody])
   // And the comments still open in it, which are not words of the note.
   const comments = useMemo(() => findComments(countedBody).length, [countedBody])
-  const meta = isNote
+  const artifactCount = p.artifactComments?.ok ? p.artifactComments.comments.length : 0
+  const graphData = p.graph?.graph ?? null
+  const graphLines = useMemo(() => (graphData ? linkPairs(graphData) : 0), [graphData])
+  const meta = isGraph
+    ? graphData
+      ? `${tn(graphData.notes.length, '{n} note', '{n} notes')} · ${tn(graphLines, '{n} link', '{n} links')}`
+      : ''
+    : isArtifact
+    ? p.artifact
+      ? `${t('updated {ago} ago', { ago: agoWords(p.artifact.edited) })}${artifactCount ? ` · ${commentsSaid(artifactCount)}` : ''}`
+      : ''
+    : isNote
     ? p.note
-      ? `edited ${agoWords(p.note.edited)} ago · ${words} word${words === 1 ? '' : 's'}${comments ? ` · ${commentsSaid(comments)}` : ''}`
+      ? `${t('edited {ago} ago', { ago: agoWords(p.note.edited) })} · ${tn(words, '{n} word', '{n} words')}${comments ? ` · ${commentsSaid(comments)}` : ''}`
       : ''
     : [
-        `${count} turn${count === 1 ? '' : 's'}`,
+        tn(count, '{n} turn', '{n} turns'),
         // Derived, never authored: who spoke last is the only thing an app can
         // honestly know about a thread's state.
-        tab.pending ? 'answering' : count && tab.messages[count - 1].role === 'you'
-          ? 'waiting on you'
+        tab.pending ? t('answering') : count && tab.messages[count - 1].role === 'you'
+          ? t('waiting on you')
           : count
-            ? 'answered'
+            ? t('answered')
             : '',
-        count ? `${agoWords(touched)} ago` : '',
+        count ? t('{ago} ago', { ago: agoWords(touched) }) : '',
         // Only for a thread that has gone more than one way. Which of its paths
         // you are reading belongs on the line that already says what this is.
         p.pathNote ?? ''
@@ -371,18 +484,32 @@ export default function Pane(p: Props): React.JSX.Element {
   // One head, used by whichever body is showing. It belongs to the document,
   // not to the chrome above it, so it goes INSIDE the scroller — which is also
   // the only way the compact bar's observer can watch it leave.
+  // Continue on phone, in the head and in the compact bar alike: on while the
+  // thread is open to the phone or on the way to it, and a click flips it.
+  const phoneSign =
+    tab.kind === 'chat' && p.onPhone
+      ? {
+          on: Boolean(p.phone && p.phone.state !== 'failed'),
+          onClick: () => p.onPhone?.(!p.phone || p.phone.state === 'failed')
+        }
+      : null
+
   const paneHead = (
       <div style={{ flex: 'none', paddingBottom: 4 }}>
       <PaneHeader
-        kindLabel={isNote ? 'NOTE' : 'THREAD'}
-        isNote={isNote}
+        kindLabel={kindLabel}
+        isNote={isNote || isArtifact || isGraph}
         // A thread says which lane it belongs to; a note says which folder it
-        // lives in. Same slot, same voice, different fact. With no lanes a
-        // thread says the folder it was started from, or nothing.
-        place={isNote ? (p.note?.folder ?? '') : p.threadPlace}
+        // lives in, and so does an artifact. Same slot, same voice, different
+        // fact. With no lanes a thread says the folder it was started from, or
+        // nothing. The graph is the whole vault, and has no folder to say.
+        place={isGraph ? '' : isArtifact ? (p.artifact?.folder ?? '') : isNote ? (p.note?.folder ?? '') : p.threadPlace}
         onMove={isNote && p.note ? p.onMoveNote : null}
         showPlace={p.showPlace}
         title={isNote && p.note ? p.note.title : tab.title}
+        // A page is starred as a note is: then it is in Pages, ⌥⌘1–9 away.
+        starrable={!isGraph}
+        renamable={!isArtifact && !isGraph}
         titleEdit={
           writingNote
             ? {
@@ -422,8 +549,56 @@ export default function Pane(p: Props): React.JSX.Element {
         onStartRename={p.onStartRename}
         onRename={p.onRename}
         onCancelRename={p.onCancelRename}
+        phone={phoneSign}
       />
       </div>
+  )
+
+  const tabStrip = (
+    <TabStrip
+      tabs={p.pane.tabs}
+      active={p.pane.active}
+      // With the whole window the page runs edge to edge, and so does its row:
+      // ↻ and ⤡ at the window's right, not at the end of a reading column.
+      measure={p.artifactStaged ? 10000 : p.measure}
+      padX={p.artifactStaged ? `${MIN_PAD}px` : padX}
+      titleOf={(tab) =>
+        tab.kind === 'chat'
+          ? p.threadPlace
+            ? t('Thread · {place} — {title}', { place: p.threadPlace, title: tab.title })
+            : t('Thread — {title}', { title: tab.title })
+          : tab.kind === 'artifact'
+            ? t('Artifact — {title}', { title: tab.title })
+            : tab.kind === 'graph'
+              ? t('Graph — every note and the links between them')
+              : t('Note — {title}', { title: tab.title })
+      }
+      starredOf={p.starredOf}
+      onSelect={p.onSelectTab}
+      onClose={p.onCloseTab}
+      onCloseOthers={p.onCloseOthers}
+      onPlus={p.onPlus}
+      onTogglePin={p.onTogglePinTab}
+      onToggleStar={p.onToggleStarTab}
+      onRename={p.onRenameTab}
+      onReveal={p.onRevealTab}
+      onCopy={p.onCopyTab}
+      homeOf={p.homeOf}
+      onToggleHome={p.onToggleHomeTab}
+      headHiddenOf={p.headHiddenOf}
+      onToggleHead={p.onToggleHeadTab}
+      onReorder={p.onReorderTab}
+      trail={
+        // Only over a page there is: one not in the vault has nothing to load.
+        isArtifact && p.artifact ? (
+          <ArtifactTrail
+            staged={p.artifactStaged}
+            onReload={() => artifactBridge.current?.reload()}
+            onStage={p.onArtifactStage}
+          />
+        ) : null
+      }
+    />
   )
 
   return (
@@ -466,27 +641,11 @@ export default function Pane(p: Props): React.JSX.Element {
       {p.split && p.index === 1 ? <SplitSeam onRatio={p.onRatio} /> : null}
 
 
-      <TabStrip
-        tabs={p.pane.tabs}
-        active={p.pane.active}
-        measure={p.measure}
-        padX={padX}
-        titleOf={(t) =>
-          t.kind === 'chat'
-            ? `Thread${p.threadPlace ? ` · ${p.threadPlace}` : ''} — ${t.title}`
-            : `Note — ${t.title}`
-        }
-        starredOf={p.starredOf}
-        onSelect={p.onSelectTab}
-        onClose={p.onCloseTab}
-        onCloseOthers={p.onCloseOthers}
-        onPlus={p.onPlus}
-        onTogglePin={p.onTogglePinTab}
-        onToggleStar={p.onToggleStarTab}
-        onRename={p.onRenameTab}
-        onReveal={p.onRevealTab}
-        onReorder={p.onReorderTab}
-      />
+      {/*
+        The tab row, whatever is in front and however much room it is given:
+        the way to every other tab, its ✕, and the page's ↻ and ⤢ at its end.
+      */}
+      {tabStrip}
 
 
       {/*
@@ -514,7 +673,14 @@ export default function Pane(p: Props): React.JSX.Element {
           scope={() => root.current?.querySelector('[data-find-scope]') ?? null}
           // A note being written is searched through its editor, which knows
           // lines it has not drawn: most of a long note is never in the DOM.
-          engine={writingNote ? () => noteBridge.current?.editor()?.find ?? null : undefined}
+          // And the graph finds its own notes: there is no text on a canvas.
+          engine={
+            writingNote
+              ? () => noteBridge.current?.editor()?.find ?? null
+              : isGraph
+                ? () => graphBridge.current?.find ?? null
+                : undefined
+          }
           contentKey={`${p.tab.key}:${p.tab.id}:${p.tab.messages.length}:${writingNote ? 'w' : 'r'}`}
           focusNonce={p.findNonce}
           initial={p.findQuery}
@@ -539,10 +705,15 @@ export default function Pane(p: Props): React.JSX.Element {
           flexDirection: 'column'
         }}
       >
-      {scrolled ? (
+      {/*
+        Only over what scrolls in here — a thread, a note. A page scrolls in
+        its own frame and the graph is a canvas: a bar latched from the note
+        before them would sit over the page's top, the tab row's place.
+      */}
+      {scrolled && !isArtifact && !isGraph ? (
         <CompactBar
-          kindLabel={isNote ? 'NOTE' : 'THREAD'}
-          isNote={isNote}
+          kindLabel={kindLabel}
+          isNote={isNote || isArtifact || isGraph}
           title={isNote && p.note ? p.note.title : tab.title}
           meta={meta}
           detailsOpen={p.detailsOpen}
@@ -554,6 +725,7 @@ export default function Pane(p: Props): React.JSX.Element {
           onBack={p.onBack}
           onForward={p.onForward}
           padX={padX}
+          phone={phoneSign}
           lead={
             isNote && p.note && !p.note.readOnly ? (
               <ModePair on={p.writing} onWriting={p.onWriting} />
@@ -568,7 +740,42 @@ export default function Pane(p: Props): React.JSX.Element {
         </CompactBar>
       ) : null}
 
-      {isNote ? (
+      {/*
+        The pages kept (see `kept`), in a place of their own whatever is in
+        front — a note or a thread brought forward does not take them down —
+        and out of sight unless an artifact is: hidden, not undrawn, so each
+        keeps where it was scrolled to. One body per page: its poll,
+        its frame and its count of what was blocked belong to that file.
+      */}
+      {kept.length ? (
+        <div
+          data-artifact-deck="1"
+          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', ...(isArtifact ? null : KEPT_AWAY) }}
+        >
+          {kept.map((path) => {
+            const at = p.pane.tabs.findIndex((t) => t.kind === 'artifact' && t.id === path)
+            const on = isArtifact && tab.id === path
+            return (
+              <ArtifactPaneBody
+                key={path}
+                path={path}
+                hydrated={p.pane.tabs[at]?.hydrated ?? true}
+                padX={padX}
+                header={on ? paneHead : null}
+                active={on}
+                bridge={artifactBridge}
+                {...p.artifactFor(path)}
+              />
+            )
+          })}
+        </div>
+      ) : null}
+
+      {isGraph ? (
+        p.graph ? (
+          <GraphPaneBody {...p.graph} padX={padX} header={paneHead} bridge={graphBridge} />
+        ) : null
+      ) : isArtifact ? null : isNote ? (
         p.note ? (
           <NotePaneBody
             note={p.note}
@@ -596,6 +803,7 @@ export default function Pane(p: Props): React.JSX.Element {
             bridge={noteBridge}
             focusTitle={focusTitle}
             noteId={p.noteId}
+            pane={p.index}
           />
         ) : (
           // The chrome commits to note-ness on the tab's kind, so the body has
@@ -614,7 +822,7 @@ export default function Pane(p: Props): React.JSX.Element {
             }}
           >
             <div style={{ font: '400 11px var(--mono)', color: 'var(--mute)' }}>
-              {tab.hydrated ? 'this note is not in the vault' : 'opening…'}
+              {tab.hydrated ? t('this note is not in the vault') : t('opening…')}
             </div>
             <div
               style={{
@@ -651,6 +859,7 @@ export default function Pane(p: Props): React.JSX.Element {
         busyOf={p.busyPath ?? (() => null)}
         onSeamMenu={p.onSeamMenu}
         pathKey={tab.id}
+        speak={{ id: tab.id, title: tab.title, pane: p.index }}
       />
 
       {/*
@@ -688,10 +897,10 @@ export default function Pane(p: Props): React.JSX.Element {
                     flex: 'none'
                   }}
                 >
-                  ASKS TO
+                  {t('ASKS TO')}
                 </div>
                 <div style={{ font: '600 12px var(--sans)', color: 'var(--ink)' }}>
-                  {tab.ask.tool === 'Bash' ? 'Run a command' : `Use ${tab.ask.tool}`}
+                  {tab.ask.tool === 'Bash' ? t('Run a command') : t('Use {tool}', { tool: tab.ask.tool })}
                 </div>
               </div>
               <div
@@ -709,8 +918,8 @@ export default function Pane(p: Props): React.JSX.Element {
               {/* The CLI has no per-call grant, so say what a yes actually buys. */}
               <div style={{ font: '400 11px var(--sans)', color: 'var(--mute)' }}>
                 {tab.ask.shell
-                  ? 'Approving allows commands for the rest of this turn, not just this one.'
-                  : 'Approving allows edits for the rest of this turn, not just this one.'}
+                  ? t('Approving allows commands for the rest of this turn, not just this one.')
+                  : t('Approving allows edits for the rest of this turn, not just this one.')}
               </div>
             </div>
             <div
@@ -725,7 +934,7 @@ export default function Pane(p: Props): React.JSX.Element {
                 flex: 'none'
               }}
             >
-              Approve
+              {t('Approve')}
             </div>
             <div
               onClick={() => p.onAnswer(false)}
@@ -739,7 +948,7 @@ export default function Pane(p: Props): React.JSX.Element {
                 flex: 'none'
               }}
             >
-              Deny
+              {t('Deny')}
             </div>
           </div>
         </div>
@@ -751,6 +960,30 @@ export default function Pane(p: Props): React.JSX.Element {
         certain about, which is what keeps a real error out of a countdown.
       */}
       {limit ? <LimitNote limit={limit} padX={padX} /> : null}
+
+      {/* Running somewhere else — the phone, most often. Above the composer,
+          since it is about what typing there will do. */}
+      {/* Open to the phone through its own process: nothing is split, so the
+          composer stays as it is, and this says where to find it. */}
+      {p.phone ? (
+        <PhoneNote
+          phone={p.phone}
+          padX={padX}
+          onOff={() => p.onPhone?.(false)}
+          onAgain={() => p.onPhone?.(true)}
+        />
+      ) : null}
+
+      {p.away && !p.phone && !tab.pending ? (
+        <ElsewhereNote
+          busy={p.away.busy}
+          remote={p.away.remote}
+          via={p.away.via}
+          nudge={p.away.nudge}
+          padX={padX}
+          onCopy={() => p.onCopyAway?.()}
+        />
+      ) : null}
 
       {/*
         Not signed in. Either a turn came back saying so, or the status check
@@ -790,7 +1023,7 @@ export default function Pane(p: Props): React.JSX.Element {
       )}
       </div>
 
-      {isNote ? null : (
+      {tab.kind !== 'chat' ? null : (
       <Composer
         padX={padX}
         context={tab.context}
@@ -847,14 +1080,14 @@ function ModePair({
     <div style={{ display: 'flex', flex: 'none' }}>
       {(
         [
-          ['WRITE', true],
-          ['READ', false]
+          [k('WRITE'), true],
+          [k('READ'), false]
         ] as const
       ).map(([label, writes], i) => (
         <div
           key={label}
           onClick={() => onWriting(writes)}
-          title={writes ? 'Write in markdown (⌘E)' : 'Read the document (⌘E)'}
+          title={writes ? t('Write in markdown (⌘E)') : t('Read the document (⌘E)')}
           className="mode-tab"
           data-mode={label}
           data-on={on === writes ? '1' : '0'}
@@ -870,7 +1103,7 @@ function ModePair({
             userSelect: 'none'
           }}
         >
-          {label}
+          {t(label)}
         </div>
       ))}
     </div>
@@ -982,8 +1215,11 @@ function NotePaneBody({
   bridge,
   focusTitle,
   noteId,
-  land
+  land,
+  pane
 }: {
+  /** Which pane this is: ⌥⌘R reads the note in the pane that has the focus. */
+  pane: number
   note: Note
   padX: string
   scale: number
@@ -1038,6 +1274,24 @@ function NotePaneBody({
   const setDraft = (body: string): void => setHeld({ id: noteId, body })
   const [selection, setSelection] = useState('')
   const [copied, setCopied] = useState(false)
+  /*
+   * READ ALOUD (lib/reader.ts): the note from its title down, or — with words
+   * selected in it — those words. The draft, not the file: what is on screen
+   * is what you asked to hear. Offered to ⌥⌘R too, which reads the note in the
+   * pane that has the focus. The bar's word follows the reader on its own, so
+   * a new paragraph read does not draw this note again.
+   */
+  const readJob = (): { job: ReadJob; start: number } | null => {
+    const segments = selection
+      ? selectionSegments(selection, lang())
+      : noteSegments(draft, { title: note.title, lang: lang() })
+    return segments.length
+      ? { job: { target: { kind: 'note', path: note.path }, title: note.title, segments }, start: 0 }
+      : null
+  }
+  const readNow = useRef(readJob)
+  readNow.current = readJob
+  useEffect(() => offerReading(pane, () => readNow.current()), [pane])
   /** The export, while it is happening — see the `pdf` control in the bar. */
   const [pdf, setPdf] = useState<'making' | 'saved' | 'failed' | null>(null)
   /** READ was asked for the whole document — see `tocGo` and Doc's own `CAP`. */
@@ -1957,13 +2211,13 @@ function NotePaneBody({
 
   /** What state the note is in, in the fewest words that say it. */
   const metaHint = readOnly
-    ? 'read only — its folder is kept read only (Settings → Notes & lanes)'
+    ? t('read only — its folder is kept read only (Settings → Notes & lanes)')
     : write_on
       ? // Nothing to say while every word is on disk — a label saying "saves as
         // you type" forever is chrome the eye has to step over. Said only when
         // it stops being true.
         (saveTrouble ?? '')
-      : 'double-click to write there'
+      : t('double-click to write there')
 
   return (
     /*
@@ -1976,6 +2230,7 @@ function NotePaneBody({
     <div
       ref={bodyRef}
       data-find-scope="1"
+      data-speak-scope={`note:${note.path}`}
       style={{
         flex: 1,
         minHeight: 0,
@@ -2072,12 +2327,12 @@ function NotePaneBody({
           }}
         >
           <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink)' }}>
-            This note changed on disk while you were editing it.
+            {t('This note changed on disk while you were editing it.')}
           </div>
           <div style={{ flex: 1 }} />
           <div
             onClick={onKeepMine}
-            title="Write what is on screen over the version on disk"
+            title={t('Write what is on screen over the version on disk')}
             style={{
               font: '400 10.5px var(--sans)',
               color: 'var(--ink3)',
@@ -2086,7 +2341,7 @@ function NotePaneBody({
               whiteSpace: 'nowrap'
             }}
           >
-            Keep mine
+            {t('Keep mine')}
           </div>
           <div
             onClick={() => {
@@ -2104,7 +2359,7 @@ function NotePaneBody({
               whiteSpace: 'nowrap'
             }}
           >
-            Load the version on disk
+            {t('Load the version on disk')}
           </div>
         </div>
       ) : null}
@@ -2133,14 +2388,14 @@ function NotePaneBody({
         {write_on
           ? (
               [
-                ['focus', write.focus, () => onWrite({ ...write, focus: !write.focus }), 'Dim everything but the paragraph you are in'],
-                ['typewriter', write.typewriter, () => onWrite({ ...write, typewriter: !write.typewriter }), 'Keep the line you are on at the same height']
+                [k('focus'), write.focus, () => onWrite({ ...write, focus: !write.focus }), k('Dim everything but the paragraph you are in')],
+                [k('typewriter'), write.typewriter, () => onWrite({ ...write, typewriter: !write.typewriter }), k('Keep the line you are on at the same height')]
               ] as const
             ).map(([label, on, hit, why]) => (
               <div
                 key={label}
                 onClick={hit}
-                title={why}
+                title={t(why)}
                 className="note-copy"
                 data-aid={label}
                 data-on={on ? '1' : '0'}
@@ -2154,44 +2409,67 @@ function NotePaneBody({
                   textUnderlineOffset: 3
                 }}
               >
-                {label}
+                {t(label)}
               </div>
             ))
           : null}
-        {/*
-          Beside `copy`, because it is the same verb: hand this note to somebody
-          who is not in this app. The word says what happened rather than a
-          badge appearing — the same 1400ms confirmation `copy` uses.
-        */}
-        <div
-          onClick={() => {
-            if (pdf === 'making') return
-            setPdf('making')
-            void window.lanes.notePdf(note.path).then((res) => {
-              // Closing the save panel is a decision, not a failure: the word
-              // goes back to what it was and nothing is announced.
-              setPdf(res.ok ? 'saved' : res.reason === 'cancelled' ? null : 'failed')
-              if (res.ok || res.reason !== 'cancelled') setTimeout(() => setPdf(null), 1800)
-            })
-          }}
-          className="note-copy"
-          data-pdf={pdf ?? 'idle'}
-          title="Save this note as a PDF, drawn the way it reads here"
-          style={{ cursor: 'pointer', flex: 'none', font: '400 11px var(--sans)' }}
-        >
-          {pdf === 'making' ? 'making…' : pdf === 'saved' ? 'saved' : pdf === 'failed' ? 'failed' : 'pdf'}
-        </div>
-        <div
-          onClick={() => {
-            void navigator.clipboard.writeText(draft).then(() => {
-              setCopied(true)
-              setTimeout(() => setCopied(false), 1400)
-            })
-          }}
-          className="note-copy"
-          style={{ cursor: 'pointer', flex: 'none', font: '400 11px var(--sans)' }}
-        >
-          {copied ? 'copied' : 'copy'}
+        {/* Signs, not words (ActIcon.tsx), held close together as one group. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2, marginRight: -4, flex: 'none' }}>
+          {/* Read aloud: play — the note, or the words selected in it (ReadAloud.tsx). */}
+          <NoteReadButton path={note.path} selected={Boolean(selection)} read={() => readNow.current()} />
+          {/*
+            Beside `copy`, because it is the same verb: hand this note to
+            somebody who is not in this app. The sign says what happened rather
+            than a badge appearing — a tick for the same moment `copy` shows one.
+          */}
+          <div
+            role="button"
+            onClick={() => {
+              if (pdf === 'making') return
+              setPdf('making')
+              void window.lanes.notePdf(note.path).then((res) => {
+                // Closing the save panel is a decision, not a failure: the sign
+                // goes back to what it was and nothing is announced.
+                setPdf(res.ok ? 'saved' : res.reason === 'cancelled' ? null : 'failed')
+                if (res.ok || res.reason !== 'cancelled') setTimeout(() => setPdf(null), 1800)
+              })
+            }}
+            className="note-copy"
+            data-pdf={pdf ?? 'idle'}
+            aria-label={pdf === 'making' ? t('making…') : pdf === 'saved' ? t('saved') : pdf === 'failed' ? t('failed') : t('pdf')}
+            title={
+              pdf === 'making'
+                ? t('making…')
+                : pdf === 'saved'
+                  ? t('saved')
+                  : pdf === 'failed'
+                    ? t('failed')
+                    : t('Save this note as a PDF, drawn the way it reads here')
+            }
+            style={{
+              ...ACT_BOX,
+              color: pdf === 'saved' ? 'var(--ink)' : undefined,
+              opacity: pdf === 'making' ? 0.45 : 1
+            }}
+          >
+            <Icon d={pdf === 'saved' ? ICON.done : pdf === 'failed' ? ICON.failed : ICON.pdf} />
+          </div>
+          <div
+            role="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(draft).then(() => {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 1400)
+              })
+            }}
+            className="note-copy"
+            data-note-copy={copied ? 'copied' : 'idle'}
+            aria-label={copied ? t('copied') : t('copy')}
+            title={copied ? t('copied') : t('Copy this note as markdown')}
+            style={{ ...ACT_BOX, color: copied ? 'var(--ink)' : undefined }}
+          >
+            <Icon d={copied ? ICON.done : ICON.copy} />
+          </div>
         </div>
       </div>
 
@@ -2302,14 +2580,14 @@ function NotePaneBody({
                 }
           }
         >
-          {write_on ? 'Quote in the thread →' : 'QUOTE IN THE THREAD →'}
+          {write_on ? t('Quote in the thread →') : t('QUOTE IN THE THREAD →')}
         </div>
         {readOnly ? null : (
           <div
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => openNew()}
             data-comment-offer="1"
-            title="Comment on these words — ⌥⌘M"
+            title={t('Comment on these words — ⌥⌘M')}
             style={
               write_on
                 ? {
@@ -2338,7 +2616,7 @@ function NotePaneBody({
                   }
             }
           >
-            {noComment ? 'Not here — a comment goes on words' : write_on ? 'Comment' : 'COMMENT'}
+            {noComment ? t('Not here — a comment goes on words') : write_on ? t('Comment') : t('COMMENT')}
             <span style={{ font: '400 9.5px var(--mono)', color: 'var(--faint)' }}>⌥⌘M</span>
           </div>
         )}
@@ -2543,16 +2821,16 @@ function DiscardAsk({
         }}
       >
         <div style={{ font: '600 8.5px var(--mono)', letterSpacing: '.16em', color: 'var(--mute)' }}>
-          DISCARD CHANGES
+          {t('DISCARD CHANGES')}
         </div>
         <div
           id="leave-ask-q"
           style={{ font: '500 13px/1.5 var(--sans)', color: 'var(--ink)', textWrap: 'pretty' }}
         >
-          Put “{title}” back as it was when you started writing, and leave WRITE?
+          {t('Put “{title}” back as it was when you started writing, and leave WRITE?', { title })}
         </div>
         <div style={{ font: '400 11px/1.5 var(--sans)', color: 'var(--ink3)', textWrap: 'pretty' }}>
-          Changes that arrived from elsewhere meanwhile stay. ⌘E leaves and keeps yours.
+          {t('Changes that arrived from elsewhere meanwhile stay. ⌘E leaves and keeps yours.')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, paddingTop: 6 }}>
           <button
@@ -2562,7 +2840,7 @@ function DiscardAsk({
             onClick={() => latest.current.onDiscard()}
             style={{ ...button, background: 'transparent', color: 'var(--ink2)', boxShadow: 'inset 0 0 0 1px var(--edge)' }}
           >
-            Discard <span style={hint}>⌘⌫</span>
+            {t('Discard')} <span style={hint}>⌘⌫</span>
           </button>
           <button
             ref={keep}
@@ -2571,7 +2849,7 @@ function DiscardAsk({
             onClick={() => latest.current.onKeep()}
             style={{ ...button, background: 'var(--ink)', color: 'var(--onInk)', fontWeight: 600 }}
           >
-            Keep writing <span style={hint}>esc</span>
+            {t('Keep writing')} <span style={hint}>esc</span>
           </button>
         </div>
       </div>

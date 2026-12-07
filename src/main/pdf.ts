@@ -1,9 +1,11 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, dialog } from 'electron'
+import { listen } from './ipc'
 import { writeFile } from 'node:fs/promises'
 import { join, relative, isAbsolute, basename } from 'node:path'
 import { VAULT } from './config'
 import { devEnv } from './dev'
 import { readNote } from './notes'
+import { lang, t } from '../shared/i18n.ts'
 
 /**
  * A note as a PDF, drawn the way READ draws it.
@@ -91,21 +93,21 @@ async function render(rel: string): Promise<Buffer> {
    */
   const ready = new Promise<string | null>((resolve) => {
     const id = win.webContents.id
-    const heard = (e: Electron.IpcMainEvent, reason: string | null): void => {
+    const stop = listen('lanes:printReady', (e, reason: string | null) => {
       if (e.sender.id !== id) return
-      ipcMain.removeListener('lanes:printReady', heard)
+      stop()
       clearTimeout(timer)
       resolve(reason)
-    }
+    })
     const timer = setTimeout(() => {
-      ipcMain.removeListener('lanes:printReady', heard)
+      stop()
       resolve('The note did not finish drawing in time.')
     }, READY_MS)
-    ipcMain.on('lanes:printReady', heard)
   })
 
   try {
-    const q = `print=${encodeURIComponent(rel)}`
+    // The language goes with it: the print window mounts no App to read the setting.
+    const q = `print=${encodeURIComponent(rel)}&lang=${lang()}`
     // The same entry the app itself loads — dev serves it, the build ships it.
     const dev = devEnv('ELECTRON_RENDERER_URL')
     if (dev) {
@@ -132,11 +134,11 @@ export async function exportNotePdf(
   rel: string
 ): Promise<{ ok: boolean; path?: string; reason?: string }> {
   const full = inVault(rel)
-  if (!full) return { ok: false, reason: 'outside vault' }
+  if (!full) return { ok: false, reason: t('outside vault') }
   // Read it first: a save panel for a note that cannot be read is a question
   // asked for nothing.
   const note = await readNote(rel)
-  if (!note) return { ok: false, reason: 'could not read that note' }
+  if (!note) return { ok: false, reason: t('could not read that note') }
 
   /*
    * Where it goes. The save panel is the honest answer and the one that carries

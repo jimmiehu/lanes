@@ -21,9 +21,8 @@
   const rowsBy = (role) => [...pane(0).querySelectorAll(`[data-msg-role="${role}"]`)]
   const click = (el) => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   const actionIn = (row, label) =>
-    [...row.querySelectorAll('.msg-action')].find(
-      (d) => d.textContent.trim().toLowerCase() === label
-    )
+    // The row is signs now, each named by `data-act` (ActIcon.tsx).
+    row.querySelector(`.msg-action[data-act="${label}"]`)
   const seams = () => [...pane(0).querySelectorAll('[data-seam]')]
   const key = (k) =>
     window.dispatchEvent(new KeyboardEvent('keydown', { key: k, metaKey: true, bubbles: true }))

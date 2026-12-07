@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hypotheses · The cookbook</title>
+<link rel="stylesheet" href="/ui/lanes-ui.css">
+</head>
+<body>
+<main id="ln"></main>
+<script type="application/json" id="ln-data">
+{
+  "kind": "map",
+  "title": "Beliefs",
+  "name": "Hypotheses",
+  "project": "The cookbook",
+  "goal": "200 copies sold at the spring market",
+  "goalShort": "200 copies",
+  "items": [
+    {
+      "id": "H1",
+      "k": "Seasonal",
+      "t": "People buy a cookbook that follows the allotment’s seasons.",
+      "area": "Book",
+      "conf": 80,
+      "ev": 72,
+      "impact": 92,
+      "status": "Supported",
+      "sug": "bet",
+      "pro": [
+        "9 of 12 readers kept the draft all week",
+        "The line readers quote back"
+      ],
+      "con": [
+        "Two readers wanted it by course"
+      ],
+      "test": {
+        "t": "Nothing new. Keep it at the centre of the pitch.",
+        "cost": "—",
+        "by": "—"
+      }
+    },
+    {
+      "id": "H2",
+      "k": "Local",
+      "t": "Recipes from this garden are a reason to buy, not a nice-to-have.",
+      "area": "Market",
+      "conf": 58,
+      "ev": 24,
+      "impact": 80,
+      "status": "Untested",
+      "sug": "test",
+      "pro": [
+        "Three readers named the garden first"
+      ],
+      "con": [
+        "No one asked about the plots",
+        "Stall visitors pick up the photos, not the map"
+      ],
+      "test": {
+        "t": "Two covers, one market day each",
+        "cost": "2 h",
+        "by": "Sat 28 Nov"
+      }
+    },
+    {
+      "id": "H3",
+      "k": "Tasting",
+      "t": "A tasting at the stall sells more copies than a reading.",
+      "area": "Market",
+      "conf": 72,
+      "ev": 42,
+      "impact": 66,
+      "status": "Testing",
+      "sug": "test",
+      "pro": [
+        "The soup sold out in an hour"
+      ],
+      "con": [
+        "n = 1. One market day so far"
+      ],
+      "test": {
+        "t": "Tasting on three market days",
+        "cost": "3 h",
+        "by": "Sat 5 Dec"
+      }
+    },
+    {
+      "id": "H4",
+      "k": "Printed",
+      "t": "A printed proof doubles pre-orders.",
+      "area": "Book",
+      "conf": 86,
+      "ev": 58,
+      "impact": 50,
+      "status": "Untested",
+      "sug": "bet",
+      "pro": [
+        "4 of 6 who said no wanted to hold it first"
+      ],
+      "con": [],
+      "test": {
+        "t": "Print ten proofs, compare pre-orders for two weeks",
+        "cost": "1 day",
+        "by": "Fri 11 Dec"
+      }
+    },
+    {
+      "id": "H5",
+      "k": "Workshops",
+      "t": "People will pay for a bread workshop.",
+      "area": "Kitchen",
+      "conf": 34,
+      "ev": 16,
+      "impact": 46,
+      "status": "Untested",
+      "sug": "park",
+      "pro": [
+        "The library’s workshops fill up"
+      ],
+      "con": [
+        "The kitchen seats six"
+      ],
+      "test": {
+        "t": "One workshop, count sign-ups",
+        "cost": "1 day",
+        "by": "mid-December"
+      }
+    },
+    {
+      "id": "H6",
+      "k": "The photos",
+      "t": "The photos are what makes people open it.",
+      "area": "Book",
+      "conf": 52,
+      "ev": 40,
+      "impact": 28,
+      "status": "Testing",
+      "sug": "test",
+      "pro": [
+        "Photo pages are read longest"
+      ],
+      "con": [
+        "Few readers mention them"
+      ],
+      "test": {
+        "t": "A version with drawings instead",
+        "cost": "2 h",
+        "by": "Sat 28 Nov"
+      }
+    },
+    {
+      "id": "H7",
+      "k": "Second book",
+      "t": "Readers want a winter volume.",
+      "area": "Book",
+      "conf": 22,
+      "ev": 10,
+      "impact": 68,
+      "status": "Untested",
+      "sug": "park",
+      "pro": [
+        "Two requests at the stall"
+      ],
+      "con": [
+        "The garden is quiet in winter"
+      ],
+      "test": {
+        "t": "Five talks with regulars",
+        "cost": "1 week",
+        "by": "January"
+      }
+    }
+  ],
+  "back": {
+    "label": "Hypotheses",
+    "ask": "Please set up the tests and update the hypotheses note."
+  }
+}
+</script>
+<script src="/ui/lanes-ui.js"></script>
+</body>
+</html>

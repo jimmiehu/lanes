@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { t } from '@shared/i18n'
 
 /**
  * What can be done to one path of a thread, from the seam that names it.
@@ -93,7 +94,7 @@ export default function PathMenu(p: Props): React.JSX.Element {
               flex: 'none'
             }}
           >
-            PATH
+            {t('PATH')}
           </div>
           <div
             style={{
@@ -106,7 +107,7 @@ export default function PathMenu(p: Props): React.JSX.Element {
               whiteSpace: 'nowrap'
             }}
           >
-            {p.target.label || 'unwritten'}
+            {p.target.label || t('unwritten')}
           </div>
         </div>
         <div style={{ height: 1, background: 'var(--div2)', margin: '4px 0' }} />
@@ -120,7 +121,7 @@ export default function PathMenu(p: Props): React.JSX.Element {
           <input
             autoFocus
             value={draft}
-            placeholder="Its opening words"
+            placeholder={t('Its opening words')}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
@@ -143,8 +144,8 @@ export default function PathMenu(p: Props): React.JSX.Element {
           />
         ) : (
           <>
-            <Item onClick={p.onRead}>Read this path</Item>
-            <Item onClick={() => setNaming(true)}>Name this path…</Item>
+            <Item onClick={p.onRead}>{t('Read this path')}</Item>
+            <Item onClick={() => setNaming(true)}>{t('Name this path…')}</Item>
           </>
         )}
         {/*
@@ -155,7 +156,7 @@ export default function PathMenu(p: Props): React.JSX.Element {
           <>
             <div style={{ height: 1, background: 'var(--div2)', margin: '4px 0' }} />
             <Item onClick={p.onTrash} color="var(--ink)">
-              Let this path go
+              {t('Let this path go')}
             </Item>
           </>
         ) : null}

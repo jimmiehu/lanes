@@ -20,9 +20,8 @@
     [...r.children].slice(1).map((c) => c.innerText || '').join(' ').replace(/\s+/g, ' ').trim()
   const click = (el) => el && el.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   const actionIn = (row, label) =>
-    [...row.querySelectorAll('.msg-action')].find(
-      (d) => d.textContent.trim().toLowerCase() === label
-    )
+    // The row is signs now, each named by `data-act` (ActIcon.tsx).
+    row.querySelector(`.msg-action[data-act="${label}"]`)
   const tabs = () =>
     [...pane(0).querySelectorAll('[data-tab]')].map((t) => t.textContent.replace(/×$/, '').trim())
   const seams = () => [...pane(0).querySelectorAll('[data-seam]')]

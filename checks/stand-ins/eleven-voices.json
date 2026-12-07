@@ -1,0 +1,639 @@
+{
+  "voices": [
+    {
+      "voice_id": "Rachel00000000000001",
+      "name": "Rachel",
+      "samples": null,
+      "category": "premade",
+      "fine_tuning": {
+        "is_allowed_to_fine_tune": true,
+        "state": {
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
+        },
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "manual_verification_requested": false,
+        "language": "en",
+        "progress": {
+          "eleven_v2_flash": 1.0,
+          "eleven_turbo_v2": 1.0,
+          "eleven_multilingual_v2": 1.0,
+          "eleven_v2_5_flash": 1.0
+        },
+        "message": {
+          "eleven_v2_flash": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_turbo_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_multilingual_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_v2_5_flash": "Fine-tuning complete. The voice is ready for use with this model."
+        },
+        "dataset_duration_seconds": null,
+        "verification_attempts": null,
+        "slice_ids": null,
+        "manual_verification": null,
+        "max_verification_attempts": 5,
+        "next_max_verification_attempts_reset_unix_ms": 1764460800000
+      },
+      "labels": {
+        "accent": "american",
+        "gender": "female",
+        "age": "young",
+        "use_case": "narration",
+        "language": "en"
+      },
+      "description": "Matter-of-fact, personable woman. Great for conversational use cases.",
+      "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/3f32d4b61b02572ec64455a36e0ff7d31501.mp3",
+      "available_for_tiers": [],
+      "settings": null,
+      "sharing": null,
+      "high_quality_base_model_ids": [
+        "eleven_v2_flash",
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_v2_5_flash",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2"
+      ],
+      "verified_languages": [
+        {
+          "language": "en",
+          "model_id": "eleven_v2_flash",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/077084396e7927fd205b6b3e51b5bfc0b557.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_turbo_v2",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/910bc3afdea8d8734a8006b4861f659654d7.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_multilingual_v2",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/83f4769b0e0ca097d3301a6c7dbd81f3b25f.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_v2_5_flash",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/cb1ffbcc436725542a12c79ca3c732148eec.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_turbo_v2_5",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/5c2ed2efb5bc25c2034ac58671a20cf01562.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_flash_v2_5",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/adbf61ac225ac83b9e0454df1638519eda10.mp3"
+        },
+        {
+          "language": "en",
+          "model_id": "eleven_v3",
+          "accent": "american",
+          "locale": "en-US",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Rachel00000000000001/da1231ab2835106e91a66b3cde0159a0edc7.mp3"
+        }
+      ],
+      "safety_control": null,
+      "voice_verification": {
+        "requires_verification": false,
+        "is_verified": false,
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "language": null,
+        "verification_attempts": null
+      },
+      "permission_on_resource": null,
+      "is_owner": false,
+      "is_legacy": false,
+      "is_mixed": false,
+      "favorited_at_unix": null,
+      "created_at_unix": null
+    },
+    {
+      "voice_id": "Lena0000000000000002",
+      "name": "Lena",
+      "samples": null,
+      "category": "premade",
+      "fine_tuning": {
+        "is_allowed_to_fine_tune": true,
+        "state": {
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
+        },
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "manual_verification_requested": false,
+        "language": "de",
+        "progress": {
+          "eleven_v2_flash": 1.0,
+          "eleven_turbo_v2": 1.0,
+          "eleven_multilingual_v2": 1.0,
+          "eleven_v2_5_flash": 1.0
+        },
+        "message": {
+          "eleven_v2_flash": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_turbo_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_multilingual_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_v2_5_flash": "Fine-tuning complete. The voice is ready for use with this model."
+        },
+        "dataset_duration_seconds": null,
+        "verification_attempts": null,
+        "slice_ids": null,
+        "manual_verification": null,
+        "max_verification_attempts": 5,
+        "next_max_verification_attempts_reset_unix_ms": 1764460800000
+      },
+      "labels": {
+        "accent": "german",
+        "gender": "female",
+        "age": "middle_aged",
+        "use_case": "narration",
+        "language": "de"
+      },
+      "description": "Warme, ruhige Erzählstimme – für Hörbücher und lange Texte geeignet.",
+      "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/dbc00575286f6ed150e3a026234a3cf57a94.mp3",
+      "available_for_tiers": [],
+      "settings": null,
+      "sharing": null,
+      "high_quality_base_model_ids": [
+        "eleven_v2_flash",
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_v2_5_flash",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2"
+      ],
+      "verified_languages": [
+        {
+          "language": "de",
+          "model_id": "eleven_v2_flash",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/69c852dfe2fada1f15b8d9970fa16c526661.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_turbo_v2",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/22dc8a41d99dee633409f16eb9872844400a.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_multilingual_v2",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/3f0961423df06a6392f51fc2a8708705e889.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_v2_5_flash",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/04672da076ff17f4ba84fdede59811275a6e.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_turbo_v2_5",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/d69b4ccbccd175ff37dd0653071cbd285d75.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_flash_v2_5",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/b05be215afbf0458c7d48335cd9e82563b2c.mp3"
+        },
+        {
+          "language": "de",
+          "model_id": "eleven_v3",
+          "accent": "standard",
+          "locale": "de-DE",
+          "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/Lena0000000000000002/e77b194f6473ed0a2b7954900c2465242344.mp3"
+        }
+      ],
+      "safety_control": null,
+      "voice_verification": {
+        "requires_verification": false,
+        "is_verified": false,
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "language": null,
+        "verification_attempts": null
+      },
+      "permission_on_resource": null,
+      "is_owner": false,
+      "is_legacy": false,
+      "is_mixed": false,
+      "favorited_at_unix": null,
+      "created_at_unix": null
+    },
+    {
+      "voice_id": "SimonClone0000000003",
+      "name": "My own voice",
+      "samples": [
+        {
+          "sample_id": "ec18eac8d758b1eba52d",
+          "file_name": "Aufnahme 1 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1048576,
+          "hash": "6ac73742db534bebccc9af1453c5637e",
+          "duration_secs": 58.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "e8bc163c82eee1873328",
+          "file_name": "Aufnahme 2 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1052675,
+          "hash": "af316ecb91a8ee7ae99210702b2d4758",
+          "duration_secs": 59.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "ad328846aa18b32a3358",
+          "file_name": "Aufnahme 3 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1056774,
+          "hash": "e7bf382f6e5915b3f88619b866223ebf",
+          "duration_secs": 60.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "41242b9fae56fad4e6e7",
+          "file_name": "Aufnahme 4 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1060873,
+          "hash": "42caa4abb7b60f8f914e5bfb8e6511d7",
+          "duration_secs": 61.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "5b840157e7e86aef3b3f",
+          "file_name": "Aufnahme 5 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1064972,
+          "hash": "1c27099b3b84b13d0e3fbd299ba93ae7",
+          "duration_secs": 62.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "3b96fc064fa874a80a13",
+          "file_name": "Aufnahme 6 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1069071,
+          "hash": "7da450ab64a26820e56dd73cd346950d",
+          "duration_secs": 63.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "71e7690959239ca06584",
+          "file_name": "Aufnahme 7 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1073170,
+          "hash": "f1a378f474d1b799d77111258db6989a",
+          "duration_secs": 64.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "13d28fed9becbe6637ef",
+          "file_name": "Aufnahme 8 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1077269,
+          "hash": "840963230e9a00f8062884ead549f778",
+          "duration_secs": 65.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "1cb7637b6957ac5d6f6c",
+          "file_name": "Aufnahme 9 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1081368,
+          "hash": "d6f693d2eb42c624e596b7c4a08a5463",
+          "duration_secs": 66.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "e72d310dbb213f4c2e34",
+          "file_name": "Aufnahme 10 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1085467,
+          "hash": "8b497a90fdfd0deb9a3c254f73e2a40e",
+          "duration_secs": 67.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "d34beeb70cddcc1f973a",
+          "file_name": "Aufnahme 11 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1089566,
+          "hash": "9d1bb9a72cd7b11f6753e82f9fdf379b",
+          "duration_secs": 68.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        },
+        {
+          "sample_id": "568db421693629b25e9e",
+          "file_name": "Aufnahme 12 – Küche.m4a",
+          "mime_type": "audio/x-m4a",
+          "size_bytes": 1093665,
+          "hash": "c3287f77dc907a45493eb015a4e36343",
+          "duration_secs": 69.4,
+          "remove_background_noise": true,
+          "has_isolated_audio": true,
+          "has_isolated_audio_preview": true,
+          "speaker_separation": null,
+          "trim_start": null,
+          "trim_end": null
+        }
+      ],
+      "category": "cloned",
+      "fine_tuning": {
+        "is_allowed_to_fine_tune": true,
+        "state": {
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
+        },
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "manual_verification_requested": false,
+        "language": "en",
+        "progress": {
+          "eleven_v2_flash": 1.0,
+          "eleven_turbo_v2": 1.0,
+          "eleven_multilingual_v2": 1.0,
+          "eleven_v2_5_flash": 1.0
+        },
+        "message": {
+          "eleven_v2_flash": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_turbo_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_multilingual_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_v2_5_flash": "Fine-tuning complete. The voice is ready for use with this model."
+        },
+        "dataset_duration_seconds": null,
+        "verification_attempts": null,
+        "slice_ids": null,
+        "manual_verification": null,
+        "max_verification_attempts": 5,
+        "next_max_verification_attempts_reset_unix_ms": 1764460800000
+      },
+      "labels": {},
+      "description": "Recorded at the kitchen table, Berlin. “Quotes”, umlauts — äöüß — and an emoji 🎙️ survive the trip.",
+      "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/SimonClone0000000003/4e218d3c81fd248c85d4f696f9e67716da7f.mp3",
+      "available_for_tiers": [],
+      "settings": {
+        "stability": 0.5,
+        "use_speaker_boost": true,
+        "similarity_boost": 0.75,
+        "style": 0.0,
+        "speed": 1.0
+      },
+      "sharing": null,
+      "high_quality_base_model_ids": [
+        "eleven_v2_flash",
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_v2_5_flash",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2"
+      ],
+      "verified_languages": [],
+      "safety_control": null,
+      "voice_verification": {
+        "requires_verification": false,
+        "is_verified": false,
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "language": null,
+        "verification_attempts": null
+      },
+      "permission_on_resource": null,
+      "is_owner": true,
+      "is_legacy": false,
+      "is_mixed": false,
+      "favorited_at_unix": null,
+      "created_at_unix": 1763980000
+    },
+    {
+      "voice_id": "NoCredits00000000004",
+      "name": "Spent",
+      "samples": null,
+      "category": "premade",
+      "fine_tuning": {
+        "is_allowed_to_fine_tune": true,
+        "state": {
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
+        },
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "manual_verification_requested": false,
+        "language": "en",
+        "progress": {
+          "eleven_v2_flash": 1.0,
+          "eleven_turbo_v2": 1.0,
+          "eleven_multilingual_v2": 1.0,
+          "eleven_v2_5_flash": 1.0
+        },
+        "message": {
+          "eleven_v2_flash": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_turbo_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_multilingual_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_v2_5_flash": "Fine-tuning complete. The voice is ready for use with this model."
+        },
+        "dataset_duration_seconds": null,
+        "verification_attempts": null,
+        "slice_ids": null,
+        "manual_verification": null,
+        "max_verification_attempts": 5,
+        "next_max_verification_attempts_reset_unix_ms": 1764460800000
+      },
+      "labels": {},
+      "description": "A voice whose every line is refused for want of credits.",
+      "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/NoCredits00000000004/f0356910b639703cd6c1f682fed5329e322c.mp3",
+      "available_for_tiers": [],
+      "settings": null,
+      "sharing": null,
+      "high_quality_base_model_ids": [
+        "eleven_v2_flash",
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_v2_5_flash",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2"
+      ],
+      "verified_languages": [],
+      "safety_control": null,
+      "voice_verification": {
+        "requires_verification": false,
+        "is_verified": false,
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "language": null,
+        "verification_attempts": null
+      },
+      "permission_on_resource": null,
+      "is_owner": false,
+      "is_legacy": false,
+      "is_mixed": false,
+      "favorited_at_unix": null,
+      "created_at_unix": null
+    },
+    {
+      "voice_id": "EchoConfig0000000005",
+      "name": "Echo",
+      "samples": null,
+      "category": "premade",
+      "fine_tuning": {
+        "is_allowed_to_fine_tune": true,
+        "state": {
+          "eleven_v2_flash": "fine_tuned",
+          "eleven_turbo_v2": "fine_tuned",
+          "eleven_multilingual_v2": "fine_tuned",
+          "eleven_v2_5_flash": "fine_tuned"
+        },
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "manual_verification_requested": false,
+        "language": "en",
+        "progress": {
+          "eleven_v2_flash": 1.0,
+          "eleven_turbo_v2": 1.0,
+          "eleven_multilingual_v2": 1.0,
+          "eleven_v2_5_flash": 1.0
+        },
+        "message": {
+          "eleven_v2_flash": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_turbo_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_multilingual_v2": "Fine-tuning complete. The voice is ready for use with this model.",
+          "eleven_v2_5_flash": "Fine-tuning complete. The voice is ready for use with this model."
+        },
+        "dataset_duration_seconds": null,
+        "verification_attempts": null,
+        "slice_ids": null,
+        "manual_verification": null,
+        "max_verification_attempts": 5,
+        "next_max_verification_attempts_reset_unix_ms": 1764460800000
+      },
+      "labels": {},
+      "description": "Hands back what it was sent, so a check can read it.",
+      "preview_url": "https://storage.googleapis.com/eleven-public-prod/premade/voices/EchoConfig0000000005/40af86fe2875b915963fe66adc35aa593397.mp3",
+      "available_for_tiers": [],
+      "settings": null,
+      "sharing": null,
+      "high_quality_base_model_ids": [
+        "eleven_v2_flash",
+        "eleven_flash_v2",
+        "eleven_turbo_v2_5",
+        "eleven_multilingual_v2",
+        "eleven_v2_5_flash",
+        "eleven_flash_v2_5",
+        "eleven_turbo_v2"
+      ],
+      "verified_languages": [],
+      "safety_control": null,
+      "voice_verification": {
+        "requires_verification": false,
+        "is_verified": false,
+        "verification_failures": [],
+        "verification_attempts_count": 0,
+        "language": null,
+        "verification_attempts": null
+      },
+      "permission_on_resource": null,
+      "is_owner": false,
+      "is_legacy": false,
+      "is_mixed": false,
+      "favorited_at_unix": null,
+      "created_at_unix": null
+    },
+    {
+      "name": "No id, never offered",
+      "category": "premade",
+      "labels": {}
+    }
+  ],
+  "has_more": false,
+  "total_count": 5,
+  "next_page_token": null
+}

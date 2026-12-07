@@ -8,6 +8,7 @@ import { pathwaySplits } from '../shared/pathways'
 import { typedCommand } from '../shared/command'
 import { unquote } from '../shared/quote'
 import { windowFor } from '../shared/contextWindow'
+import { remoteOf, viaOf } from '../shared/elsewhere'
 import { sessionsDir, VAULT } from './config'
 import { TOOL_WEIGHT } from './lanes'
 import type {
@@ -23,6 +24,14 @@ import type {
   TouchKind,
   ToolBlock
 } from '../shared/types'
+import { k, locale, t } from '../shared/i18n.ts'
+
+/**
+ * A thread with nothing to name it by. Kept in English in the record, which is
+ * cached on disk, and translated where a summary is made: a cached title must
+ * not keep the language it was first read in.
+ */
+export const UNTITLED = k('Untitled thread')
 
 /**
  * Reads Claude Code's own session transcripts. The format is internal, so
@@ -618,10 +627,10 @@ export async function distill(
 ): Promise<ThreadRecord> {
   const lines = await readLines(file)
   const messages = buildMessages(lines)
-  const empty = { id, mtimeMs, size, lastAt: mtimeMs, title: '', named: false, started: 0, messageCount: 0, lastRole: 'claude' as const, touches: [], mentions: [] }
+  const empty = { id, mtimeMs, size, lastAt: mtimeMs, title: '', named: false, started: 0, messageCount: 0, lastRole: 'claude' as const, touches: [], mentions: [], remote: null, via: null }
   if (!messages.length) return empty
   const paths = touchedPaths(lines)
-  const { title, named } = titleOf(lines, 'Untitled thread')
+  const { title, named } = titleOf(lines, UNTITLED)
   return {
     id,
     mtimeMs,
@@ -637,7 +646,10 @@ export async function distill(
     mentions: [...mentionsIn(lines).entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, MENTION_CAP)
-      .map(([target, count]) => ({ target, count }))
+      .map(([target, count]) => ({ target, count })),
+    /** Its page on claude.ai, when it has been on the phone. See shared/elsewhere.ts. */
+    remote: remoteOf(lines),
+    via: viaOf(lines)
   }
 }
 
@@ -650,7 +662,7 @@ const LABEL_CHARS = 28
 function openingWords(m: Message | undefined): string {
   if (!m) return ''
   const line = m.text.split('\n').find((l) => l.trim())?.trim()
-  if (!line) return m.blocks.some((b) => b.kind === 'image') ? 'an image' : ''
+  if (!line) return m.blocks.some((b) => b.kind === 'image') ? t('an image') : ''
   return line.length > LABEL_CHARS ? `${line.slice(0, LABEL_CHARS - 1).trimEnd()}…` : line
 }
 
@@ -751,14 +763,14 @@ async function seamsIn(
     const said = paths.map((o) => o.label)
     const distinct = (): boolean => new Set(paths.map((o) => o.label)).size === paths.length
     const rungs: ((o: { id: string }) => string)[] = [
-      (o) => cut(o)?.toLocaleDateString() ?? 'first',
+      (o) => cut(o)?.toLocaleDateString(locale()) ?? t('first'),
       (o) =>
-        cut(o)?.toLocaleString([], {
+        cut(o)?.toLocaleString(locale(), {
           month: 'numeric',
           day: 'numeric',
           hour: '2-digit',
           minute: '2-digit'
-        }) ?? 'first'
+        }) ?? t('first')
     ]
     const clashes = new Map<string, number>()
     for (const l of said) clashes.set(l, (clashes.get(l) ?? 0) + 1)
@@ -806,7 +818,7 @@ export async function loadThread(
 
     return {
       id,
-      title: titleOf(lines, 'Untitled thread').title,
+      title: titleOf(lines, t(UNTITLED)).title,
       started: messages[0].timestamp,
       touched: messages[messages.length - 1].timestamp,
       messages,
@@ -912,6 +924,14 @@ export async function forkThread(
     const out = kept.map((l) => {
       try {
         const o = JSON.parse(l) as Record<string, unknown>
+        // A copy is a session of its own, not the one on the phone. The line
+        // that ties a session to its page on claude.ai stays the original's:
+        // the copy gets it as the CLI writes it when a session lets go, so
+        // resuming the copy claims no page, and the count of lines — which
+        // the pathways are measured in — is the same.
+        if (o.type === 'bridge-session') {
+          return JSON.stringify({ type: 'bridge-session', sessionId: next, bridgeSessionId: '', lastSequenceNum: 0 })
+        }
         if (typeof o.sessionId === 'string') o.sessionId = next
         if (typeof o.session_id === 'string') o.session_id = next
         // The last line of the prefix that has an id of its own. Metadata lines

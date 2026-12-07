@@ -115,8 +115,15 @@ split on, because a note has nowhere to go in a single pane.
   not there and nothing at all happens. So a markdown link whose address is a
   path rather than a web address is the vault's: to a `.md` file it is a link
   to that note, drawn, followed and ⌘-clicked like a wikilink, in a thread, in
-  READ and in WRITE; to any other file it shows the file in the Finder — what
-  it is and where, with nothing run. `https:`, `http:` and `mailto:` go to the
+  READ and in WRITE; to any other file it opens that file where it is, in the
+  vault or anywhere else on this Mac — a document in its own app, a folder in
+  the Finder, with nothing run (see [A path written in
+  backticks](#a-path-written-in-backticks) for where it looks and what Open
+  opens). A `.md` file outside the vault, addressed from `/`, `~/` or `../`,
+  that no note answers to opens the same way. An address with spaces in it
+  is written percent-encoded, `K%C3%BCndigung%20Verein.pdf`, or in angle
+  brackets, `[the letter](<../Verein/Kündigung Verein.pdf>)`; a name with a pair
+  of parentheses in it, `Expense%20form%20(1).xlsx`, is read whole. `https:`, `http:` and `mailto:` go to the
   browser or the mail app, and any other scheme is refused (see
   [Safety](safety.md#links-and-files)). See `fileAddress` in
   `src/shared/blocks.ts`. And in a thread a **bare file name** is a link when
@@ -126,13 +133,13 @@ split on, because a note has nowhere to go in a single pane.
   folder in it would otherwise be words. A name several notes share (a vault
   often has more than one `README.md`) is not guessed between, and stays
   words; so does a name no note has. And a **path to any file in the vault** is
-  a link that shows the file where it is, selected in its folder in the Finder
-  — Claude ends a turn on the file it made,
+  a link that opens the file the same way — Claude ends a turn on the file it
+  made,
   `File: projects/garden/seed-order-2026-10-06.xlsx`. A path is the vault's
   when its first folder is one of the vault's own top-level folders (one that
   holds notes), which is what tells `projects/…` from an address written
-  without its scheme, `example.com/blog/x.html`; nothing is opened in another
-  app and nothing is run, and a file that is not there says so. Threads only:
+  without its scheme, `example.com/blog/x.html`; nothing is run, and a file
+  that is not there says so. Threads only:
   in a note the editor has to draw what READ draws, and it draws no such link
   (`threadLinks` in `src/renderer/src/components/Runs.tsx`).
 - **A link that leads nowhere says so.** A note since moved or trashed, a
@@ -264,8 +271,10 @@ the opening window is that tail and never a decision; after it, clicking away
 commits as it always did.
 
 **Right-click a tab** for *Rename…*, *Pin tab*, *Star this thread* (or *note*),
-*Show in Finder* (notes only — a thread is a transcript in the CLI's store, not
-a file you keep), *Close* and, with more than one tab, *Close others*, which
+*Show in Finder* and *Copy link to this note* — with *Copy as a [[link]]* (notes
+and pages only — a thread is a transcript in the CLI's store, not a file you
+keep; see [Keys](keys.md) for what each copies), *Close* and, with more than one
+tab, *Close others*, which
 leaves pinned tabs where they are. Rename opens the field in the pane head, so
 a right-click on a tab you are not in selects it first; on a note it renames
 the file, as above.
@@ -339,15 +348,24 @@ Claude names the files it worked on in backticks — `reading/`,
 other path, in a thread or in a note's READ, takes a **right-click**: Lanes
 looks for it and says what it is — FOLDER or FILE — and, for each place it
 found (up to four, then how many more share the name), where that is:
-`projects/garden`, `~/Downloads`. Each place offers **Open** and **Show in
-Finder**; found nowhere, the menu says *Not found on this Mac*. A markdown link
-to a file that is not a note takes the same menu.
+`projects/garden`, `~/Downloads`. Each place offers **Open**, **Show in
+Finder** and **Copy path**, which copies where it was found, whole; found
+nowhere, the menu says *Not found on this Mac*. A markdown link to a file that
+is not a note takes the same menu, and a **click** on it opens what the menu's
+Open would — when exactly one place has it; when several do, the menu opens
+where you clicked, to pick from; found nowhere, the link says *not found on
+this Mac* under itself. A path may have spaces in it — a document's,
+`~/Dropbox/Verein/Kündigung Gartenparzelle.pdf` — as long as it does not
+read as a command with its arguments (`cp brief.txt notes/` does); in a link's
+address a space is always part of a name.
 
 Where it looks: from the root or your home folder when the path says so (`/…`,
-`~/…`); otherwise in the vault, in the note's own folder, and — for a path
-written with its head left out, `…/Allotment/Scripts` — in the folders the vault
-sits in, below your home folder. A path not written from `/` or `~` and found
-nowhere goes to Spotlight (`mdfind`, under your home folder only) for files of
+`~/…`); from the vault (or the note's folder) and up, when it begins `../`;
+otherwise in the vault, in the note's own folder, and — for a path written with
+its head left out, `…/Allotment/Scripts`, or a path with folders in it found in
+neither — in the folders the vault sits in, below your home folder: a vault
+inside a Dropbox writes the Dropbox's own paths, `Shared/Unterlagen/Verein/…`. A
+path not written from `/`, `~` or `../` and found nowhere goes to Spotlight (`mdfind`, under your home folder only) for files of
 that name, and those whose path ends the way the written one does are kept —
 inside the vault first, then nearest to the note. The Trash, `node_modules`,
 `.git`, an app's insides and `~/Library` (but not its cloud folders) are left
@@ -364,7 +382,7 @@ Mac's double-click does more than open, and a deny-list is only as good as the
 kinds its author thought of. Main opens or shows only a place it found and
 handed out itself, so the page cannot name a file it was never shown
 (`src/main/locate.ts`, `howToOpen` in `src/shared/written.ts`;
-`checks/file-menu.js`, `checks/how-to-open.mjs`).
+`checks/file-menu.js`, `checks/how-to-open.mjs`, `checks/doc-links.js`).
 
 ## Paths in a thread
 
@@ -414,17 +432,19 @@ different column from the words — and the labels already exist, on the seam
 itself. A thread that never forked, which is most of them, draws nothing and
 reads no geometry at all.
 
+The row under a turn is signs, not words — copy (two sheets), read aloud (▸),
+and the verb — each named in its tooltip, and grey until the pointer is on it.
 Which verb a turn offers is decided by whose turn it is, and that is what keeps
 a path honest — a cut lands after an answer or before a question, never in the
 middle of an exchange:
 
-- **`fork`**, under one of Claude's turns: carry on from here a different way,
+- **`fork`** (a branching line), under one of Claude's turns: carry on from here a different way,
   keeping everything above.
-- **`edit`**, on one of yours: fold above the question and hand it back to the
+- **`edit`** (a pencil), on one of yours: fold above the question and hand it back to the
   composer — the words, the images that went with it, and the note it was
   quoting. It is **never sent for you**. Asking again *differently* means
   changing the words first, so they land somewhere you can.
-- **`resend`**, on one of yours: the same cut, and then those same words go
+- **`resend`** (round again), on one of yours: the same cut, and then those same words go
   again, unchanged.
 
 `edit` and `resend` cut in the identical place and differ only in what becomes
@@ -445,7 +465,7 @@ default. The record main hands back with the cut is the copy that gets read.
 
 `resend` is also the only one of the three that spends a turn by itself. `copy`
 and `edit` hand you something and wait; this one has gone by the time you have
-read the word. So it sits last in the row, furthest from where the pointer comes
+seen it. So it sits last in the row, furthest from where the pointer comes
 to rest.
 
 Underneath, nothing about the mechanism changed. A session *is* its `.jsonl`
@@ -517,6 +537,112 @@ main process (`src/main/cli.ts`), so the page never holds it, and it is masking
 for the screen, not a security boundary; a thread read back from its transcript
 is shown as the transcript has it (see [Safety](safety.md#redaction)). *Redact
 secrets in transcripts* in Settings → Safety turns it off.
+
+## Reading a thread aloud
+
+Every message has a play button ▸ beside `copy`: it reads from that message to
+the end of the thread, in the Mac's own voices, with the status bar as its
+player — as a note reads ([Reading a note aloud](notes.md#reading-a-note-aloud)).
+While the reading is in that message, its button shows a pause sign and pauses
+and goes on instead. ⌖ in the status bar brings the thread back in front, at
+the paragraph being read.
+Edit → Speech → **Read Aloud** (⌥⌘R) in the thread pane, with nothing being
+read, reads the latest reply — and one still being written, as it is written:
+at the end of what is there it waits for more until the turn is over.
+
+Your turns are read as you wrote them, paragraph by paragraph, and Claude's by
+its prose; tool calls, their output, images, code blocks and quoted notes are
+not. Where the reading crosses into the next turn it says who is speaking —
+*You wrote:*, *Claude:* — in that turn's language; the turn it starts on is
+named only when it is yours. Each turn is read in a voice of its own language,
+German or English, told from its words and not its code, so a German answer
+about code stays German from its first paragraph to its last, even while it is
+still being written; a turn too short to tell keeps the language before it,
+and the first one the thread's own, not the app's. Inside a turn a paragraph
+changes voice only when it plainly is the other language, such as a quoted
+passage. The
+paragraph being read is washed and followed as in a note; in your own turn,
+the paragraph of it.
+
+## Threads from your phone
+
+A session you start on your phone into the vault's folder — through the Claude
+app's Remote Control — is run by the Claude app on this Mac, and saved where
+Lanes reads the vault's threads. So it is a thread here too, in the rail with
+the rest within half a minute.
+
+Such a thread carries a small phone sign after its title in the rail: its
+transcript says it was attached to a session on claude.ai (the CLI writes a
+`bridge-session` line naming it when Remote Control attaches). The sign stays
+once the phone has let go; the session's history is still on claude.ai.
+
+While the Claude app is **running** it — and it keeps a session up between
+turns, waiting for the next message from the phone — its dot in the rail wears
+a ring, which breathes while a turn is under way there. Open, the pane follows
+it: a turn taken on the phone shows up while you watch. And over the
+composer a note says where the thread is running, with two ways on:
+
+- **Write in a copy** cuts the thread after its last message into a path of
+  its own (see [Paths in a thread](#paths-in-a-thread)), in the same tab, with
+  your draft carried over. The copy is Lanes' alone — it does not claim the
+  claude.ai session — so it is written to at once.
+- **Open on claude.ai** opens the session's page in the browser.
+
+Enter does not send into it. Two processes writing one transcript each carry
+on from their own copy of the conversation, and the thread splits in two; so
+the words stay in the composer and the note flashes. Once the session ends
+there, the note goes by itself and the thread is Lanes' to write in again.
+
+The same holds for a thread open in Claude Code in a terminal, and the note
+says so. What is running is asked of `claude agents --json` — every live
+Claude Code process on this Mac and the session it holds; a CLI too old for
+that is answered from the session files it reads — at each sweep, every few
+seconds while a thread on screen is held, and before Lanes starts a process
+for a thread. `src/shared/elsewhere.ts` reads the answers;
+`checks/elsewhere.mjs`, `checks/phone-session.js` and `checks/phone-copy.js`
+hold it to all of the above, with a stand-in phone
+(`checks/stand-ins/phone.mjs`).
+
+### Continue on your phone
+
+The other way round: a thread you started in Lanes, carried on from the phone.
+The phone sign in a thread's head — and in its compact bar, once the head has
+scrolled away — opens it to the Claude app there. Lanes asks the thread's own
+Claude Code process to turn Remote Control on (the CLI's `remote_control`
+control request, the one IDE hosts use); the CLI attaches the session to
+claude.ai, and the Claude app on the phone lists it under Code with your other
+sessions. A card over the composer says so, with **Open on claude.ai**,
+**Copy link** and **Turn off**, and the sign is drawn filled in. The thread's
+dot in the rail wears the ring and its row the phone sign, as above.
+
+Nothing is split this way, because nothing is written twice: what you type on
+the phone and what you type in Lanes go into the one process, one turn after
+the other. So the composer stays as it is. A turn taken on the phone shows up
+while you watch — its question, read off the transcript the moment it was
+asked there (between turns Lanes looks at the transcript's size once a second),
+then the answer as it streams — and the thread is read again from the
+transcript when the turn ends, so the order is the transcript's.
+
+What it needs: **Lanes open, and the Mac awake.** The phone is talking to a
+process Lanes runs, so it stays up with no tab on it — closing the tab, or a
+turn ending off screen, does not end it — and quitting Lanes does. A Stop ends
+the turn, not the phone: the process that follows is opened to it again, and
+so is the one that follows a change of model, effort or safety, or a yes to a
+Guarded question. A question a turn from the phone runs into under Guarded is
+asked here, in Lanes, as any is; the phone cannot answer it.
+
+When the CLI says no — a sign-in that is not a claude.ai one, Remote Control
+turned off by a policy, a CLI too old to know the request — the card says so
+in its words, with **Try again** and **Dismiss**, and the thread is as it was.
+**Turn off** lets the phone go; the session's history stays on claude.ai.
+
+`src/main/cli.ts` (`phoneOn`, `phoneOff`, `phoneTurn`) runs it;
+`checks/phone-switch.js`, `checks/phone-refused.js` and
+`checks/phone-switch-look.js` hold it to the above, with the stand-in CLI
+answering the switch as the CLI does (`STUB_TRANSCRIPT`, `STUB_RC`,
+`STUB_RC_TURN_MS` in `checks/stand-ins/claude-stub.mjs`). The control request
+is not in the Agent SDK's public types, so a CLI update could change it; the
+card would then say what the CLI said.
 
 ## When the usage limit is reached
 

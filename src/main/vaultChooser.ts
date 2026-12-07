@@ -7,6 +7,7 @@ import { devEnv } from './dev'
 import { foldersIn, lanesIn } from './ipcGuard'
 import { flushNow, loadState, patchState, readVaultSync } from './state'
 import type { AppState } from '../shared/types'
+import { k, t } from '../shared/i18n.ts'
 
 /**
  * THE FOLDER LANES WORKS IN IS ASKED FOR, NOT ASSUMED.
@@ -56,29 +57,30 @@ function isFolder(path: string): boolean {
   }
 }
 
-const WHAT = 'Lanes is a place to write in a folder of Markdown notes, with Claude working beside you in the same folder.'
-const CALM = 'No account, no cloud, no tracking. Your notes stay in your folder.'
-const BUTTONS = ['Choose a folder…', 'Use the sample', 'Quit']
+const WHAT = k('Lanes is a place to write in a folder of Markdown notes, with Claude working beside you in the same folder.')
+const CALM = k('No account, no cloud, no tracking. Your notes stay in your folder.')
+const BUTTONS = [k('Choose a folder…'), k('Use the sample'), k('Quit')]
 const ACTIONS = ['choose', 'sample', 'quit'] as const
 
-/** What the question says, and its three answers in the order `ACTIONS` reads them. */
+/** What the question says, and its three answers in the order `ACTIONS` reads them — in the language main speaks. */
 export function chooserText(need: VaultNeed & { ask: true }): { message: string; detail: string; buttons: string[] } {
+  const buttons = BUTTONS.map((b) => t(b))
   if (need.reason === 'missing') {
     return {
-      message: `Your folder ${need.path} isn’t there.`,
-      detail: `It may have moved, or be on a drive that is not connected. Choose it where it is now, or another folder.\n\n${WHAT}\n\n${CALM}`,
-      buttons: [...BUTTONS]
+      message: t('Your folder {path} isn’t there.', { path: need.path }),
+      detail: `${t('It may have moved, or be on a drive that is not connected. Choose it where it is now, or another folder.')}\n\n${t(WHAT)}\n\n${t(CALM)}`,
+      buttons
     }
   }
   return {
-    message: 'Which folder should Lanes work in?',
-    detail: `${WHAT} Choose a folder of your own, or try the sample first.\n\n${CALM}`,
-    buttons: [...BUTTONS]
+    message: t('Which folder should Lanes work in?'),
+    detail: `${t(WHAT)} ${t('Choose a folder of your own, or try the sample first.')}\n\n${t(CALM)}`,
+    buttons
   }
 }
 
 /** A folder from the system's picker, or null for Cancel. It may make a new one. */
-async function pickFolder(parent: BrowserWindow | null, opts: OpenDialogOptions): Promise<string | null> {
+export async function pickFolder(parent: BrowserWindow | null, opts: OpenDialogOptions): Promise<string | null> {
   const options: OpenDialogOptions = { ...opts, properties: ['openDirectory', 'createDirectory'] }
   const res = parent ? await dialog.showOpenDialog(parent, options) : await dialog.showOpenDialog(options)
   return res.canceled || !res.filePaths[0] ? null : res.filePaths[0]
@@ -152,24 +154,39 @@ export async function chooseVault(need: VaultNeed & { ask: true }): Promise<stri
       return null
     }
     if (action === 'choose') {
-      const picked = await pickFolder(null, { title: 'Choose the folder Lanes works in', buttonLabel: 'Use This Folder' })
+      const picked = await pickFolder(null, {
+        title: t('Choose the folder Lanes works in'),
+        buttonLabel: t('Use This Folder')
+      })
       if (!picked) continue
       await saveVault(picked)
       return picked
     }
-    const where = await pickFolder(null, {
-      title: 'Where should the sample go?',
-      message: 'A folder called “Lanes Sample” is made inside the one you choose.',
-      buttonLabel: 'Put It Here'
-    })
-    if (!where) continue
-    try {
-      const copy = await copySample(where)
-      await saveVault(copy, SAMPLE_SETUP)
-      return copy
-    } catch (err) {
-      dialog.showErrorBox('The sample could not be copied there', String(err))
-    }
+    const copy = await takeSample(null)
+    if (copy) return copy
+  }
+}
+
+/**
+ * The sample, as the first launch offers it: where to put it, from the
+ * system's picker; a copy made there; and the folder, with the sample's setup,
+ * in the state file. Null when the picker is cancelled or the copy fails —
+ * which is said, in a dialog of its own.
+ */
+export async function takeSample(parent: BrowserWindow | null): Promise<string | null> {
+  const where = await pickFolder(parent, {
+    title: t('Where should the sample go?'),
+    message: t('A folder called “Lanes Sample” is made inside the one you choose.'),
+    buttonLabel: t('Put It Here')
+  })
+  if (!where) return null
+  try {
+    const copy = await copySample(where)
+    await saveVault(copy, SAMPLE_SETUP)
+    return copy
+  } catch (err) {
+    dialog.showErrorBox(t('The sample could not be copied there'), String(err))
+    return null
   }
 }
 
@@ -177,14 +194,22 @@ export async function chooseVault(need: VaultNeed & { ask: true }): Promise<stri
  * At launch, before the window: the folder this run works in, asked for if it
  * has to be. False when the person chose Quit — launch goes no further.
  */
-export async function ensureVault(): Promise<boolean> {
+export async function ensureVault(firstRun?: () => Promise<string | null>): Promise<boolean> {
   const need = vaultNeed(readVaultSync(), devEnv('LANES_VAULT'), isFolder)
-  if (!need.ask) {
+  // A first run — no folder at all — is the setup window's (setup.ts), when
+  // there is one to open; in development LANES_SETUP opens it over the
+  // folder a driven check names. A folder that is gone is only asked for
+  // again, here: everything else about the person is set up already.
+  const setup = firstRun && ((need.ask && need.reason === 'none') || devEnv('LANES_SETUP'))
+  if (!need.ask && !setup) {
     setVault(need.vault)
     return true
   }
-  const chosen = await chooseVault(need)
-  if (chosen === null) return false
+  const chosen = setup ? await firstRun() : await chooseVault(need as VaultNeed & { ask: true })
+  if (chosen === null) {
+    if (setup) app.quit()
+    return false
+  }
   setVault(chosen)
   return true
 }
@@ -205,8 +230,8 @@ export async function changeVault(
 ): Promise<{ ok: boolean; reason?: string }> {
   if (devEnv('LANES_VAULT')) return { ok: false, reason: 'LANES_VAULT' }
   const picked = await pickFolder(parent, {
-    title: 'Choose the folder Lanes works in',
-    buttonLabel: 'Use This Folder',
+    title: t('Choose the folder Lanes works in'),
+    buttonLabel: t('Use This Folder'),
     defaultPath: VAULT || undefined
   })
   if (!picked) return { ok: false, reason: 'cancelled' }

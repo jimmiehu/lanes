@@ -8,6 +8,8 @@ import {
   SearchPill,
   SessionClock,
   SplitGlyph,
+  HomeGlyph,
+  PagesGlyph,
   StatusBar,
   TopChip,
   Wordmark
@@ -15,28 +17,41 @@ import {
 import ContextMenu, { type CtxTarget } from './components/ContextMenu'
 import EmptyPane, { type EmptyRow, type EmptySurface } from './components/EmptyPane'
 import MoveNote from './components/MoveNote'
+import NotePeek from './components/NotePeek'
 import NewMenu from './components/NewMenu'
 import Palette, { type OpenMark, type PalKind } from './components/Palette'
 import PathMenu, { type PathTarget } from './components/PathMenu'
 import FileMenu, { type FileTarget } from './components/FileMenu'
 import Pane from './components/Pane'
+import GraphGlyph from './components/GraphGlyph'
+import PagesBar, { PagesStrip, type BarPage, type PageShot } from './components/PagesBar'
+import { graphViewIn, sameGraph, type VaultGraph } from '@shared/graph'
+import { shapeOf } from '@shared/graphShape'
 import { RailMemo, RailShell, type RailRow } from './components/Rail'
 import type { Fact, LinkRow } from './components/PaneHeader'
 import SplitSeam from './components/SplitSeam'
-import { FileMenuContext, VaultNamesContext, WikiMenuContext } from './components/Runs'
+import { ArtifactOpenContext, FileMenuContext, VaultNamesContext, WikiMenuContext, type MenuEvent } from './components/Runs'
+import { filePathOf, shortestTarget, wikiLink } from './lib/noteLink'
 import Settings from './components/Settings'
 import SettingsPanel from './components/SettingsPanel'
+import { StatusLine } from './components/ReadAloud'
+import { configureReader, readOrToggle, setRate, stopReading, type ReadTarget } from './lib/reader'
+import { installReaderMarks } from './lib/readerMarks'
+import { speedOf } from '@shared/speech'
 import { tokens } from '@shared/contextWindow'
 import { familyOf, familyRoot } from '@shared/pathways'
 import { signInFaultIn } from '@shared/signin'
 import { limitIn } from '@shared/limit'
-import type { UpdateState } from '@shared/update'
+import type { UpdateLanded, UpdateState } from '@shared/update'
+import UpdateStatus from './components/UpdateStatus'
 import { mergeUsage } from '@shared/usage'
+import { k, langOf, locale, setLang, t, tn, type Lang } from '@shared/i18n'
 import { findComments, reviewPrompt } from '@shared/comments'
 import { startOptions } from '@shared/options'
+import type { Elsewhere, Phone } from '@shared/elsewhere'
 import { runOf } from '@shared/prompts'
 import { firstWords, UNTITLED } from '@shared/noteTitle'
-import { age, ago, folderLabel, isReadOnly, laneOfPath } from './lib/format'
+import { age, ago, folderLabel, isReadOnly, laneOfPath, sizeLabel } from './lib/format'
 import { laneLabel } from '@shared/lanes'
 import { paneWidth } from './lib/layout'
 import { applyHighlight, applyTheme, cycleTheme, onSystemThemeChange, stepText } from './lib/theme'
@@ -60,13 +75,27 @@ import {
   togglePin,
   tabUid,
   pushHistory,
+  GRAPH_ID,
   type PaneState,
   type TabKind,
   type TabState
 } from './state/pane'
+import type { ActsSummary, AnchorState, ArtifactComment, ArtifactComments, CommentOp, WindowKey } from '@shared/artifacts'
+import {
+  fullWith,
+  isArtifactPath,
+  movePageStar,
+  quoteLine,
+  reviewArtifactPrompt,
+  STARRED_KEYS,
+  starredPagesOf,
+  windowKeyEvent
+} from '@shared/artifacts'
 import type {
   NoteLinks,
   AppState,
+  ArtifactEntry,
+  ArtifactInfo,
   ContextUsage,
   EffortId,
   ForkFailure,
@@ -80,6 +109,7 @@ import type {
   NoteHit,
   TaskHit,
   CommentHit,
+  Quote,
   SavedTab,
   SavedPrompt,
   PermissionRequest,
@@ -175,7 +205,7 @@ function step(e: StreamEvent) {
  */
 function openingLabel(text: string, images?: { name: string }[]): string {
   const line = text.split('\n').find((l) => l.trim())?.trim()
-  if (!line) return images?.length ? (images[0].name || 'Image') : 'New thread'
+  if (!line) return images?.length ? (images[0].name || t('Image')) : t('New thread')
   // Long enough to tell two chats apart, short enough for a tab to show it.
   const cut = line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line
   return cut
@@ -203,6 +233,11 @@ const saidBy = (m: Message): string =>
 const nameOfPath = (path: string): string =>
   (path.split('/').pop() ?? path).replace(/\.md$/, '')
 
+/** The tools whose landing may have changed a file an artifact is drawn from. */
+const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'])
+/** Home never asked for, for every artifact tab but home's: one value, so its pane's effect is not run again. */
+const NO_HOME_ASKED = { n: 0, pressed: false }
+
 /** A stable empty array, so the memo below does not re-run every render. */
 const EMPTY_MARKS: string[] = []
 /** No lanes, as one array: a state that has none yet is not a new answer every render. */
@@ -223,16 +258,33 @@ function newNoteHome(s: AppState | null | undefined): string {
  * main declined, and the reader was left to conclude the action was broken.
  * Each of these is a real state with a way out of it.
  */
+/** Each appearance, as a word in the top bar's title. */
+const THEME_WORDS: Record<string, string> = { light: k('light'), dark: k('dark'), auto: k('auto') }
+
 const FORK_REFUSED: Record<ForkFailure, string> = {
-  racing: 'The transcript is still catching up — try that again in a moment.',
-  'nothing-answered': 'Nothing was answered before here, so there is no conversation to carry over.',
-  moved: 'This thread has moved on since it was drawn — reopen it and try again.',
-  unreadable: 'That transcript could not be copied.'
+  racing: k('The transcript is still catching up — try that again in a moment.'),
+  'nothing-answered': k('Nothing was answered before here, so there is no conversation to carry over.'),
+  moved: k('This thread has moved on since it was drawn — reopen it and try again.'),
+  unreadable: k('That transcript could not be copied.')
 }
 
 export default function App(): React.JSX.Element {
   const [models, setModels] = useState<ModelDef[]>([])
   const [state, setState] = useState<AppState | null>(null)
+  /** The Mac's language, as main read it: what the `system` setting comes to. */
+  const [systemLang, setSystemLang] = useState<Lang>('en')
+  /**
+   * The language every word in the window is asked in (src/shared/i18n.ts),
+   * set here, before any of them is: the whole window draws again when the
+   * setting changes, so a change is seen at once, with nothing to relaunch.
+   */
+  const language = langOf(state?.language, systemLang)
+  setLang(language)
+  // The page says which language it is in: spelling, hyphenation and a screen
+  // reader's voice follow it.
+  useEffect(() => {
+    document.documentElement.lang = language
+  }, [language])
   /**
    * The person's lanes, read from state wherever they are asked for — so a lane
    * made, renamed or taken away shows at once, without a relaunch. None is an
@@ -253,6 +305,39 @@ export default function App(): React.JSX.Element {
     [models, state?.customModels]
   )
   const [threads, setThreads] = useState<ThreadSummary[]>([])
+  /**
+   * The threads another process is running right now — the Claude app, for a
+   * session on the phone, most often — as main last found them. The rail
+   * rings their dots; a pane showing one follows it and does not send into it.
+   */
+  const [elsewhere, setElsewhere] = useState<Elsewhere[]>([])
+  const awayMap = useMemo(() => new Map(elsewhere.map((e) => [e.id, e])), [elsewhere])
+  const awayRef = useRef(awayMap)
+  awayRef.current = awayMap
+  /** Sends turned away from a thread running elsewhere, by thread: each flashes its note once. */
+  const [awayNudge, setAwayNudge] = useState<Record<string, number>>({})
+  const nudgeAway = useCallback(
+    (id: string) => setAwayNudge((prev) => ({ ...prev, [id]: (prev[id] ?? 0) + 1 })),
+    []
+  )
+  /**
+   * The threads of Lanes' own that are open to the phone (Continue on phone),
+   * by id, as main last said: on, on the way, or refused. Their dots ring in
+   * the rail like a thread running elsewhere, but nothing is held back — the
+   * phone and Lanes write into the one process.
+   */
+  const [phones, setPhones] = useState<Record<string, Phone>>({})
+  /** The rail's rings: threads running elsewhere, and threads on the phone through Lanes. */
+  const liveMap = useMemo(() => {
+    const m = new Map<string, Elsewhere & { phone?: boolean }>(awayMap)
+    for (const ph of Object.values(phones)) {
+      if (ph.state === 'failed') continue
+      m.set(ph.id, { id: ph.id, busy: ph.busy, phone: true })
+    }
+    return m
+  }, [awayMap, phones])
+  /** Where each thread has been and who last wrote it, for the note over its composer. */
+  const threadById = useMemo(() => new Map(threads.map((x) => [x.id, x])), [threads])
   /** The list the app shows: transcript titles, with our own names over them. */
   const named = useMemo(() => {
     const over = state?.titleOverrides
@@ -288,6 +373,8 @@ export default function App(): React.JSX.Element {
   const [moreSettings, setMoreSettings] = useState(false)
   /** `newTab` is set when the palette was opened from a strip's `+`. */
   const [palette, setPalette] = useState<{ newTab: boolean; kind?: PalKind } | null>(null)
+  /** A note a page's link shows over the page before it is opened (NotePeek). */
+  const [peek, setPeek] = useState<string | null>(null)
   const [ctx, setCtx] = useState<CtxTarget | null>(null)
   /** The path a seam label was right-clicked on. */
   const [pathCtx, setPathCtx] = useState<PathTarget | null>(null)
@@ -298,6 +385,8 @@ export default function App(): React.JSX.Element {
    * on the note, so one control answers the button and the shortcut both.
    */
   const [newMenu, setNewMenu] = useState(false)
+  /** The Pages bar, out from the right edge (⌥6, or the Pages chip): see PagesBar.tsx. */
+  const [pagesBar, setPagesBar] = useState(false)
   /**
    * The note made a moment ago. It opens in EDIT rather than READING, and stops
    * being new as soon as anything else is opened — a note is new once, and
@@ -399,6 +488,57 @@ export default function App(): React.JSX.Element {
   const [dropPane, setDropPane] = useState<PaneIndex | null>(null)
   /** Note bodies behind open note tabs, by vault path. */
   const [noteCache, setNoteCache] = useState<Record<string, Note>>({})
+  /** What main read of each open artifact — its title and when it was written — by vault path. */
+  const [artifactCache, setArtifactCache] = useState<Record<string, ArtifactInfo>>({})
+  const artifactCacheRef = useRef(artifactCache)
+  artifactCacheRef.current = artifactCache
+  /**
+   * The vault as a graph, for the graph tab: read when one is open, and again
+   * whenever the notes or the threads move — so a note Claude writes, and the
+   * links in it, are in the graph a moment after the sweep has seen them.
+   */
+  const [vaultGraph, setVaultGraph] = useState<VaultGraph | null>(null)
+  /** The note the graph was asked to centre on — the one in front when it opened — counted so the same note can be asked twice. */
+  const [graphAim, setGraphAim] = useState<{ path: string; n: number } | null>(null)
+  /** Every artifact in the vault, for ⌘K: listed at launch, pushed with the sweep. */
+  const [allArtifacts, setAllArtifacts] = useState<ArtifactEntry[]>([])
+  /** Each open artifact's comments, as main keeps them, by its path. */
+  const [artifactNotes, setArtifactNotes] = useState<Record<string, ArtifactComments>>({})
+  const artifactNotesRef = useRef(artifactNotes)
+  artifactNotesRef.current = artifactNotes
+  /** Where the agent found each of them on the page's last load, by path and then id. */
+  const [artifactAnchors, setArtifactAnchors] = useState<Record<string, Record<string, AnchorState>>>({})
+  /** How each artifact's acts stood when its page last heard, by path: for its details. */
+  const [artifactActs, setArtifactActs] = useState<Record<string, ActsSummary>>({})
+  /** How much each artifact's page keeps, by path: none, a size, or that its file does not read. */
+  const [artifactKept, setArtifactKept] = useState<Record<string, { bytes: number } | 'unreadable' | null>>({})
+  /**
+   * Counted up each time home is asked for with home in front: its page goes
+   * back to its overview. `pressed`: by the window's own chip or ⌥4, not by a
+   * ⌥4 a page passed on, which the page could say with no key at all.
+   */
+  const [homeAsked, setHomeAsked] = useState<{ path: string; n: number; pressed: boolean } | null>(null)
+  /** Counted up, by path, each time a person reset what that page keeps: its pane loads it again. */
+  const [artifactResets, setArtifactResets] = useState<Record<string, number>>({})
+  /** Counted up, by path, by ⌘R with that page in front: its pane loads it again, as ↻ does. */
+  const [artifactReloads, setArtifactReloads] = useState<Record<string, number>>({})
+  /**
+   * THE WHOLE WINDOW (⌥3): the right pane given everything — the rail, the
+   * other pane and the status line put away, its tab row kept and the head of
+   * a page in it folded. Nothing of the window's own is changed to do it: the
+   * rail, the split and which pane has the focus are as they were underneath,
+   * and are simply not drawn, so giving the window back is this going false.
+   * In memory only: a relaunch opens the window as it was.
+   */
+  const [stage, setStage] = useState(false)
+  /** A comment asked for from the details list, to be brought into view on its page. */
+  const [artifactReveal, setArtifactReveal] = useState<{ path: string; id: string; n: number } | null>(null)
+  /**
+   * Counted up whenever an artifact on screen may have changed under it — a
+   * tool row that wrote something landed, or a turn ended — so its pane asks
+   * the file now rather than at its next tick.
+   */
+  const [artifactPoke, setArtifactPoke] = useState(0)
   /** Read by the undo, which needs what the note says NOW, not last render. */
   const noteCacheRef = useRef<Record<string, Note>>({})
   noteCacheRef.current = noteCache
@@ -997,12 +1137,20 @@ export default function App(): React.JSX.Element {
         return {
           ...blank,
           kind: 'chat',
-          title: named ?? snapshot?.title ?? 'New thread',
+          title: named ?? snapshot?.title ?? t('New thread'),
           started: snapshot?.started ?? Date.now(),
           messages: snapshot?.messages ?? [],
           seams: snapshot?.seams ?? [],
           context: snapshot?.context ?? null
         }
+      }
+      if (kind === 'graph') return { ...blank, kind: 'graph', title: t('Graph'), started: Date.now() }
+      if (kind === 'artifact') {
+        const [a, notes] = await Promise.all([window.lanes.artifactInfo(id), window.lanes.artifactComments(id)])
+        if (!a) return null
+        setArtifactCache((prev) => ({ ...prev, [id]: a }))
+        if (notes) setArtifactNotes((prev) => ({ ...prev, [id]: notes }))
+        return { ...blank, kind: 'artifact', title: a.title, started: a.created }
       }
       const n = await window.lanes.note(id)
       if (!n) return null
@@ -1061,9 +1209,13 @@ export default function App(): React.JSX.Element {
       _advisory: PaneIndex,
       kind: TabKind,
       id: string,
-      opts?: { newTab?: boolean; from?: AppState; fresh?: boolean }
+      /** `evenGone`: an artifact that is not in the vault still gets its tab, which says so. */
+      opts?: { newTab?: boolean; from?: AppState; fresh?: boolean; evenGone?: boolean }
     ) => {
       const target = paneFor(kind)
+      // A thread needs the thread pane: the whole window, if the right pane
+      // had it, is given back for it.
+      if (target === 0) setStage(false)
       /*
        * A thread is LISTED under its root and READ on the path you were last
        * on, and almost every list hands over the root: the palette, the empty
@@ -1097,7 +1249,9 @@ export default function App(): React.JSX.Element {
         tellSeams()
         }
       }
-      const content = await tabContent(kind, at)
+      const content =
+        (await tabContent(kind, at)) ??
+        (kind === 'artifact' && opts?.evenGone ? { id: at, kind, title: at.slice(at.lastIndexOf('/') + 1), started: Date.now() } : null)
       if (!content) return
       // A note made a moment ago is marked fresh HERE, in the same batch as the
       // tab that shows it — marking it before the read cost a whole render of
@@ -1107,9 +1261,9 @@ export default function App(): React.JSX.Element {
       // be written in: it opens in WRITE with the caret ready.
       if (kind === 'note' && opts?.fresh) setWriting(at, true)
       setFreshChat((cur) => (kind === 'chat' && at === cur?.id ? cur : null))
-      // A note has nowhere to go in a single pane, so opening one opens the
-      // split. Idempotent, and cheaper than reading the current value.
-      if (kind === 'note') setSplit(true)
+      // A note, or an artifact, has nowhere to go in a single pane, so opening
+      // one opens the split. Idempotent, and cheaper than reading the value.
+      if (target === 1) setSplit(true)
       setFocus(target)
 
       const { pane, closed } = placeTab(
@@ -1218,7 +1372,7 @@ export default function App(): React.JSX.Element {
     const title =
       h1 ||
       (UNTITLED.test(path)
-        ? firstWords(body) || 'Untitled'
+        ? firstWords(body) || t('Untitled')
         : (path.split('/').pop() ?? path).replace(/\.md$/, '').replace(/[-_]/g, ' '))
     setNoteCache((prev) => (prev[path] ? { ...prev, [path]: { ...prev[path], body, title } } : prev))
     if (was && was.title !== title) {
@@ -1358,7 +1512,7 @@ export default function App(): React.JSX.Element {
         markConflict(at)
       } else {
         again({ body: held.body, since: Date.now(), timer: setTimeout(() => void flushSave(at), 2000) })
-        setSaveTrouble((was) => ({ ...was, [at]: 'not saved yet — trying again' }))
+        setSaveTrouble((was) => ({ ...was, [at]: t('not saved yet — trying again') }))
       }
       dirtyRef.current = saves.current.size > 0
     }
@@ -1446,7 +1600,7 @@ export default function App(): React.JSX.Element {
   const createNote = useCallback(
     async (name: string, into: string): Promise<string | null> => {
       const res = await window.lanes.noteCreate(name, into)
-      if (!res.ok || !res.path) return res.reason ?? 'could not create it'
+      if (!res.ok || !res.path) return res.reason ?? t('could not create it')
       freshPath(res.path)
       // A blank tab is a question — "which note?" — so a note made from one is
       // its answer and takes its place, rather than leaving the question open
@@ -1674,7 +1828,7 @@ export default function App(): React.JSX.Element {
       path: string,
       move: () => Promise<{ ok: boolean; path?: string; reason?: string; relinked?: number; relinkedPaths?: string[]; edited?: number }>
     ): Promise<{ ok: boolean; path?: string; reason?: string; relinked?: number; relinkedPaths?: string[]; edited?: number }> => {
-      const busy = { ok: false, reason: 'this note changed on disk — choose which version stands first' }
+      const busy = { ok: false, reason: t('this note changed on disk — choose which version stands first') }
       if (conflictRef.current.has(path)) return busy
       await settleNote(path)
       if (conflictRef.current.has(path)) return busy
@@ -1765,16 +1919,23 @@ export default function App(): React.JSX.Element {
    * things you are holding open, not for the shape of any one of them.
    */
   const branchFrom = useCallback(
-    async (i: PaneIndex, atMessage: number, mode: 'fork' | 'edit' | 'again') => {
+    async (
+      i: PaneIndex,
+      atMessage: number,
+      mode: 'fork' | 'edit' | 'again',
+      /** The thread as just read from disk, when it can have moved since the pane last drew it. */
+      fresher?: Message[]
+    ) => {
       const pane = panesRef.current[i]
       const ti = pane.active
       const from = pane.tabs[ti]
       if (!from || from.kind !== 'chat') return
+      const list = fresher ?? from.messages
       // What this side believes sits there, so main can refuse an index that
       // has come to mean a different turn than the one under the click.
-      const m = from.messages[atMessage]
+      const m = list[atMessage]
       const expect = m
-        ? { role: m.role, preview: m.text.slice(0, 60), total: from.messages.length }
+        ? { role: m.role, preview: m.text.slice(0, 60), total: list.length }
         : undefined
       // A fork keeps the answer it was taken under. An edit drops the question,
       // which is what leaves it unasked so it can be put differently — and a
@@ -1782,7 +1943,7 @@ export default function App(): React.JSX.Element {
       // difference between those two is only what happens to the words next.
       const res = await window.lanes.fork(from.id, atMessage, mode === 'fork', expect)
       if (!res.ok) {
-        patchTab(i, { error: FORK_REFUSED[res.reason] })
+        patchTab(i, { error: t(FORK_REFUSED[res.reason]) })
         return
       }
       const id = res.at.id
@@ -2124,7 +2285,7 @@ export default function App(): React.JSX.Element {
    * event is long since handled by the time the path comes back.
    */
   const wikiCtx = useCallback(
-    (e: React.MouseEvent, target: string) => {
+    (e: MenuEvent, target: string) => {
       e.preventDefault()
       e.stopPropagation()
       const { clientX, clientY } = e
@@ -2142,22 +2303,48 @@ export default function App(): React.JSX.Element {
    * Found before the menu opens, as a wikilink's note is, so the menu can say
    * where — or that it is nowhere.
    */
-  const fileMenu = useCallback((e: React.MouseEvent, text: string, note: string) => {
+  const fileMenu = useCallback((e: MenuEvent, text: string, note: string, link = false) => {
     e.preventDefault()
     e.stopPropagation()
     const { clientX, clientY } = e
-    void window.lanes.locate(text, note).then(({ found, more }) => {
+    void window.lanes.locate(text, note, link).then(({ found, more }) => {
       const host = document.querySelector('[data-ws]')
       const r = host?.getBoundingClientRect()
       const w = r?.width ?? 1200
       const h = r?.height ?? 800
-      // Its height, near enough: a head, then a folder and two rows a place.
-      const tall = 40 + Math.max(1, found.length) * 82 + (more ? 22 : 0)
+      // Its height, near enough: a head, then a folder and three rows a place.
+      const tall = 40 + Math.max(1, found.length) * 109 + (more ? 22 : 0)
       const x = Math.min(clientX - (r?.left ?? 0), Math.max(6, w - 262))
       const y = Math.min(clientY - (r?.top ?? 0), Math.max(6, h - tall))
       setFileCtx({ text, found, more, x: Math.max(6, x), y: Math.max(6, y) })
     })
   }, [])
+
+  /**
+   * A note handed on from a right-click — a rail row, a tab, a link to it, the
+   * graph: its file, whole, for anywhere a path goes, or the `[[link]]` the
+   * editor's `[[` would write for it. Answers whether it reached the clipboard.
+   * See `lib/noteLink`.
+   */
+  const copyNote = useCallback(
+    async (path: string, as: 'path' | 'link'): Promise<boolean> => {
+      try {
+        // The title as main reads it now: the index's is from the last sweep,
+        // and a heading changed since would put the old one after the bar.
+        const title = async (): Promise<string> =>
+          (await window.lanes.note(path).catch(() => null))?.title || noteTitles.current.get(path) || nameOfPath(path)
+        const text =
+          as === 'path'
+            ? filePathOf(vault, path)
+            : wikiLink(await shortestTarget(path, (target) => window.lanes.resolveLink(target)), await title())
+        await navigator.clipboard.writeText(text)
+        return true
+      } catch {
+        return false
+      }
+    },
+    [vault]
+  )
 
   /**
    * "Open in a tab of its own". The pane is no longer the caller's to pick —
@@ -2237,12 +2424,100 @@ export default function App(): React.JSX.Element {
   // of the page's own link handlers: opened as the same link would be, written
   // as an address, in a tab of its own. See main's open.ts.
   useEffect(() => window.lanes.onOpenNote((path) => void followWiki(path, undefined, true, true)), [followWiki])
+  // A page's own link to a note: shown first, over the page, which stays (NotePeek).
+  useEffect(() => window.lanes.onPeekNote((path) => setPeek(path)), [])
+  // And a `file:` link to an artifact, which main has said is one: on the
+  // right, in a tab of its own, the thread it was followed from left where it
+  // was. See main's open.ts.
+  useEffect(() => window.lanes.onOpenArtifact((path) => void openIn(1, 'artifact', path, { newTab: true })), [openIn])
+
+  /**
+   * An artifact's page said what it is called. The head and every tab showing
+   * it follow — its `<title>` as the page has it now, which a script may have
+   * set after the file was read.
+   */
+  const artifactTitled = useCallback((path: string, title: string) => {
+    setArtifactCache((prev) => (prev[path] && prev[path].title !== title ? { ...prev, [path]: { ...prev[path], title } } : prev))
+    setPanes((prev) => {
+      let any = false
+      const next = prev.map((pane) => {
+        let hit = false
+        const tabs = pane.tabs.map((t) => {
+          if (t.kind !== 'artifact' || t.id !== path || t.title === title) return t
+          hit = true
+          any = true
+          return { ...t, title }
+        })
+        return hit ? { ...pane, tabs } : pane
+      }) as [PaneState, PaneState]
+      return any ? next : prev
+    })
+  }, [])
+
+  /**
+   * A link to an artifact, or the tool row that wrote one, followed: the path
+   * as written — the vault's own spelling, or absolute inside it — asked of
+   * main, and opened on the right in a tab of its own. False, and nothing
+   * opened, for anything main would not serve as an artifact.
+   */
+  const openArtifactLink = useCallback(
+    async (written: string): Promise<boolean> => {
+      let rel = written.trim().replace(/^\.\//, '')
+      if (rel.startsWith('/')) {
+        const root = vault.endsWith('/') ? vault : `${vault}/`
+        if (!vault || !rel.startsWith(root)) return false
+        rel = rel.slice(root.length)
+      }
+      const a = await window.lanes.artifactInfo(rel)
+      if (!a) return false
+      await openIn(1, 'artifact', a.path, { newTab: true })
+      return true
+    },
+    [openIn, vault]
+  )
+
+  /**
+   * One change to an artifact's comments, made by main; what main says they
+   * are after it is what the window shows. A refusal of one op — a comment
+   * resolved elsewhere — leaves the list as it was; a file that could not be
+   * read is said, and nothing more is shown.
+   */
+  const artifactComment = useCallback(async (path: string, op: CommentOp): Promise<ArtifactComments> => {
+    const r = await window.lanes.artifactComment(path, op)
+    if (r.ok || r.reason === 'unreadable') setArtifactNotes((prev) => ({ ...prev, [path]: r }))
+    return r
+  }, [])
+
+  /** An artifact's file changed: what its head says of it, read again. */
+  const artifactReread = useCallback((path: string) => {
+    void window.lanes.artifactInfo(path).then((a) => {
+      if (a) setArtifactCache((prev) => ({ ...prev, [path]: { ...a, title: prev[path]?.title ?? a.title } }))
+    })
+  }, [])
 
   /* ---------- bootstrap ---------- */
+
+  /** The bootstrap has placed every tab it restores. */
+  const [booted, setBooted] = useState(false)
 
   useEffect(() => {
     void (async () => {
       const boot = await window.lanes.bootstrap()
+      // The language first: what is made below — a restored tab's title — is
+      // made in it, before the render that would set it.
+      setLang(langOf(boot.state.language, boot.systemLang))
+      // The blank thread the window opened on was named before the language
+      // was known: named again in it.
+      setPanes((prev) => {
+        const named = (p: PaneState): PaneState => ({
+          ...p,
+          tabs: p.tabs.map((x) =>
+            x.kind === 'chat' && x.fresh && x.provisional && !x.messages.length ? { ...x, title: t('New thread') } : x
+          )
+        })
+        return [named(prev[0]), named(prev[1])]
+      })
+      setSystemLang(boot.systemLang)
       setModels(boot.models)
       setVault(boot.vault ?? '')
       setState(boot.state)
@@ -2291,7 +2566,7 @@ export default function App(): React.JSX.Element {
        */
       for (const [promptId, run] of Object.entries(boot.state.runs ?? {})) {
         if (run.shown || !alive.has(run.sessionId)) continue
-        placeRun(promptId, run, boot.state.titleOverrides[run.sessionId] ?? 'Scheduled run', false)
+        placeRun(promptId, run, boot.state.titleOverrides[run.sessionId] ?? t('Scheduled run'), false)
       }
       // And one that started while this was booting: live, so its stream fills it.
       for (const n of earlyRuns.current.splice(0)) {
@@ -2308,6 +2583,8 @@ export default function App(): React.JSX.Element {
         )
         placeRun(n.promptId, n.run, n.title, true)
       }
+      // Tabs are where they will stay: what a first setup left to open can go in.
+      setBooted(true)
 
       // After the chat is up: building the note index reads the vault, and the
       // browser is not what anyone is looking at on the first frame.
@@ -2315,6 +2592,7 @@ export default function App(): React.JSX.Element {
         setAllNotes(n)
         setNotesLoading(false)
       })
+      void window.lanes.artifactsList().then(setAllArtifacts)
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -2322,6 +2600,7 @@ export default function App(): React.JSX.Element {
   // The vault is not only ours to change: a turn writes notes, and so does
   // anything else with the folder open. Main pushes when it notices.
   useEffect(() => window.lanes.onNotes(setAllNotes), [])
+  useEffect(() => window.lanes.onArtifacts(setAllArtifacts), [])
   // Counted from the same index the note list comes from, so it refreshes on
   // the same signal and cannot say a number the palette's Tasks filter won't.
   useEffect(() => {
@@ -2336,12 +2615,17 @@ export default function App(): React.JSX.Element {
    */
   const [sweptAt, setSweptAt] = useState(() => Date.now())
   useEffect(() => window.lanes.onSwept(setSweptAt), [])
-  // An update build/follow.sh has ready: said at the rail's foot (UpdateLine).
+  // An update build/follow.sh has ready, and what the last quit with one did:
+  // both said in the status bar (UpdateStatus).
   const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [updateLanded, setUpdateLanded] = useState<UpdateLanded | null>(null)
   useEffect(() => {
     void window.lanes.update().then(setUpdate)
+    void window.lanes.updateLanded().then(setUpdateLanded)
     return window.lanes.onUpdate(setUpdate)
   }, [])
+  const restartUpdate = useCallback(() => void window.lanes.updateRestart().then(setUpdate), [])
+  const cancelUpdate = useCallback(() => void window.lanes.updateCancel().then(setUpdate), [])
 
   useEffect(() => {
     if (state) applyTheme(state.theme, state.textScale, state.measure)
@@ -2400,6 +2684,85 @@ export default function App(): React.JSX.Element {
       }),
     []
   )
+
+  // Which threads are running elsewhere: asked once, then told of each change.
+  useEffect(() => {
+    void window.lanes.elsewhere().then((list) => {
+      if (Array.isArray(list)) setElsewhere(list)
+    })
+    return window.lanes.onElsewhere((list) => setElsewhere(Array.isArray(list) ? list : []))
+  }, [])
+  // And which are on the phone through Lanes: asked once; `phone` events say the rest.
+  useEffect(() => {
+    void window.lanes.phones().then((list) => {
+      if (Array.isArray(list)) setPhones(Object.fromEntries(list.map((p) => [p.id, p])))
+    })
+  }, [])
+
+  /*
+   * FOLLOWING A THREAD THAT IS WRITTEN ELSEWHERE. A pane on a thread the
+   * Claude app is running — a session on the phone — reads it again whenever
+   * its transcript moves, so a turn taken on the phone shows up here while you
+   * watch. Every three seconds the transcript's size and time are asked (a
+   * stat, nothing more), and only a change re-reads it. Every fourth tick asks
+   * whether the other side still holds it, so the note over the composer goes
+   * soon after the session ends there; the one re-read after that brings in
+   * whatever it wrote last.
+   */
+  const followIds = useMemo(() => {
+    const ids = new Set<string>()
+    for (const pane of panes) {
+      const tab = activeTab(pane)
+      if (tab && tab.kind === 'chat' && !tab.fresh && !tab.pending && awayMap.has(tab.id)) ids.add(tab.id)
+      // On the phone through Lanes: its turns come down the thread's own
+      // process, but the question asked there is only in the transcript.
+      if (tab && tab.kind === 'chat' && !tab.fresh && phones[tab.id]?.state === 'on') ids.add(tab.id)
+    }
+    return [...ids].sort().join(' ')
+  }, [panes, awayMap, phones])
+  const rereadOpen = useCallback(
+    async (id: string) => {
+      const snap = await window.lanes.thread(id)
+      if (!snap) return
+      patchSession(id, (tab) =>
+        tab.kind !== 'chat' || tab.pending || tab.fresh
+          ? {}
+          : { messages: snap.messages, seams: snap.seams, context: snap.context }
+      )
+    },
+    [patchSession]
+  )
+  const followed = useRef(new Map<string, string | null>())
+  useEffect(() => {
+    const ids = followIds ? followIds.split(' ') : []
+    // A thread no longer followed — the other side let go of it — is read one
+    // last time, for what it wrote on the way out.
+    for (const id of [...followed.current.keys()]) {
+      if (ids.includes(id)) continue
+      followed.current.delete(id)
+      void rereadOpen(id)
+    }
+    if (!ids.length) return
+    let tick = 0
+    let alive = true
+    const look = async (): Promise<void> => {
+      tick += 1
+      for (const id of ids) {
+        const stamp = await window.lanes.threadStamp(id)
+        if (!alive) return
+        const had = followed.current.get(id)
+        followed.current.set(id, stamp)
+        if (had !== undefined && had !== stamp) void rereadOpen(id)
+      }
+      if (tick % 4 === 0) void window.lanes.elsewhere(true)
+    }
+    void look()
+    const timer = setInterval(() => void look(), 3000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [followIds, rereadOpen])
 
   /*
    * LANES CHANGED SOMEWHERE ELSE. This window's own changes reach its state
@@ -2545,9 +2908,41 @@ export default function App(): React.JSX.Element {
 
   /* ---------- the live stream, routed to every tab holding that session ---------- */
 
+  /** Tool calls already seen to land, so each one pokes an artifact once. */
+  const landed = useRef(new Set<string>())
   useEffect(() => {
     return window.lanes.onEvent((e: StreamEvent) => {
+      if (e.type === 'phone') {
+        const next = e.phone
+        setPhones((prev) => {
+          const { [e.sessionId]: _was, ...rest } = prev
+          return next ? { ...rest, [e.sessionId]: next } : rest
+        })
+        return
+      }
+      // A turn from the phone, over: the thread as the transcript has it.
+      if (e.type === 'reread') {
+        void rereadOpen(e.sessionId)
+        return
+      }
       const take = step(e)
+      /*
+       * AN ARTIFACT ON SCREEN IS ASKED AT ONCE when something may have written
+       * it: a tool that writes files has landed — the page, a stylesheet
+       * beside it, a script that rewrote either — or the turn has ended. Its
+       * own once-a-second poll would find out anyway; this is the second
+       * sooner, in the moment it is being watched for.
+       */
+      if (e.type === 'done' || e.type === 'exit') setArtifactPoke((n) => n + 1)
+      if (e.type === 'message' || e.type === 'patch') {
+        let wrote = false
+        for (const b of e.message.blocks) {
+          if (b.kind !== 'tool' || b.running || landed.current.has(b.id)) continue
+          landed.current.add(b.id)
+          if (WRITERS.has(b.name)) wrote = true
+        }
+        if (wrote) setArtifactPoke((n) => n + 1)
+      }
       // Whatever is on screen showing this session...
       patchSession(e.sessionId, take)
       // ...and the path you left, which is the same conversation with nobody
@@ -2621,7 +3016,7 @@ export default function App(): React.JSX.Element {
         if (!shown && !away.current.get(e.sessionId)?.ask) void window.lanes.close(e.sessionId)
       }
     })
-  }, [patchSession, nameThread, tellSeams, watching, patch])
+  }, [patchSession, nameThread, tellSeams, watching, patch, rereadOpen])
 
   /**
    * GOING BACK TO IT IS WHAT MARKS IT SEEN.
@@ -2721,10 +3116,22 @@ export default function App(): React.JSX.Element {
       // placeholder advertises — "Enter queues your next message" — and it used
       // to drop the message on the floor instead. The session queues it.
       // An image on its own is a message: "look at this" is most of why one
-      // gets attached, and the words for it are usually in the picture.
-      if (!text && !tab.images.length) return
+      // gets attached, and the words for it are usually in the picture. So is
+      // a page's draft: its words are the message, read in the chip.
+      if (!text && !tab.images.length && !tab.quote?.page) return
+      // Running somewhere else: the words stay where they are, and the note
+      // over the composer says why and offers a copy to write them in.
+      if (!tab.fresh && awayRef.current.has(tab.id)) {
+        nudgeAway(tab.id)
+        return
+      }
       const quote = tab.quote ?? undefined
       const images = tab.images.length ? tab.images : undefined
+      // A comment on an artifact goes with its page and its place; which
+      // comment it is stays here, to be marked sent once the message has gone.
+      const from = quote?.artifact
+      const wire: Quote | undefined =
+        quote && from ? { label: quote.label, text: quote.text, artifact: { path: from.path, selector: from.selector } } : quote
       patchTab(i, {
         composer: '',
         quote: null,
@@ -2734,12 +3141,67 @@ export default function App(): React.JSX.Element {
         // that opens the chat: every later one would rename it out from under
         // whatever it had settled on being called.
         ...(tab.provisional && !tab.messages.length
-          ? { title: openingLabel(text, images) }
+          ? { title: openingLabel(text || (quote?.page ? quote.label : ''), images) }
           : {})
       })
-      void window.lanes.send(optionsFor(tab.id, { fresh: tab.fresh }), text, quote, images)
+      void window.lanes.send(optionsFor(tab.id, { fresh: tab.fresh }), text, wire, images).then((id) => {
+        if (id === null) {
+          // Main found the thread running elsewhere after all — the window's
+          // picture was a sweep old. Nothing went: the words go back.
+          const pane = panesRef.current[i]
+          const ti = pane.tabs.findIndex((x) => x.kind === 'chat' && x.id === tab.id)
+          if (ti >= 0 && !pane.tabs[ti].composer)
+            patchTabAt(i, ti, { composer: tab.composer, quote: tab.quote, images: tab.images })
+          nudgeAway(tab.id)
+          return
+        }
+        if (from?.comment) void artifactComment(from.path, { kind: 'send', id: from.comment, thread: id })
+      })
     },
-    [patchTab, optionsFor]
+    [patchTab, patchTabAt, optionsFor, artifactComment, nudgeAway]
+  )
+
+  /**
+   * "Write in a copy", from the note over a thread running elsewhere: the
+   * thread as it is on disk now — the phone may have moved it on since the
+   * pane last drew — cut after its last message, as a path of its own. The
+   * draft goes with it.
+   */
+  const copyAway = useCallback(
+    async (i: PaneIndex) => {
+      const tab = activeTab(panesRef.current[i])
+      if (!tab || tab.kind !== 'chat') return
+      const snap = await window.lanes.thread(tab.id)
+      const list = snap?.messages ?? tab.messages
+      if (!list.length) return
+      await branchFrom(i, list.length - 1, 'fork', list)
+    },
+    [branchFrom]
+  )
+
+  /**
+   * CONTINUE ON PHONE, from the phone sign in a thread's head or its card:
+   * the thread's own process opened to the phone, or let go of it. What main
+   * answers is where it stands; the `phone` events that follow say the rest.
+   * Null to an `on` is a thread another process holds after all — the rail
+   * is told, and the note over the composer says so.
+   */
+  const togglePhone = useCallback(
+    (i: PaneIndex, on: boolean) => {
+      const tab = activeTab(panesRef.current[i])
+      if (!tab || tab.kind !== 'chat' || tab.fresh) return
+      const id = tab.id
+      if (!on) {
+        setPhones((prev) => {
+          const { [id]: _was, ...rest } = prev
+          return rest
+        })
+      }
+      void window.lanes.phone(optionsFor(id, { fresh: false }), on).then((ph) => {
+        if (on && ph) setPhones((prev) => ({ ...prev, [id]: ph }))
+      })
+    },
+    [optionsFor]
   )
 
   /**
@@ -2886,7 +3348,7 @@ export default function App(): React.JSX.Element {
       const fresh = emptyTab()
       if (noteId) {
         const title = noteTitles.current.get(noteId) ?? nameOfPath(noteId)
-        fresh.title = `New thread · ${title}`
+        fresh.title = t('New thread · {title}', { title })
         // The note goes in as a wikilink rather than a body: the CLI runs in
         // the vault and can open the path itself. It also puts the note in the
         // transcript, so the index reaches the same conclusion the attachment
@@ -2936,6 +3398,37 @@ export default function App(): React.JSX.Element {
   )
 
   /**
+   * AFTER A FIRST SETUP (main's setup.ts): the note it wrote to read first,
+   * on the right, and — when the interview skill was taken — a new thread
+   * holding `/get-to-know-me`, unsent. Asked once, when the window has its
+   * state; main forgets it as it answers, so a reload opens on nothing new.
+   */
+  const welcomed = useRef(false)
+  useEffect(() => {
+    if (!booted || welcomed.current) return
+    welcomed.current = true
+    void window.lanes.setupWelcome().then(async (w) => {
+      if (!w) return
+      // The note beside the threads, the way it says they stand: notes right.
+      const i = paneFor('chat')
+      if (w.open) await followWiki(w.open, i, false, true)
+      if (!w.interview) return
+      const seed = '/get-to-know-me'
+      // Into the blank thread a new window opens on, rather than a second one beside it.
+      const blank = activeTab(panesRef.current[i])
+      if (blank && blank.kind === 'chat' && blank.fresh && !blank.messages.length && !blank.composer) {
+        setPanes((prev) => {
+          const next = prev.slice() as [PaneState, PaneState]
+          next[i] = { ...next[i], tabs: next[i].tabs.map((x) => (x.key === blank.key ? { ...x, composer: seed } : x)) }
+          return next
+        })
+        setFocus(i)
+        setFreshChat((was) => ({ id: blank.id, n: (was?.n ?? 0) + 1 }))
+      } else newTabIn(0, undefined, seed)
+    })
+  }, [booted, followWiki, newTabIn])
+
+  /**
    * A SAVED PROMPT, RUN: a new thread in the thread pane, sent at once, made by
    * `runOf` — the one place that says what a run is — and named for the prompt
    * and the day. With `send` false it is the words in a new thread's composer,
@@ -2947,7 +3440,7 @@ export default function App(): React.JSX.Element {
    */
   const runSaved = useCallback(
     /** `about` is a note the thread is attached to, as the navigator's `+` attaches one. */
-    (prompt: SavedPrompt, send: boolean, about?: string) => {
+    (prompt: SavedPrompt, send: boolean, about?: string): string | undefined => {
       const base = stateRef.current
       if (!base) return
       const i = paneFor('chat')
@@ -2980,8 +3473,171 @@ export default function App(): React.JSX.Element {
       setState((prev) => (prev ? { ...prev, ...patched } : prev))
       void window.lanes.patchState(patched)
       void window.lanes.send(run.options, run.text)
+      return tab.id
     },
     [dropSessions, newTabIn]
+  )
+
+  /**
+   * AN ARTIFACT'S THREAD, IN FRONT — where a comment's *Send* and a page's
+   * draft both go. The thread attached to the artifact; else the one that last
+   * wrote it, by the touched-paths index; else a new one, attached to it and
+   * filed in its lane. It opens on the left, in a tab of its own, read. The
+   * pane it is in, or null with no state to go on.
+   */
+  const artifactThread = useCallback(
+    async (path: string): Promise<PaneIndex | null> => {
+      const base = stateRef.current
+      if (!base) return null
+      const i = paneFor('chat')
+      const title = artifactCacheRef.current[path]?.title ?? path.slice(path.lastIndexOf('/') + 1)
+      const open = new Set(panesRef.current.flatMap((pane) => pane.tabs.filter((t) => t.kind === 'chat').map((t) => t.id)))
+      const known = new Set(threads.map((t) => t.id))
+      const attached = Object.entries(base.attachments)
+        .filter(([id, p]) => p === path && (known.has(id) || open.has(id)))
+        .map(([id]) => id)
+      let target = attached[attached.length - 1] ?? null
+      if (!target) target = (await window.lanes.chatsOfNote(path, true))[0]?.id ?? null
+      if (target) {
+        await openIn(i, 'chat', target, { newTab: true })
+        // A tab restored at launch and not in front since is a title alone,
+        // and the read that fills it in once it is — which resets its composer
+        // and its chip — lands a moment after this. What goes in them waits
+        // for that read, or it is gone as it arrives.
+        for (let n = 0; n < 150; n += 1) {
+          const front = activeTab(panesRef.current[i])
+          if (front?.kind === 'chat' && sameThread(front.id, target) && front.hydrated) break
+          await new Promise((r) => setTimeout(r, 20))
+        }
+      } else {
+        const fresh = emptyTab()
+        fresh.title = t('New thread · {title}', { title })
+        const { pane, closed } = placeTab(panesRef.current[i], 'chat', fresh.id, true, () => fresh)
+        flushSync(() =>
+          setPanes((prev) => {
+            const next = prev.slice() as [PaneState, PaneState]
+            next[i] = pane
+            dropSessions(closed, next)
+            return next
+          })
+        )
+        const lane = laneOfPath(path, lanes)?.id
+        const patched: Partial<AppState> = {
+          attachments: { ...base.attachments, [fresh.id]: path },
+          ...(lane ? { laneOverrides: { ...base.laneOverrides, [fresh.id]: lane } } : {})
+        }
+        setState((prev) => (prev ? { ...prev, ...patched } : prev))
+        void window.lanes.patchState(patched)
+      }
+      return i
+    },
+    [threads, openIn, dropSessions, lanes, sameThread]
+  )
+
+  /**
+   * A COMMENT ON AN ARTIFACT, TO A THREAD — *Send* on its field, or ⇧↵ there.
+   *
+   * The artifact's thread (`artifactThread`), with the comment in its
+   * composer: what it is about as the chip — the page, and the place on it —
+   * and its words to send, under any draft already there. ⇧↵ sends it at
+   * once. Either way it is marked sent, with the thread and the time, when the
+   * message goes.
+   */
+  const sendComment = useCallback(
+    async (path: string, comment: ArtifactComment, now: boolean): Promise<void> => {
+      const title = artifactCacheRef.current[path]?.title ?? path.slice(path.lastIndexOf('/') + 1)
+      const quote: Quote = {
+        label: title,
+        text: quoteLine(comment.anchor, 600) || `<${comment.anchor.tag}>`,
+        artifact: { path, selector: comment.anchor.selector, comment: comment.id }
+      }
+      const i = await artifactThread(path)
+      if (i === null) return
+      flushSync(() =>
+        setPanes((prev) => {
+          const pane = prev[i]
+          const tab = pane.tabs[pane.active]
+          if (!tab || tab.kind !== 'chat') return prev
+          const next = prev.slice() as [PaneState, PaneState]
+          const tabs = pane.tabs.slice()
+          const draft = tab.composer.trim()
+          tabs[pane.active] = { ...tab, quote, composer: draft ? `${draft}\n\n${comment.text}` : comment.text }
+          next[i] = { ...pane, tabs }
+          return next
+        })
+      )
+      setFocus(i)
+      if (now) send(i)
+      else setFreshChat((was) => ({ id: activeTab(panesRef.current[i])?.id ?? '', n: (was?.n ?? 0) + 1 }))
+    },
+    [artifactThread, send]
+  )
+
+  /**
+   * WORDS A PAGE HANDED OVER, TO ITS THREAD — `draft`, which the pane takes
+   * only while the page has the focus, and once a second at most.
+   *
+   * The artifact's thread (`artifactThread`), with the page's words as its
+   * chip: FROM PAGE, the label the page gave them, the file, and every word,
+   * to be read before anything goes. They take the chip's place — a draft
+   * from the page before gives way to this one, and so does any quote — and
+   * leave what is typed in the composer as it was. Nothing is sent: ↵ there
+   * sends them, under whatever was typed.
+   *
+   * Only from the page the tab opened: a link inside it can take the frame to
+   * another artifact while the tab still names the first, and that page's
+   * words would be chipped under the first one's name. Main reads which page
+   * the frame shows (`artifactShown`); the window cannot.
+   */
+  const draftFromPage = useCallback(
+    async (path: string, label: string, text: string): Promise<void> => {
+      if (!(await window.lanes.artifactShown(path))) return
+      const title = artifactCacheRef.current[path]?.title ?? path.slice(path.lastIndexOf('/') + 1)
+      const quote: Quote = { label: label || title, text, page: { path } }
+      const i = await artifactThread(path)
+      if (i === null) return
+      flushSync(() =>
+        setPanes((prev) => {
+          const pane = prev[i]
+          const tab = pane.tabs[pane.active]
+          if (!tab || tab.kind !== 'chat') return prev
+          const next = prev.slice() as [PaneState, PaneState]
+          const tabs = pane.tabs.slice()
+          tabs[pane.active] = { ...tab, quote }
+          next[i] = { ...pane, tabs }
+          return next
+        })
+      )
+      setFocus(i)
+      setFreshChat((was) => ({ id: activeTab(panesRef.current[i])?.id ?? '', n: (was?.n ?? 0) + 1 }))
+    },
+    [artifactThread]
+  )
+
+  /**
+   * GO THROUGH AN ARTIFACT'S COMMENTS — the pass. A new thread, attached to the
+   * artifact and filed in its lane, named `Comments · <title> · <day>`, sent
+   * `reviewArtifactPrompt`: every open comment by its id. Each is marked sent
+   * to that thread. Claude's changes come back into the page the way any
+   * change to its file does.
+   */
+  const goThroughArtifact = useCallback(
+    async (path: string): Promise<void> => {
+      const notes = artifactNotesRef.current[path] ?? (await window.lanes.artifactComments(path))
+      if (!notes?.ok) return
+      const open = notes.comments.filter((c) => c.status === 'open')
+      if (!open.length) return
+      const title = artifactCacheRef.current[path]?.title ?? path.slice(path.lastIndexOf('/') + 1)
+      const lane = laneOfPath(path, lanes)?.id
+      const thread = runSaved(
+        { id: `comments:${path}`, name: t('Comments · {title}', { title }), text: reviewArtifactPrompt(path, title, open), ...(lane ? { lane } : {}) },
+        true,
+        path
+      )
+      if (!thread) return
+      for (const c of open) await artifactComment(path, { kind: 'send', id: c.id, thread })
+    },
+    [lanes, runSaved, artifactComment]
   )
   /**
    * GO THROUGH A NOTE'S COMMENTS — the pass.
@@ -3007,7 +3663,7 @@ export default function App(): React.JSX.Element {
       const title = read?.title ?? noteTitles.current.get(path) ?? nameOfPath(path)
       const lane = laneOfPath(path, lanes)?.id
       runSaved(
-        { id: `comments:${path}`, name: `Comments · ${title}`, text: reviewPrompt(path, body, comments), ...(lane ? { lane } : {}) },
+        { id: `comments:${path}`, name: t('Comments · {title}', { title }), text: reviewPrompt(path, body, comments), ...(lane ? { lane } : {}) },
         true,
         path
       )
@@ -3110,6 +3766,25 @@ export default function App(): React.JSX.Element {
       }),
     [placeRun]
   )
+  /*
+   * A thread the phone started into a lane (src/main/link.ts). Main has kept
+   * the lane already; it is merged in here so the next patch from this window,
+   * made from what the window holds, does not drop it.
+   */
+  useEffect(
+    () =>
+      window.lanes.onFiled(({ sessionId, lane }) =>
+        setState((prev) => (prev ? { ...prev, laneOverrides: { ...prev.laneOverrides, [sessionId]: lane } } : prev))
+      ),
+    []
+  )
+  useEffect(
+    () =>
+      window.lanes.onMarks((marks) => {
+        if (Array.isArray(marks)) setState((prev) => (prev ? { ...prev, marks } : prev))
+      }),
+    []
+  )
   useEffect(
     () =>
       window.lanes.onRuns(({ promptId, run }) =>
@@ -3146,6 +3821,47 @@ export default function App(): React.JSX.Element {
    * its empty state is a real destination, so refusing would make ⌘W the one
    * path that disagrees with the two controls named after it.
    */
+  /*
+   * READ ALOUD (lib/reader.ts). Edit → Speech's ⌥⌘R pauses and goes on with
+   * what is being read, and with nothing being read reads the pane that has
+   * the focus: its note, or its thread's latest reply. ⌥⌘. stops. Menu
+   * accelerators, like ⌘W, so they reach here with the caret anywhere.
+   */
+  useEffect(() => installReaderMarks(), [])
+  useEffect(() => {
+    configureReader({
+      voices: state?.speechVoices ?? {},
+      rate: speedOf(state?.speechRate),
+      prefer: navigator.languages,
+      engine: state?.speechEngine === 'elevenlabs' ? 'elevenlabs' : 'mac',
+      eleven: {
+        voices: Object.fromEntries(Object.entries(state?.elevenVoices ?? {}).map(([l, v]) => [l, v?.id])),
+        model: state?.elevenModel ?? 'eleven_multilingual_v2'
+      }
+    })
+  }, [state?.speechVoices, state?.speechRate, state?.speechEngine, state?.elevenVoices, state?.elevenModel])
+  useEffect(() => {
+    return window.lanes.onReadAloud((what) => {
+      if (what === 'stop') stopReading()
+      else readOrToggle(focus)
+    })
+  }, [focus])
+  /** The status bar's title: what is being read, brought in front. */
+  const goToReading = useCallback(
+    (target: ReadTarget) => {
+      if (target.kind === 'note') void openIn(1, 'note', target.path)
+      else void openIn(0, 'chat', target.id)
+    },
+    [openIn]
+  )
+  const readingRate = useCallback(
+    (rate: number) => {
+      setRate(rate)
+      patch({ speechRate: rate })
+    },
+    [patch]
+  )
+
   useEffect(() => {
     return window.lanes.onCloseTab(() => {
       const i: PaneIndex = focus
@@ -3189,6 +3905,369 @@ export default function App(): React.JSX.Element {
       return !was
     })
   }, [])
+
+  /* ---------- the graph ---------- */
+
+  /**
+   * The graph, on the right, in a tab of its own — or the tab it already has.
+   * Opened from a note, it centres on that note, ringed: where you were is
+   * where the picture starts.
+   */
+  const openGraph = useCallback(() => {
+    const front = activeTab(panesRef.current[1])
+    if (front?.kind === 'note' && front.id) setGraphAim((was) => ({ path: front.id, n: (was?.n ?? 0) + 1 }))
+    void openIn(1, 'graph', GRAPH_ID, { newTab: true })
+  }, [openIn])
+
+  /**
+   * ⌥3, and the top bar's chip: show the graph, or put it away — the same
+   * errand ⌥1 and ⌥2 run for the rail and the second pane. Put away is
+   * closed, which costs nothing: the pane keeps where every note stood, and
+   * the graph comes back as it was. A pinned graph is not closed by a toggle;
+   * the tab beside it comes forward instead.
+   */
+  const toggleGraph = useCallback(() => {
+    const right = panesRef.current[1]
+    const front = activeTab(right)
+    const shown = split || focus === 1
+    if (front?.kind !== 'graph' || !shown) {
+      openGraph()
+      return
+    }
+    if (!front.pinned) closeTabIn(1, right.active)
+    else if (right.tabs.length > 1) selectTab(1, right.active === 0 ? 1 : right.active - 1)
+  }, [split, focus, openGraph, closeTabIn, selectTab])
+
+  /** Whether home is what the right pane is showing, on screen. */
+  const homeShown = (() => {
+    const front = activeTab(panes[1])
+    return Boolean(state?.homeArtifact) && front?.kind === 'artifact' && front.id === state?.homeArtifact && (split || focus === 1)
+  })()
+  /**
+   * ⌥4, and the top bar's house: the artifact made home. Not open, it opens
+   * on the right in a tab of its own; open behind another tab, its tab comes
+   * forward; in front, its page goes back to its overview — scrolled to the
+   * top, its kept place forgotten, its `onHome` run. Never closed by it: home
+   * is where you go, not a thing you put away. Gone from the vault, its tab
+   * says so. `pressed`: asked by the window's own chip or key, rather than
+   * by a page passing ⌥4 on.
+   */
+  const goHome = useCallback(async (pressed = true) => {
+    const home = stateRef.current?.homeArtifact
+    if (!home) return
+    const front = activeTab(panesRef.current[1])
+    if (front?.kind === 'artifact' && front.id === home && (split || focus === 1)) {
+      setHomeAsked((was) => ({ path: home, n: (was?.n ?? 0) + 1, pressed }))
+      return
+    }
+    // What was known of it may be from before it went.
+    if (!(await window.lanes.artifactInfo(home))) {
+      setArtifactCache((prev) => {
+        const { [home]: _gone, ...rest } = prev
+        return rest
+      })
+    }
+    void openIn(1, 'artifact', home, { newTab: true, evenGone: true })
+  }, [split, focus, openIn])
+
+  /*
+   * ⌥3: THE RIGHT PANE, AND THE WHOLE WINDOW. The pane with the artifact in
+   * front is given the window — the rail, the thread pane and the status line
+   * put away, its tab row kept, the page's head folded — and ⌥3 again, ⤡ at
+   * the end of the tab row, ⌥1, ⌥2, ⌥⇥ or ⌘\ gives it all back as it was.
+   * With no artifact in front, home comes forward to take it; with no home,
+   * the nearest artifact tab on the right; with none, nothing. It stays while
+   * you move about in the pane — another tab, ⌘T, a page opened from ⌘O, the
+   * Pages bar or ⌥⌘1–9 — and ends of itself when a thread is opened, which
+   * needs the thread pane, or the pane's last tab is closed.
+   */
+  const stageOn = useCallback(async () => {
+    const right = panesRef.current[1]
+    const front = activeTab(right)
+    let path: string | null = front?.kind === 'artifact' && front.id ? front.id : null
+    if (!path) {
+      const home = stateRef.current?.homeArtifact
+      const near = right.tabs
+        .map((t, i) => ({ t, i, d: Math.abs(i - right.active) }))
+        .filter(({ t }) => t.kind === 'artifact' && t.id)
+        .sort((a, b) => a.d - b.d)[0]
+      if (home) {
+        await goHome()
+        path = home
+      } else if (near) {
+        selectTab(1, near.i)
+        path = near.t.id
+      }
+    }
+    if (!path) return
+    setFocus(1)
+    setStage(true)
+  }, [goHome, selectTab])
+  const stageRef = useRef(stage)
+  stageRef.current = stage
+  const toggleStage = useCallback(() => {
+    if (stageRef.current) setStage(false)
+    else void stageOn()
+  }, [stageOn])
+  /*
+   * BOOKMARKS: THE PAGES STARRED. A page is starred as a note is — ☆ in its
+   * head, *Star this page* on its tab, ☆ in the Pages bar — in the one store
+   * of stars, and then it is a card in the Pages bar (⌥6) and a tile on its
+   * strip when that is kept at the edge, a row in the rail's Starred, first in
+   * ⌘O, and ⌥⌘1–9 away, counted in the order the bar gives them — dragged
+   * there, or ⌥↑ ⌥↓. Opened, it comes forward on the right in the tab it has,
+   * or a tab of its own; with the right pane given the whole window, it stays
+   * so. See PagesBar.tsx.
+   */
+  const pagePaths = useMemo(() => new Set(allArtifacts.map((a) => a.path)), [allArtifacts])
+  const starredPages = useMemo(() => starredPagesOf(state?.marks ?? [], pagePaths), [state?.marks, pagePaths])
+  const openPage = useCallback(
+    (path: string) => {
+      setFocus(1)
+      void openIn(1, 'artifact', path, { newTab: true })
+    },
+    [openIn]
+  )
+  const openStarred = useCallback(
+    (n: number) => {
+      const path = starredPages[n]
+      if (path) openPage(path)
+    },
+    [starredPages, openPage]
+  )
+  /** A page starred, or its star taken off: the one store of stars. */
+  const starPage = useCallback(
+    (path: string) => {
+      const marks = stateRef.current?.marks ?? []
+      patch({ marks: marks.includes(path) ? marks.filter((m) => m !== path) : [...marks, path] })
+    },
+    [patch]
+  )
+  /** A starred page put at place `to` among them: the order ⌥⌘1–9 count in. */
+  const movePage = useCallback(
+    (path: string, to: number) => {
+      const marks = stateRef.current?.marks ?? []
+      const next = movePageStar(marks, pagePaths, path, to)
+      if (next.some((m, i) => m !== marks[i])) patch({ marks: next })
+    },
+    [patch, pagePaths]
+  )
+  const barPageOf = useCallback(
+    (path: string): BarPage => {
+      const a = allArtifacts.find((x) => x.path === path)
+      return {
+        path,
+        title: artifactCache[path]?.title ?? a?.title ?? path.slice(path.lastIndexOf('/') + 1),
+        folder: a?.folder ?? path.split('/').slice(0, -1).join('/'),
+        edited: a?.edited ?? artifactCache[path]?.edited ?? 0
+      }
+    },
+    [allArtifacts, artifactCache]
+  )
+  /** The pages the bar keeps a snapshot of: the starred, and home. */
+  const keptPaths = useMemo(() => {
+    const home = state?.homeArtifact
+    return new Set(home && pagePaths.has(home) ? [home, ...starredPages] : starredPages)
+  }, [starredPages, state?.homeArtifact, pagePaths])
+
+  /*
+   * THE BAR'S SNAPSHOTS. Each card shows its page as it last looked in front
+   * of you. While a page the bar keeps is in front, settled, and nothing is
+   * drawn over it — a menu, the palette, the bar itself would be in the
+   * picture — main takes the part of the window it is drawn in (pageShots.ts):
+   * a moment after it says hello or comes forward, every half minute while it
+   * stays, and just before the bar comes out. Kept by main, so a relaunch
+   * shows them as they were.
+   */
+  const [shots, setShots] = useState<Record<string, PageShot>>({})
+  const shotAt = useRef<Record<string, number>>({})
+  const shotBusy = useRef(false)
+  const keptRef = useRef(keptPaths)
+  keptRef.current = keptPaths
+  const shootFront = useCallback(async (minAge: number): Promise<void> => {
+    if (shotBusy.current || !document.hasFocus() || document.visibilityState !== 'visible') return
+    const body = document.querySelector<HTMLElement>('[data-pane="1"] [data-artifact]')
+    const path = body?.getAttribute('data-artifact')
+    if (!body || !path || !keptRef.current.has(path)) return
+    if (Date.now() - (shotAt.current[path] ?? 0) < minAge) return
+    const frame = body.querySelector<HTMLIFrameElement>('iframe[data-artifact-frame]')
+    if (!frame) return
+    const r = frame.getBoundingClientRect()
+    const x = Math.max(0, Math.ceil(r.left))
+    const y = Math.max(0, Math.ceil(r.top))
+    const w = Math.min(Math.floor(r.right), window.innerWidth) - x
+    const h = Math.min(Math.floor(r.bottom), window.innerHeight) - y
+    if (w < 40 || h < 40) return
+    const clear = [
+      [0.5, 0.5],
+      [0.08, 0.08],
+      [0.92, 0.08],
+      [0.08, 0.92],
+      [0.92, 0.92]
+    ].every(([fx, fy]) => document.elementFromPoint(x + w * fx, y + h * fy) === frame)
+    if (!clear) return
+    shotBusy.current = true
+    try {
+      const got = await window.lanes.pageShot(path, { x, y, w, h })
+      if (got) {
+        shotAt.current[path] = got.at
+        setShots((was) => ({ ...was, [path]: got }))
+      }
+    } finally {
+      shotBusy.current = false
+    }
+  }, [])
+  // Those kept from before, for the pages kept now.
+  useEffect(() => {
+    const want = [...keptPaths].filter((p) => !shots[p])
+    if (!want.length) return
+    let live = true
+    void window.lanes.pageShots(want).then((got) => {
+      if (!live || !Object.keys(got).length) return
+      for (const [p, v] of Object.entries(got)) shotAt.current[p] ??= v.at
+      setShots((was) => ({ ...got, ...was }))
+    })
+    return () => {
+      live = false
+    }
+    // Asked again only when the pages kept change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keptPaths])
+  // A kept page come forward, or said hello: a moment to settle, then taken.
+  const frontPage = (() => {
+    const tab = activeTab(panes[1])
+    return tab?.kind === 'artifact' && tab.id ? tab.id : null
+  })()
+  useEffect(() => {
+    if (!frontPage || !keptPaths.has(frontPage)) return
+    const t1 = window.setTimeout(() => void shootFront(8000), 1200)
+    const t2 = window.setInterval(() => void shootFront(25000), 30000)
+    return () => {
+      window.clearTimeout(t1)
+      window.clearInterval(t2)
+    }
+  }, [frontPage, keptPaths, shootFront])
+  const shootSoon = useCallback(
+    (minAge: number, ms = 1200) => {
+      window.setTimeout(() => void shootFront(minAge), ms)
+    },
+    [shootFront]
+  )
+
+  /** The Pages bar out, with the page in front taken first while nothing covers it. */
+  const pagesBarRef = useRef(pagesBar)
+  pagesBarRef.current = pagesBar
+  const togglePagesBar = useCallback(() => {
+    if (pagesBarRef.current) {
+      setPagesBar(false)
+      shootSoon(8000, 500)
+      return
+    }
+    pagesBarRef.current = true
+    void Promise.race([shootFront(3000), new Promise((r) => window.setTimeout(r, 250))]).then(() => setPagesBar(true))
+  }, [shootFront, shootSoon])
+  const closePagesBar = useCallback(() => {
+    setPagesBar(false)
+    shootSoon(8000, 500)
+  }, [shootSoon])
+
+  /** The whole window given to the right pane, on screen now: it has a tab to show. */
+  const staged = stage && panes[1].tabs.length > 0
+  // The right pane's last tab closed: nothing to give the window to.
+  useEffect(() => {
+    if (stage && panes[1].tabs.length === 0) setStage(false)
+  }, [stage, panes])
+
+  /*
+   * THE PANE A CLICK ON A PAGE WENT INTO. A click on an artifact's page is a
+   * click in its frame, which the window never hears — so the focus stayed on
+   * whichever pane was clicked last, and ⌘W, ⌘F and ⌘1–9 went there: closing
+   * a thread's tab, say, with the caret on the page beside it. The window
+   * does hear its own blur as the frame takes the caret, and the frame is the
+   * active element then: its pane is the pane.
+   */
+  useEffect(() => {
+    let t = 0
+    const onBlur = (): void => {
+      window.clearTimeout(t)
+      t = window.setTimeout(() => {
+        const el = document.activeElement
+        if (!(el instanceof HTMLIFrameElement)) return
+        const at = el.closest('[data-pane]')?.getAttribute('data-pane')
+        if (at === '0' || at === '1') setFocus(Number(at) as PaneIndex)
+      }, 0)
+    }
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('blur', onBlur)
+      window.clearTimeout(t)
+    }
+  }, [])
+
+  /**
+   * One of the window's keys, typed with the caret in a page that did not
+   * take it: run as if typed in the window — the same keydown, to the same
+   * handler, so it does exactly what it does there — and in the page's own
+   * pane. The caret is in the page, so its pane is the one you are in, even
+   * when the window never heard you go there: a click into a page while
+   * another app was in front moves the caret into the page with no blur for
+   * the window to hear, and ⌘1 or ⌃⇥ then went to the tabs of the pane
+   * clicked before — with the page given the whole pane, there is no tab row
+   * left to click to put that right.
+   */
+  const keyPane = useRef<PaneIndex | null>(null)
+  const keyFromPage = useCallback((key: WindowKey) => {
+    const at = document.activeElement?.closest('[data-pane]')?.getAttribute('data-pane')
+    const i = at === '0' || at === '1' ? (Number(at) as PaneIndex) : null
+    if (i !== null) setFocus(i)
+    keyPane.current = i
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', windowKeyEvent(key)))
+    } finally {
+      keyPane.current = null
+    }
+  }, [])
+  /**
+   * *Hide the header* and *Show the header*, on a page's tab: the page put in
+   * the list of those drawn with their head folded, or taken out.
+   */
+  const headFor = useCallback((path: string, on: boolean) => {
+    patch({ fullArtifacts: fullWith(stateRef.current?.fullArtifacts ?? [], path, on) })
+  }, [patch])
+
+  /*
+   * ⌘R: the page in front loaded again, as ↻ does — the focused pane's, or
+   * the right pane's when the focused one shows none. With no page in front
+   * it is the window loaded again, as ⌘R always was.
+   */
+  useEffect(() => {
+    return window.lanes.onReloadPage(() => {
+      const pick = (i: PaneIndex): string | null => {
+        const t = activeTab(panesRef.current[i])
+        return t?.kind === 'artifact' && t.id ? t.id : null
+      }
+      const path = pick(focus) ?? pick(1)
+      if (path) setArtifactReloads((prev) => ({ ...prev, [path]: (prev[path] ?? 0) + 1 }))
+      else window.location.reload()
+    })
+  }, [focus])
+
+  const graphOpen = panes[1].tabs.some((t) => t.kind === 'graph')
+  // Read while a graph tab exists, and again when what it draws has moved.
+  // A beat behind the sweep, so a burst of writes is one read, not ten.
+  useEffect(() => {
+    if (!graphOpen) return
+    let live = true
+    // A read that says what the last one said keeps the last one: a new
+    // object would build the picture and work the keystones out again for
+    // nothing, and put out the note lit under the pointer.
+    const t = setTimeout(() => void window.lanes.graph().then((g) => live && setVaultGraph((was) => (was && sameGraph(was, g) ? was : g))), 250)
+    return () => {
+      live = false
+      clearTimeout(t)
+    }
+  }, [graphOpen, allNotes, oneEach])
+
 
   /* ---------- the trackpad ---------- */
 
@@ -3244,7 +4323,10 @@ export default function App(): React.JSX.Element {
       if (now < until) return
       // Nothing behind a palette, a menu or a settings sheet: the gesture would
       // move a rail nobody can see.
-      if (palette || settingsOpen || newMenu || moving) return
+      if (palette || settingsOpen || newMenu || pagesBar || moving) return
+      // A surface that took the wheel for itself keeps it: the graph moves
+      // under two fingers, sideways as much as up and down.
+      if (e.defaultPrevented) return
       if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * SIDEWAYS) return
       if (scrolls(e.target, e.deltaX)) return
       sum += e.deltaX
@@ -3260,12 +4342,15 @@ export default function App(): React.JSX.Element {
 
     window.addEventListener('wheel', onWheel, { passive: true })
     return () => window.removeEventListener('wheel', onWheel)
-  }, [patch, palette, settingsOpen, newMenu, moving])
+  }, [patch, palette, settingsOpen, newMenu, pagesBar, moving])
 
   /* ---------- keyboard ---------- */
 
   useEffect(() => {
+    const inFocus = focus
     const onKey = (e: KeyboardEvent): void => {
+      // A key a page passed on is its own pane's (see `keyFromPage`).
+      const focus = keyPane.current ?? inFocus
       if (e.metaKey && e.key === ',') {
         e.preventDefault()
         setSettingsOpen((v) => !v)
@@ -3333,6 +4418,10 @@ export default function App(): React.JSX.Element {
         sel?.addRange(r)
         return
       }
+      if (e.key === 'Escape' && pagesBar) {
+        closePagesBar()
+        return
+      }
       if (e.key === 'Escape' && newMenu) {
         setNewMenu(false)
         return
@@ -3350,6 +4439,10 @@ export default function App(): React.JSX.Element {
       }
       if (e.metaKey && e.key === '\\') {
         e.preventDefault()
+        if (stageRef.current) {
+          setStage(false)
+          return
+        }
         toggleSplit()
         return
       }
@@ -3397,6 +4490,8 @@ export default function App(): React.JSX.Element {
        */
       if (e.altKey && (e.key === 'Tab' || e.code === 'Tab')) {
         e.preventDefault()
+        // The window back first, with the thread pane in it to cross to.
+        if (stageRef.current) setStage(false)
         setFocus((f) => (f === 0 ? 1 : 0))
         return
       }
@@ -3468,6 +4563,28 @@ export default function App(): React.JSX.Element {
         if (ti < panesRef.current[i].tabs.length) selectTab(i, ti)
         return
       }
+      // ⌥⌘1–9: the Nth page starred, on the right — a bookmark a key away.
+      if (e.metaKey && e.altKey && !e.shiftKey && !e.ctrlKey && digit && Number(digit[1]) <= STARRED_KEYS) {
+        e.preventDefault()
+        setPagesBar(false)
+        openStarred(Number(digit[1]) - 1)
+        return
+      }
+      // ⌘O: open a page — the palette on the vault's pages, the starred first.
+      if (e.metaKey && !e.altKey && !e.shiftKey && (e.code === 'KeyO' || e.key.toLowerCase() === 'o')) {
+        e.preventDefault()
+        setPagesBar(false)
+        setPalette((was) => (was?.kind === 'artifacts' ? null : { newTab: false, kind: 'artifacts' }))
+        return
+      }
+      // With the page given the whole window, ⌥1 and ⌥2 first give the window
+      // back — the rail and the panes as they were — rather than change what
+      // is underneath, unseen.
+      if (stageRef.current && e.altKey && !e.metaKey && (e.code === 'Digit1' || e.code === 'Digit2')) {
+        e.preventDefault()
+        setStage(false)
+        return
+      }
       if (e.altKey && !e.metaKey && e.code === 'Digit1') {
         e.preventDefault()
         patch({ hideLeft: !stateRef.current?.hideLeft })
@@ -3478,6 +4595,31 @@ export default function App(): React.JSX.Element {
       if (e.altKey && !e.metaKey && e.code === 'Digit2') {
         e.preventDefault()
         toggleSplit()
+        return
+      }
+      // ⌥3, one place further: the artifact in front, and the whole window
+      // for it — or the window given back.
+      if (e.altKey && !e.metaKey && e.code === 'Digit3') {
+        e.preventDefault()
+        toggleStage()
+        return
+      }
+      // ⌥5: the graph, shown or put away.
+      if (e.altKey && !e.metaKey && e.code === 'Digit5') {
+        e.preventDefault()
+        toggleGraph()
+        return
+      }
+      // ⌥6: the Pages bar, out from the right edge, or put back.
+      if (e.altKey && !e.metaKey && e.code === 'Digit6') {
+        e.preventDefault()
+        togglePagesBar()
+        return
+      }
+      // ⌥4: home, the artifact made home — brought forward, never put away.
+      if (e.altKey && !e.metaKey && e.code === 'Digit4') {
+        e.preventDefault()
+        void goHome()
         return
       }
       if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -3496,6 +4638,10 @@ export default function App(): React.JSX.Element {
     split,
     findPane,
     newMenu,
+    pagesBar,
+    openStarred,
+    togglePagesBar,
+    closePagesBar,
     newTabIn,
     newBlankTab,
     stepNote,
@@ -3503,6 +4649,9 @@ export default function App(): React.JSX.Element {
     openIn,
     selectTab,
     toggleSplit,
+    toggleStage,
+    toggleGraph,
+    goHome,
     writeOn,
     setWriting,
     makeUntitled
@@ -3524,6 +4673,46 @@ export default function App(): React.JSX.Element {
     },
     [threads, state, lanes]
   )
+
+  /** The threads the graph can draw, by the names the rail gives them and the lanes it puts them in. */
+  const graphThreads = useMemo(
+    () => oneEach.map((t) => ({ id: t.id, title: t.title, lane: laneOf(t.id)?.id ?? null })),
+    [oneEach, laneOf]
+  )
+  /**
+   * Notes with a tab on the right, which the graph draws in ink. Keyed by the
+   * list rather than by `panes`, which moves with every keystroke in a
+   * composer: the graph is redrawn when a note tab opens or closes, not when
+   * somebody types.
+   */
+  const inkedKey = panes[1].tabs
+    .filter((t) => t.kind === 'note' && t.id)
+    .map((t) => t.id)
+    .join('\n')
+  const inkedNotes = useMemo(() => new Set(inkedKey.split('\n').filter(Boolean)), [inkedKey])
+  const graphView = useMemo(() => graphViewIn(state?.graphView), [state?.graphView])
+  /** Each note's links, either way, once per graph — the details panel's counts and MOST LINKED. */
+  const graphDegrees = useMemo(() => {
+    if (!vaultGraph) return null
+    const deg = new Array<number>(vaultGraph.notes.length).fill(0)
+    const pair = new Set<string>()
+    for (const [a, b] of vaultGraph.links) {
+      const key = a < b ? `${a}:${b}` : `${b}:${a}`
+      if (pair.has(key)) continue
+      pair.add(key)
+      deg[a] += 1
+      deg[b] += 1
+    }
+    // The five most linked, for MOST LINKED: sorted once a graph, not once a render.
+    const top = deg
+      .map((d, i) => ({ d, i }))
+      .filter((x) => x.d > 0)
+      .sort((a, b) => b.d - a.d || vaultGraph.notes[a.i].title.localeCompare(vaultGraph.notes[b.i].title))
+      .slice(0, 5)
+    return { deg, pairs: pair.size, top }
+  }, [vaultGraph])
+  /** The vault's shape — its islands and keystones — once per graph, for the graph's panel and its details. */
+  const graphShape = useMemo(() => (vaultGraph ? shapeOf(vaultGraph) : null), [vaultGraph])
 
   /**
    * READ-ONLY FOLDERS CHANGED IN SETTINGS. Main answers every read and write
@@ -3564,7 +4753,7 @@ export default function App(): React.JSX.Element {
       if (!id) return ''
       if (lanes.length) {
         const lane = laneOf(id)
-        return lane ? laneLabel(lane) : 'UNASSIGNED'
+        return lane ? laneLabel(lane) : t('UNASSIGNED')
       }
       const home = state?.attachments[rootOf(id)] ?? state?.attachments[id]
       if (!home) return ''
@@ -3637,6 +4826,28 @@ export default function App(): React.JSX.Element {
     })
   }, [allNotes])
 
+
+  // A restored artifact tab names its file until the list, with its title, lands.
+  useEffect(() => {
+    if (!allArtifacts.length) return
+    const byPath = new Map(allArtifacts.map((a) => [a.path, a.title]))
+    setPanes((prev) => {
+      let any = false
+      const next = prev.map((pane) => {
+        let hit = false
+        const tabs = pane.tabs.map((t) => {
+          if (t.kind !== 'artifact' || t.hydrated) return t
+          const real = byPath.get(t.id)
+          if (!real || real === t.title) return t
+          hit = true
+          any = true
+          return { ...t, title: real }
+        })
+        return hit ? { ...pane, tabs } : pane
+      }) as [PaneState, PaneState]
+      return any ? next : prev
+    })
+  }, [allArtifacts])
 
   /** Every path the vault actually holds, for deciding whether one still does. */
   const notePaths = useMemo(() => new Set(allNotes.map((n) => n.path)), [allNotes])
@@ -3790,7 +5001,7 @@ export default function App(): React.JSX.Element {
         kind: 'note' as const,
         id: n.path,
         label: n.title,
-        meta: n.path === focusNote ? 'in context' : ago(n.edited)
+        meta: n.path === focusNote ? t('in context') : ago(n.edited)
       }))
     const starredChats: EmptyRow[] = oneEach
       .filter((t) => marks.includes(t.id))
@@ -3800,7 +5011,7 @@ export default function App(): React.JSX.Element {
         id: t.id,
         label: t.title,
         meta: age(t.touched),
-        waiting: t.state.startsWith('left mid-thought')
+        waiting: t.waiting
       }))
     const recentChats: EmptyRow[] = oneEach
       .slice(0, 4)
@@ -3809,7 +5020,7 @@ export default function App(): React.JSX.Element {
         id: t.id,
         label: t.title,
         meta: age(t.touched),
-        waiting: t.state.startsWith('left mid-thought')
+        waiting: t.waiting
       }))
     return { starredNotes, starredChats, recentNotes, recentChats }
   }, [marks, allNotes, oneEach, notePaths, focusNote])
@@ -3909,7 +5120,7 @@ export default function App(): React.JSX.Element {
    * notes that wikilink to it, and the threads that touched it.
    */
   const chatLinkRows: LinkRow[] = linked.slice(0, 6).map((n) => ({
-    kind: 'NOTE',
+    kind: k('NOTE'),
     title: noteTitles.current.get(n.path) ?? nameOfPath(n.path),
     meta: n.why,
     onOpen: (newTab: boolean) => void openIn(1, 'note', n.path, { newTab }),
@@ -3918,7 +5129,7 @@ export default function App(): React.JSX.Element {
 
   const noteLinkRows: LinkRow[] = [
     ...noteBacklinks.back.slice(0, 5).map((n) => ({
-      kind: 'NOTE',
+      kind: k('NOTE'),
       title: n.title,
       meta: folderLabel(n.folder),
       onOpen: (newTab: boolean) => void openIn(1, 'note', n.path, { newTab }),
@@ -3927,7 +5138,7 @@ export default function App(): React.JSX.Element {
     ...noteChats.slice(0, 5).map((t) => {
       const lane = laneOf(t.id)
       return {
-        kind: lane ? laneLabel(lane) : 'THREAD',
+        kind: lane ? laneLabel(lane) : k('THREAD'),
         title: t.title,
         meta: age(t.touched),
         onOpen: (newTab: boolean) => void openIn(0, 'chat', t.id, { newTab }),
@@ -3936,30 +5147,169 @@ export default function App(): React.JSX.Element {
     })
   ]
 
+  /**
+   * The graph's facts — how many notes, how many links, how many islands and
+   * loose notes, how many keystones, and how the ground is cut — and its MOST
+   * LINKED: the hubs, which are the notes the picture is drawn round, one
+   * click from being read.
+   */
+  const graphFacts: Fact[] =
+    vaultGraph && graphDegrees
+      ? [
+          { label: k('Notes'), value: String(vaultGraph.notes.length) },
+          { label: k('Links'), value: String(graphDegrees.pairs) },
+          { label: k('Islands'), value: String(graphShape?.islands.length ?? 0) },
+          { label: k('Loose'), value: String(graphDegrees.deg.filter((d) => d === 0).length) },
+          { label: k('Keystones'), value: String(graphShape?.keystones.length ?? 0) },
+          {
+            label: k('Ground'),
+            value:
+              graphView.group === 'lanes' && lanes.length
+                ? t('lanes')
+                : graphView.group === 'folders'
+                  ? t('top-level folders')
+                  : graphView.group === 'clusters'
+                    ? t('clusters')
+                    : t('none')
+          }
+        ]
+      : []
+  const graphLinkRows: LinkRow[] =
+    vaultGraph && graphDegrees && activeTab(panes[1])?.kind === 'graph'
+      ? graphDegrees.top
+          .map(({ d, i }) => ({ n: vaultGraph.notes[i], d }))
+          .map(({ n, d }) => ({
+            kind: k('NOTE'),
+            title: n.title,
+            meta: tn(d, '{n} link', '{n} links'),
+            onOpen: (newTab: boolean) => void openIn(1, 'note', n.path, { newTab }),
+            onMenu: (e: React.MouseEvent) => openCtx(e, 'note', n.path, n.title)
+          }))
+      : []
+  /** Whether the graph is what the right pane is showing, on screen. */
+  const graphShown = activeTab(panes[1])?.kind === 'graph' && (split || focus === 1)
+
+  /** An artifact's facts: where it lives, its file, when it was made and written, its comments, and its acts. */
+  const artifactFacts = (a: ArtifactInfo | null): Fact[] => {
+    if (!a) return []
+    const notes = artifactNotes[a.path]
+    const anchors = artifactAnchors[a.path] ?? {}
+    const loose = notes?.ok ? notes.comments.filter((c) => anchors[c.id] === 'loose').length : 0
+    const acts = artifactActs[a.path]
+    const kept = artifactKept[a.path]
+    return [
+      { label: k('Folder'), value: folderLabel(a.folder) },
+      { label: k('File'), value: a.path.slice(a.path.lastIndexOf('/') + 1), whole: true },
+      { label: k('Created'), value: new Date(a.created).toLocaleDateString(locale()) },
+      { label: k('Edited'), value: ago(a.edited) },
+      ...(notes?.ok === false
+        ? [{ label: k('Comments'), value: t('unreadable') }]
+        : notes?.ok && notes.comments.length
+          ? [
+              {
+                label: k('Comments'),
+                value: loose
+                  ? t('{n} · {loose} loose', { n: notes.comments.length, loose })
+                  : String(notes.comments.length),
+                // The pass, while any has yet to go to a thread.
+                ...(notes.comments.some((c) => c.status === 'open')
+                  ? { action: { label: k('go through'), run: () => void goThroughArtifact(a.path) } }
+                  : {})
+              }
+            ]
+          : []),
+      // What its page asked done, as its log holds it: how many, and how many
+      // its reader has yet to settle; the log itself, as text.
+      ...(acts && (acts.total || acts.unreadable)
+        ? [
+            {
+              label: k('Actions'),
+              value: [
+                String(acts.total),
+                acts.unreadable ? t('status unreadable') : acts.waiting ? t('{n} waiting', { n: acts.waiting }) : ''
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              action: { label: k('open as text'), run: () => void window.lanes.artifactActsSource(a.path) }
+            }
+          ]
+        : []),
+      // What its page keeps for itself, and a way to start it over — asked
+      // first, the answer that keeps it the default. A file that does not read
+      // is said, and left as it is: reset takes only one that reads.
+      ...(kept === 'unreadable'
+        ? [{ label: k('State'), value: t('unreadable') }]
+        : kept
+          ? [
+              {
+                label: k('State'),
+                value: sizeLabel(kept.bytes),
+                action: {
+                  label: k('reset'),
+                  ask: { question: t('Reset what this page keeps?'), yes: t('Reset') },
+                  run: () => void resetKept(a.path)
+                }
+              }
+            ]
+          : [])
+    ]
+  }
+  /** Throws away what a page keeps, once a person said so, and loads the page again to start from nothing. */
+  const resetKept = async (path: string): Promise<void> => {
+    if (!(await window.lanes.artifactStateReset(path))) return
+    setArtifactKept((prev) => ({ ...prev, [path]: null }))
+    setArtifactResets((prev) => ({ ...prev, [path]: (prev[path] ?? 0) + 1 }))
+  }
+  /**
+   * An artifact's comments, listed: each one's words, and what it is about —
+   * LOOSE where the page no longer has it, SENT once it has gone to a thread.
+   * A row brings it into view on the page and opens it.
+   */
+  const artifactCommentRows = (path: string): LinkRow[] => {
+    const notes = artifactNotes[path]
+    if (!notes?.ok) return []
+    const anchors = artifactAnchors[path] ?? {}
+    const edited = artifactCache[path]?.edited ?? 0
+    return notes.comments.map((c) => ({
+      kind: anchors[c.id] === 'loose' ? k('LOOSE') : c.status === 'sent' ? k('SENT') : k('OPEN'),
+      title: c.text,
+      // A comment sent, whose page has been written since: said, so it can be
+      // checked and resolved.
+      meta:
+        c.sent && edited > c.sent.at
+          ? t('changed since you sent this · on “{what}”', { what: quoteLine(c.anchor, 60) || c.anchor.tag })
+          : t('on “{what}”', { what: quoteLine(c.anchor, 60) || c.anchor.tag }),
+      onOpen: () => {
+        void openIn(1, 'artifact', path)
+        setArtifactReveal((was) => ({ path, id: c.id, n: (was?.n ?? 0) + 1 }))
+      }
+    }))
+  }
+
   const noteFacts: Fact[] = note
     ? [
-        { label: 'Folder', value: folderLabel(note.folder) },
+        { label: k('Folder'), value: folderLabel(note.folder) },
         // The name on disk, which the title only usually matches. The folder is
         // the row above, so this is the last segment alone.
-        { label: 'File', value: note.path.slice(note.path.lastIndexOf('/') + 1), whole: true },
-        { label: 'Created', value: new Date(note.created).toLocaleDateString() },
-        { label: 'Edited', value: ago(note.edited) },
-        { label: 'Backlinks', value: String(noteBacklinks.back.length) },
+        { label: k('File'), value: note.path.slice(note.path.lastIndexOf('/') + 1), whole: true },
+        { label: k('Created'), value: new Date(note.created).toLocaleDateString(locale()) },
+        { label: k('Edited'), value: ago(note.edited) },
+        { label: k('Backlinks'), value: String(noteBacklinks.back.length) },
         ...(() => {
           // Tasks as a proportion: how much of this note is actually done.
           const lines = note.body.split('\n')
           const all = lines.filter((l) => /^\s*[-*+]\s+\[[ xX]\]/.test(l)).length
           if (!all) return []
           const done = lines.filter((l) => /^\s*[-*+]\s+\[[xX]\]/.test(l)).length
-          return [{ label: 'Tasks', value: `${done} / ${all}`, bar: done / all }]
+          return [{ label: k('Tasks'), value: `${done} / ${all}`, bar: done / all }]
         })(),
         // The comments still open in it — said only when there are some — and
         // the pass that goes through them.
         ...(() => {
           const n = findComments(note.body).length
           if (!n) return []
-          const fact: Fact = { label: 'Comments', value: String(n) }
-          if (!note.readOnly) fact.action = { label: 'go through', run: () => void goThrough(note.path) }
+          const fact: Fact = { label: k('Comments'), value: String(n) }
+          if (!note.readOnly) fact.action = { label: k('go through'), run: () => void goThrough(note.path) }
           return [fact]
         })()
       ]
@@ -3983,7 +5333,7 @@ export default function App(): React.JSX.Element {
     starred: i === 1 ? emptyRows.starredNotes : emptyRows.starredChats,
     recent: i === 1 ? emptyRows.recentNotes : emptyRows.recentChats,
     pending:
-      i === 1 ? openTasks : oneEach.filter((t) => t.state.startsWith('left mid-thought')).length,
+      i === 1 ? openTasks : oneEach.filter((t) => t.waiting).length,
     onOpen: (kind, id) => void openIn(i, kind, id),
     onSearch: () => setPalette({ newTab: false }),
     onPending: () => setPalette({ newTab: false, kind: i === 1 ? 'tasks' : 'waiting' }),
@@ -3991,7 +5341,10 @@ export default function App(): React.JSX.Element {
     onNew: i === 1 ? () => void makeUntitled() : undefined
   })
 
-  const shown: PaneIndex[] = split ? [0, 1] : [focus]
+  // With the whole window given to a page, its pane is the one shown.
+  const shown: PaneIndex[] = staged ? [1] : split ? [0, 1] : [focus]
+  /** The page in front on the right, while the right pane is on screen: the bar's and the strip's ring. */
+  const pageInFront = frontPage && shown.includes(1) ? frontPage : null
 
 
 
@@ -4001,8 +5354,8 @@ export default function App(): React.JSX.Element {
   /** Each pane measures its own width: the seam can be anywhere between them. */
   const paneWof = (i: PaneIndex): number =>
     paneWidth(vw, {
-      hideLeft: state.hideLeft,
-      split,
+      hideLeft: state.hideLeft || staged,
+      split: split && !staged,
       share: i === 0 ? ratio : 1 - ratio
     })
   // Back and forward are keyboard-only between S1 and S5: they left the top
@@ -4014,6 +5367,7 @@ export default function App(): React.JSX.Element {
     // Provided once at the root: a wikilink's menu is reachable from the
     // transcript and the note reader alike.
     <WikiMenuContext.Provider value={wikiCtx}>
+    <ArtifactOpenContext.Provider value={openArtifactLink}>
     <FileMenuContext.Provider value={fileMenu}>
     <VaultNamesContext.Provider value={vaultNames}>
     <div
@@ -4069,34 +5423,68 @@ export default function App(): React.JSX.Element {
           {/* Ours: the original design has no creation story at all, and
               ⌘T / ⌘N need a button to be the place the decision is offered. */}
           <TopChip
-            title="New thread or note"
+            title={t('New thread or note')}
             testId="new-button"
             onClick={() => setNewMenu((v) => !v)}
           >
             <PlusGlyph />
           </TopChip>
           <TopChip
-            title={state.hideLeft ? 'Show the browser (⌥1)' : 'Hide the browser (⌥1)'}
+            title={state.hideLeft ? t('Show the browser (⌥1)') : t('Hide the browser (⌥1)')}
             on={!state.hideLeft}
             onClick={() => patch({ hideLeft: !state.hideLeft })}
           >
             <BrowseGlyph />
           </TopChip>
           <TopChip
-            title={split ? 'One pane (⌘\\)' : 'Two panes side by side (⌘\\)'}
+            title={split ? t('One pane (⌘\\)') : t('Two panes side by side (⌘\\)')}
             on={split}
             onClick={toggleSplit}
           >
             <SplitGlyph />
           </TopChip>
           <TopChip
-            title={`Appearance: ${state.theme} — click for ${cycleTheme(state.theme)}`}
+            title={graphShown ? t('Put the graph away (⌥5)') : t('The graph of your notes (⌥5)')}
+            testId="graph-button"
+            on={graphShown}
+            onClick={toggleGraph}
+          >
+            <GraphGlyph />
+          </TopChip>
+          <TopChip
+            title={t('Pages (⌥6): the ones you keep (⌥⌘1–9), the ones changed lately, and all of them (⌘O)')}
+            testId="pages-button"
+            on={pagesBar}
+            onClick={togglePagesBar}
+          >
+            <PagesGlyph />
+          </TopChip>
+          {state.homeArtifact ? (
+            <TopChip
+              title={t('Home: {page} (⌥4)', {
+                page:
+                  artifactCache[state.homeArtifact]?.title ??
+                  allArtifacts.find((a) => a.path === state.homeArtifact)?.title ??
+                  state.homeArtifact.slice(state.homeArtifact.lastIndexOf('/') + 1)
+              })}
+              testId="home-button"
+              on={homeShown}
+              onClick={() => void goHome()}
+            >
+              <HomeGlyph />
+            </TopChip>
+          ) : null}
+          <TopChip
+            title={t('Appearance: {now} — click for {next}', {
+              now: t(THEME_WORDS[state.theme] ?? state.theme),
+              next: t(THEME_WORDS[cycleTheme(state.theme)] ?? cycleTheme(state.theme))
+            })}
             on={state.theme === 'auto'}
             onClick={() => patch({ theme: cycleTheme(state.theme) })}
           >
             <AppearanceGlyph theme={state.theme} />
           </TopChip>
-          <TopChip title="Settings (⌘,)" onClick={() => setSettingsOpen(true)}>
+          <TopChip title={t('Settings (⌘,)')} onClick={() => setSettingsOpen(true)}>
             <CogGlyph />
           </TopChip>
         </div>
@@ -4112,6 +5500,10 @@ export default function App(): React.JSX.Element {
           components swapped by a ternary. The pane beside it is carried by the
           same easing instead of snapping to its new size.
         */}
+        {/* Put away whole while a page has the window — not slid shut, so
+            the page has the window at once — and kept, so the rail comes back
+            as it was left. */}
+        <div style={{ display: staged ? 'none' : 'contents' }}>
         <RailShell hidden={state.hideLeft} onShow={() => patch({ hideLeft: false })}>
           <RailMemo
             // What the rail shows lags the rest of the window by a render when
@@ -4119,6 +5511,7 @@ export default function App(): React.JSX.Element {
             // bolds for it a moment later. See RailMemo.
             threads={railThreads}
             notes={railNotes}
+            pages={allArtifacts}
             sig={state}
             showingSig={railShowing}
             lanes={lanes}
@@ -4177,12 +5570,11 @@ export default function App(): React.JSX.Element {
               setDropPane(null)
             })}
             onHide={rf('onHide', () => patch({ hideLeft: true }))}
-            update={update}
-            onRestartUpdate={rf('onRestartUpdate', () => void window.lanes.updateRestart().then(setUpdate))}
-            onCancelUpdate={rf('onCancelUpdate', () => void window.lanes.updateCancel().then(setUpdate))}
             onVisibleOrder={rf('onVisibleOrder', setVisibleOrder)}
+            elsewhere={liveMap}
           />
         </RailShell>
+        </div>
 
         {shown.map((i) => {
           const pane = panes[i]
@@ -4194,7 +5586,7 @@ export default function App(): React.JSX.Element {
             return (
               <EmptyPane
                 key={i}
-                focused={split ? focus === i : true}
+                focused={split && !staged ? focus === i : true}
                 split={split}
                 grow={split ? (i === 0 ? ratio : 1 - ratio) : 1}
                 lift={state.flags.paneLift}
@@ -4230,18 +5622,19 @@ export default function App(): React.JSX.Element {
             <Pane
               key={i}
               pane={pane}
+              keepPages={i === 1 ? keptPaths : undefined}
               tab={tab}
               index={i}
-              split={split}
+              split={split && !staged}
               // Not `focus === i`: with the split closed there is one pane and
               // it is by definition the focused one — it is the one `focus`
               // names, and a lone pane draws no focus ring either way.
-              focused={split ? focus === i : true}
+              focused={split && !staged ? focus === i : true}
               vw={vw}
               lift={state.flags.paneLift}
               empty={emptyFor(i)}
               paneW={paneWof(i)}
-              grow={split ? (i === 0 ? ratio : 1 - ratio) : 1}
+              grow={split && !staged ? (i === 0 ? ratio : 1 - ratio) : 1}
               onRatio={setRatio}
               textScale={state.textScale}
               composerH={state.composerH}
@@ -4305,17 +5698,21 @@ export default function App(): React.JSX.Element {
                 })
               }
               facts={
-                tab.kind === 'chat'
+                tab.kind === 'graph'
+                  ? graphFacts
+                  : tab.kind === 'artifact'
+                  ? artifactFacts(artifactCache[tab.id] ?? null)
+                  : tab.kind === 'chat'
                   ? [
                       // No lanes, no row for one.
-                      ...(lanes.length ? [{ label: 'Lane', value: placeOf(tab.id) }] : []),
-                      { label: 'Model', value: allModels.find((m) => m.id === cfg.model)?.name ?? cfg.model },
-                      { label: 'Effort', value: cfg.effort.toUpperCase() },
-                      { label: 'Turns', value: String(tab.messages.length) },
+                      ...(lanes.length ? [{ label: k('Lane'), value: placeOf(tab.id) }] : []),
+                      { label: k('Model'), value: allModels.find((m) => m.id === cfg.model)?.name ?? cfg.model },
+                      { label: k('Effort'), value: cfg.effort.toUpperCase() },
+                      { label: k('Turns'), value: String(tab.messages.length) },
                       ...(tab.context
                         ? [
                             {
-                              label: 'Context',
+                              label: k('Context'),
                               value: `${tokens(tab.context.used)} / ${tokens(tab.context.window)}`,
                               bar: tab.context.used / tab.context.window
                             }
@@ -4324,8 +5721,24 @@ export default function App(): React.JSX.Element {
                     ]
                   : noteFacts
               }
-              linksLabel={tab.kind === 'chat' ? 'NOTES IN CONTEXT' : 'LINKED FROM'}
-              links={tab.kind === 'chat' ? chatLinkRows : noteLinkRows}
+              linksLabel={
+                tab.kind === 'chat'
+                  ? t('NOTES IN CONTEXT')
+                  : tab.kind === 'artifact'
+                    ? t('COMMENTS')
+                    : tab.kind === 'graph'
+                      ? t('MOST LINKED')
+                      : t('LINKED FROM')
+              }
+              links={
+                tab.kind === 'chat'
+                  ? chatLinkRows
+                  : tab.kind === 'note'
+                    ? noteLinkRows
+                    : tab.kind === 'graph'
+                      ? graphLinkRows
+                      : artifactCommentRows(tab.id)
+              }
               canBack={canGo(tab.hist, -1)}
               canForward={canGo(tab.hist, 1)}
               onBack={() => void histGo(i, -1)}
@@ -4364,7 +5777,21 @@ export default function App(): React.JSX.Element {
               }}
               onRevealTab={(at) => {
                 const t = panesRef.current[i].tabs[at]
-                if (t?.kind === 'note') void window.lanes.reveal(t.id)
+                if (t?.kind === 'note' || t?.kind === 'artifact') void window.lanes.reveal(t.id)
+              }}
+              onCopyTab={(at, as) => {
+                // A page is a file too, and its path is how a thread is
+                // pointed at one; it has no [[link]] of its own to copy.
+                const t = panesRef.current[i].tabs[at]
+                if (t?.kind === 'note') return copyNote(t.id, as)
+                if (t?.kind === 'artifact' && as === 'path') return copyNote(t.id, 'path')
+                return Promise.resolve(false)
+              }}
+              homeOf={(t) => t.kind === 'artifact' && t.id === state.homeArtifact}
+              onToggleHomeTab={(at) => {
+                const t = panesRef.current[i].tabs[at]
+                if (t?.kind !== 'artifact') return
+                patch({ homeArtifact: t.id === stateRef.current?.homeArtifact ? null : t.id })
               }}
               onRenameTab={(at) => {
                 // The field lives in the pane head, which shows the ACTIVE tab
@@ -4372,7 +5799,7 @@ export default function App(): React.JSX.Element {
                 // the same way the rail's Rename… opens the thread before it
                 // renames it. Notes do not offer the item at all.
                 const t = panesRef.current[i].tabs[at]
-                if (!t) return
+                if (!t || t.kind === 'artifact' || t.kind === 'graph') return
                 selectTab(i, at)
                 setFocus(i)
                 setRenaming(t.id)
@@ -4383,11 +5810,13 @@ export default function App(): React.JSX.Element {
                  override the app keeps, a note's is its heading and its
                  filename. The head does not have to know which. */
               renaming={renaming === tab.id}
-              onStartRename={() => setRenaming(tab.id)}
+              onStartRename={() => {
+                if (tab.kind !== 'artifact' && tab.kind !== 'graph') setRenaming(tab.id)
+              }}
               onRename={(next) => {
                 setRenaming(null)
                 if (tab.kind === 'chat') renameChat(tab.id, next)
-                else if (next.trim()) void renameNoteTo(tab.id, next)
+                else if (tab.kind === 'note' && next.trim()) void renameNoteTo(tab.id, next)
               }}
               onCancelRename={() => setRenaming(null)}
               onMoveNote={() => setMoving(tab.kind === 'note' ? tab.id : null)}
@@ -4452,6 +5881,59 @@ export default function App(): React.JSX.Element {
                 setFocus(0)
               }}
               note={tab.kind === 'note' ? (noteCache[tab.id] ?? null) : null}
+              artifact={tab.kind === 'artifact' ? (artifactCache[tab.id] ?? null) : null}
+              graph={
+                tab.kind === 'graph'
+                  ? {
+                      graph: vaultGraph,
+                      shape: graphShape,
+                      view: graphView,
+                      lanes,
+                      threads: graphThreads,
+                      open: inkedNotes,
+                      aim: graphAim,
+                      onView: (next) => patch({ graphView: next }),
+                      onOpen: (kind, id, newTab) => void openIn(paneFor(kind), kind, id, { newTab }),
+                      onMenu: (e, kind, id, title) => openCtx(e, kind, id, title)
+                    }
+                  : null
+              }
+              artifactComments={tab.kind === 'artifact' ? (artifactNotes[tab.id] ?? null) : null}
+              // The head folded, for the page in front: the way its tab's menu
+              // left it, or — the whole window being given to its pane — anyway.
+              artifactFull={tab.kind === 'artifact' && ((i === 1 && staged) || state.fullArtifacts.includes(tab.id))}
+              artifactStaged={i === 1 && staged}
+              onArtifactStage={toggleStage}
+              headHiddenOf={(t) => t.kind === 'artifact' && state.fullArtifacts.includes(t.id)}
+              onToggleHeadTab={(at) => {
+                const t = panesRef.current[i].tabs[at]
+                if (t?.kind === 'artifact' && t.id) headFor(t.id, !state.fullArtifacts.includes(t.id))
+              }}
+              // Each page's own, by its path: the one in front, and those kept
+              // standing behind their tabs.
+              artifactFor={(path) => ({
+                info: artifactCache[path] ?? null,
+                comments: artifactNotes[path] ?? null,
+                reveal: artifactReveal?.path === path ? artifactReveal : null,
+                full: (i === 1 && staged) || state.fullArtifacts.includes(path),
+                onKey: keyFromPage,
+                reloadAsked: artifactReloads[path] ?? 0,
+                poke: artifactPoke,
+                onTitle: (title) => {
+                  artifactTitled(path, title)
+                  if (keptRef.current.has(path)) shootSoon(8000)
+                },
+                onReread: () => artifactReread(path),
+                onComment: (op) => artifactComment(path, op),
+                onAnchored: (states) => setArtifactAnchors((prev) => ({ ...prev, [path]: states })),
+                onSendComment: (comment, now) => void sendComment(path, comment, now),
+                onDraft: (label, text) => void draftFromPage(path, label, text),
+                onActs: (acts) => setArtifactActs((prev) => ({ ...prev, [path]: acts })),
+                onKept: (kept) => setArtifactKept((prev) => ({ ...prev, [path]: kept })),
+                resetAsked: artifactResets[path] ?? 0,
+                homeAsked: homeAsked?.path === path ? homeAsked : NO_HOME_ASKED,
+                onHomeKey: () => void goHome(false)
+              })}
               onQuote={(text) =>
                 quoteInto(
                   split ? ((1 - i) as PaneIndex) : i,
@@ -4461,6 +5943,15 @@ export default function App(): React.JSX.Element {
               }
               signedOut={signedOut}
               cliMissing={cliMissing}
+              away={(() => {
+                const away = chatId && !tab.fresh ? awayMap.get(chatId) : undefined
+                if (!away || !chatId) return undefined
+                const th = threadById.get(chatId)
+                return { busy: away.busy, remote: th?.remote ?? null, via: th?.via ?? null, nudge: awayNudge[chatId] ?? 0 }
+              })()}
+              onCopyAway={() => void copyAway(i)}
+              phone={chatId && !tab.fresh ? (phones[chatId] ?? null) : null}
+              onPhone={chatId && !tab.fresh && !awayMap.has(chatId) ? (on) => togglePhone(i, on) : undefined}
               onCheckCli={askAuth}
               onWiki={(target, newTab, how) =>
                 followWiki(target, tab.kind === 'chat' ? i : undefined, newTab, how?.address)
@@ -4490,7 +5981,7 @@ export default function App(): React.JSX.Element {
                 if (tab.kind !== 'chat') return ''
                 const order = pathOrder(tab.id)
                 const at = order.indexOf(tab.id)
-                return at < 0 ? '' : `path ${at + 1} of ${order.length}`
+                return at < 0 ? '' : t('path {n} of {all}', { n: at + 1, all: order.length })
               })()}
               onSaveNote={(body) => {
                 if (tab.kind === 'note') saveNote(tab.id, body)
@@ -4533,7 +6024,7 @@ export default function App(): React.JSX.Element {
                 if (!ask) return
                 patchTab(i, { ask: null })
                 void window.lanes.answer(ask, approved)
-                if (approved) patchTab(i, { pending: { verb: 'Steeping', started: Date.now() } })
+                if (approved) patchTab(i, { pending: { verb: t('Steeping'), started: Date.now() } })
               }}
               onStop={() => {
                 if (chatId) void window.lanes.interrupt(chatId)
@@ -4556,6 +6047,32 @@ export default function App(): React.JSX.Element {
             />
           )
         })}
+
+        {/* The Pages bar kept at the edge: a tile for each page starred. */}
+        {state.pagesStrip ? (
+          <PagesStrip
+            pages={starredPages.map(barPageOf)}
+            home={state.homeArtifact && pagePaths.has(state.homeArtifact) && !starredPages.includes(state.homeArtifact) ? barPageOf(state.homeArtifact) : null}
+            homePath={state.homeArtifact}
+            showing={pageInFront}
+            starrable={pageInFront && !starredPages.includes(pageInFront) && pageInFront !== state.homeArtifact ? barPageOf(pageInFront) : null}
+            barOpen={pagesBar}
+            onOpen={(path) => {
+              setPagesBar(false)
+              openPage(path)
+            }}
+            onHome={() => {
+              setPagesBar(false)
+              void goHome()
+            }}
+            onStar={(path) => {
+              starPage(path)
+              shootSoon(0, 150)
+            }}
+            onMove={movePage}
+            onBar={togglePagesBar}
+          />
+        ) : null}
 
         {/*
           The note navigator is gone. It was the whole vault of notes in a
@@ -4622,6 +6139,8 @@ export default function App(): React.JSX.Element {
               setCtx(null)
               if (ctx.kind === 'note') void window.lanes.reveal(id)
             }}
+            // The menu says Copied and closes itself, so it is not closed here.
+            onCopy={(as) => (ctx.kind === 'note' ? copyNote(ctx.id, as) : Promise.resolve(false))}
             onNewChat={() => {
               const id = ctx.id
               setCtx(null)
@@ -4685,17 +6204,70 @@ export default function App(): React.JSX.Element {
               setFileCtx(null)
               void window.lanes.revealFound(f.path)
             }}
+            // Where main found it, whole — the path it handed out.
+            onCopy={(f) =>
+              navigator.clipboard.writeText(f.path).then(
+                () => true,
+                () => false
+              )
+            }
             onClose={() => setFileCtx(null)}
           />
         ) : null}
       </div>
 
-      <StatusBar
-        threads={oneEach.length}
-        notes={allNotes.length}
-        lanes={lanes.length}
-        sweptAt={sweptAt}
-      />
+      {staged ? null : (
+        // While something is read aloud, the bar is its player.
+        <StatusLine
+          onGo={goToReading}
+          onRate={readingRate}
+          bar={
+            <StatusBar
+              threads={oneEach.length}
+              notes={allNotes.length}
+              lanes={lanes.length}
+              sweptAt={sweptAt}
+              right={
+                update || updateLanded ? (
+                  <UpdateStatus update={update} landed={updateLanded} onRestart={restartUpdate} onCancel={cancelUpdate} />
+                ) : null
+              }
+            />
+          }
+        />
+      )}
+
+      {pagesBar ? (
+        <PagesBar
+          pages={starredPages.map(barPageOf)}
+          home={state.homeArtifact && pagePaths.has(state.homeArtifact) && !starredPages.includes(state.homeArtifact) ? barPageOf(state.homeArtifact) : null}
+          homePath={state.homeArtifact}
+          recent={[...allArtifacts]
+            .filter((a) => !starredPages.includes(a.path) && a.path !== state.homeArtifact)
+            .sort((a, b) => b.edited - a.edited)
+            .slice(0, 5)
+            .map((a) => barPageOf(a.path))}
+          shots={shots}
+          showing={pageInFront}
+          pinned={state.pagesStrip}
+          onOpen={(path) => {
+            closePagesBar()
+            if (path !== pageInFront) openPage(path)
+          }}
+          onHome={() => {
+            closePagesBar()
+            if (state.homeArtifact !== pageInFront) void goHome()
+          }}
+          onStar={starPage}
+          onMove={movePage}
+          onFind={() => {
+            setPagesBar(false)
+            setPalette({ newTab: false, kind: 'artifacts' })
+          }}
+          onPin={(on) => patch({ pagesStrip: on })}
+          onClose={closePagesBar}
+        />
+      ) : null}
 
       {newMenu ? (
         <NewMenu
@@ -4727,31 +6299,62 @@ export default function App(): React.JSX.Element {
         />
       ) : null}
 
+      {peek ? (
+        <NotePeek
+          path={peek}
+          onClose={() => setPeek(null)}
+          onOpen={(path) => {
+            setPeek(null)
+            void followWiki(path, undefined, true, true)
+          }}
+          onWiki={(target, newTab, how) => followWiki(target, undefined, newTab, how?.address)}
+        />
+      ) : null}
+
       {palette ? (
         <Palette
+          // Asked for again on another list (⌘O over ⌘K): opened anew on it.
+          key={palette.kind ?? 'all'}
           threads={oneEach}
           notes={allNotes}
+          artifacts={allArtifacts}
+          starredPages={starredPages}
           laneOf={laneOf}
           hasLanes={lanes.length > 0}
           targetFor={(kind) =>
             kind === 'chat' || kind === 'newChat'
-              ? 'opens in the thread pane'
+              ? t('opens in the thread pane')
               : kind === 'prompt' || kind === 'skill' || kind === 'review'
-                ? 'runs in a new thread'
+                ? t('runs in a new thread')
                 : kind === 'comment'
-                  ? 'opens in the note pane, at it'
-                  : 'opens in the note pane'
+                  ? t('opens in the note pane, at it')
+                  : kind === 'artifact' || kind === 'graph'
+                    ? t('opens on the right')
+                    : t('opens in the note pane')
           }
           prompts={state.prompts}
           review={(() => {
+            const front = activeTab(panes[1])
+            if (front?.kind === 'artifact') {
+              const notes = artifactNotes[front.id]
+              const n = notes?.ok ? notes.comments.filter((c) => c.status === 'open').length : 0
+              return n ? { path: front.id, title: artifactCache[front.id]?.title ?? front.title, count: n, artifact: true } : null
+            }
             if (!note || note.readOnly) return null
             const n = findComments(note.body).length
             return n ? { path: note.path, title: note.title, count: n } : null
           })()}
           onReview={(path) => {
             setPalette(null)
-            void goThrough(path)
+            if (isArtifactPath(path)) void goThroughArtifact(path)
+            else void goThrough(path)
           }}
+          frontArtifact={(() => {
+            const front = activeTab(panes[1])
+            return front?.kind === 'artifact'
+              ? { path: front.id, title: artifactCache[front.id]?.title ?? front.title, kept: Boolean(artifactKept[front.id]) }
+              : null
+          })()}
           onRunPrompt={(id, send) => {
             setPalette(null)
             runPrompt(id, send)
@@ -4769,6 +6372,28 @@ export default function App(): React.JSX.Element {
           commentHits={palComments}
           onOpenComment={(hit) => {
             setPalette(null)
+            // An artifact's comment: its page, at it — or, its page gone, its
+            // comments attached to the artifact in front.
+            if (hit.artifact) {
+              const front = activeTab(panesRef.current[1])
+              if (hit.artifact.orphan) {
+                if (front?.kind !== 'artifact') return
+                const to = front.id
+                void window.lanes.artifactReattach(hit.path, to).then(async (r) => {
+                  if (!r.ok) return
+                  setArtifactNotes((prev) => ({ ...prev, [to]: r }))
+                  // What the gone page kept may have come with them.
+                  const kept = await window.lanes.artifactStateInfo(to)
+                  setArtifactKept((prev) => ({ ...prev, [to]: kept }))
+                })
+                return
+              }
+              const id = hit.artifact.id
+              void openIn(1, 'artifact', hit.path).then(() =>
+                setArtifactReveal((was) => ({ path: hit.path, id, n: (was?.n ?? 0) + 1 }))
+              )
+              return
+            }
             void openIn(1, 'note', hit.path, {})
             setCommentLand((was) => ({ path: hit.path, from: hit.from, text: hit.text, n: (was?.n ?? 0) + 1 }))
           }}
@@ -4795,7 +6420,9 @@ export default function App(): React.JSX.Element {
           }}
           onPick={(kind, id, newTab) => {
             setPalette(null)
-            void openIn(targetPane(), kind, id, { newTab })
+            // The graph opens as ⌥3 opens it, centred on the note in front.
+            if (kind === 'graph') openGraph()
+            else void openIn(targetPane(), kind, id, { newTab })
           }}
         />
       ) : null}
@@ -4805,6 +6432,7 @@ export default function App(): React.JSX.Element {
       {settingsOpen ? (
         <SettingsPanel
           state={state}
+          systemLang={systemLang}
           patch={patch}
           setFlag={(k) => patch({ flags: { ...state.flags, [k]: !state.flags[k] } })}
           onMore={() => {
@@ -4818,6 +6446,7 @@ export default function App(): React.JSX.Element {
       {moreSettings ? (
         <Settings
           state={state}
+          systemLang={systemLang}
           models={models}
           lanes={lanes}
           vault={vault}
@@ -4844,6 +6473,7 @@ export default function App(): React.JSX.Element {
     </div>
     </VaultNamesContext.Provider>
     </FileMenuContext.Provider>
+    </ArtifactOpenContext.Provider>
     </WikiMenuContext.Provider>
   )
 }
@@ -4868,24 +6498,28 @@ function restoreTabs(
   // and a thread's name is kept under its root — so a tab restored onto a path
   // came back wearing the CLI's own opening-line fallback instead of its name.
   const titles = new Map(threads.map((t) => [t.id, over[t.root] ?? over[t.id] ?? t.title]))
-  const make = (t: SavedTab): TabState => ({
+  const make = (st: SavedTab): TabState => ({
     ...emptyTab(),
     key: tabUid(),
-    kind: t.kind,
-    id: t.id,
+    kind: st.kind,
+    id: st.id,
     fresh: false,
     hydrated: false,
     // Restored from a transcript that has a title of its own, so there is
     // nothing here for the namer to improve.
     provisional: false,
-    pinned: Boolean(t.pinned),
+    pinned: Boolean(st.pinned),
     // A note's real title needs the note list, which is still loading; the
     // filename stands in for the second or so until it lands.
     title:
-      t.kind === 'chat'
-        ? (titles.get(t.id) ?? 'New thread')
-        : (t.id.split('/').pop() ?? t.id).replace(/\.md$/, ''),
-    hist: { stack: [{ kind: t.kind, id: t.id, title: titles.get(t.id) ?? t.id }], i: 0 }
+      st.kind === 'chat'
+        ? (titles.get(st.id) ?? t('New thread'))
+        : st.kind === 'artifact'
+          ? (st.id.split('/').pop() ?? st.id)
+          : st.kind === 'graph'
+            ? t('Graph')
+            : (st.id.split('/').pop() ?? st.id).replace(/\.md$/, ''),
+    hist: { stack: [{ kind: st.kind, id: st.id, title: titles.get(st.id) ?? st.id }], i: 0 }
   })
 
   // Sorted by KIND, not by the pane the tab was saved under. Panes are
@@ -4912,11 +6546,11 @@ function restoreTabs(
     if (at) wasActive.add(`${at.kind}:${at.id}`)
   }
 
-  const build = (kind: TabKind): PaneState => {
+  const build = (pane: PaneIndex): PaneState => {
     // Pinned FIRST, then cap. Capping first would let six loose tabs crowd out
     // a pinned one — the exact tab the reader asked the app to keep.
     const mine = kept
-      .filter((t) => t.kind === kind)
+      .filter((t) => paneFor(t.kind) === pane)
       .sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)))
       .slice(0, MAX_TABS)
     const tabs = mine.map(make)
@@ -4924,8 +6558,8 @@ function restoreTabs(
     return { tabs, active: at < 0 ? 0 : at }
   }
 
-  const chats = build('chat')
+  const chats = build(0)
   // The chat pane is never empty at rest: with nothing to restore it opens on
   // a new chat, which is what ⌘T would have given you anyway.
-  return [chats.tabs.length ? chats : emptyPane(), build('note')]
+  return [chats.tabs.length ? chats : emptyPane(), build(1)]
 }

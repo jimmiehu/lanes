@@ -1,10 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react'
-import type { LaneDef, NoteEntry, RailMode, ThreadSummary } from '@shared/types'
+import type { ArtifactEntry, LaneDef, NoteEntry, RailMode, ThreadSummary } from '@shared/types'
+import type { Elsewhere } from '@shared/elsewhere'
+import { STARRED_KEYS, starredPagesOf } from '@shared/artifacts'
 import { age, byFolder, fold, folderLabel, folderSegments } from '../lib/format'
 import { laneLabel } from '@shared/lanes'
-import type { TabKind } from '../state/pane'
-import type { UpdateState } from '@shared/update'
-import UpdateLine from './UpdateLine'
+import { k, t, tn } from '@shared/i18n'
+/** What the rail lists: threads and notes. An artifact is found through ⌘K. */
+type TabKind = 'chat' | 'note'
+/** What a row can open: a thread, a note, or — a starred one — a page. */
+type OpenKind = TabKind | 'artifact'
 
 /**
  * The rail — one 250px column, two stacked cards with the desk showing between
@@ -32,6 +36,8 @@ export interface RailRow {
 interface Props {
   threads: ThreadSummary[]
   notes: NoteEntry[]
+  /** The vault's pages — its artifacts — for the starred ones' rows. */
+  pages: ArtifactEntry[]
   /** None is an answer: the rail then has no Lanes mode and names no lane. */
   lanes: LaneDef[]
   mode: RailMode
@@ -67,26 +73,28 @@ interface Props {
   loading: boolean
   laneOfChat: (id: string) => LaneDef | null
   /** Things currently showing in a pane — the row goes bold. */
-  showing: (kind: TabKind, id: string) => boolean
+  showing: (kind: OpenKind, id: string) => boolean
   titleOfNote: (path: string) => string
-  onOpen: (kind: TabKind, id: string, newTab: boolean) => void
+  onOpen: (kind: OpenKind, id: string, newTab: boolean) => void
   onContext: (e: React.MouseEvent, kind: TabKind, id: string, title: string) => void
   onDrag: (kind: TabKind, id: string) => void
   onDragEnd: () => void
   onHide: () => void
-  /** An update build/follow.sh has ready, said at the rail's foot; null when there is none. */
-  update: UpdateState | null
-  onRestartUpdate: () => void
-  onCancelUpdate: () => void
   /** Visible order, so ⌥↑↓ walks exactly what the rail shows. */
   onVisibleOrder: (rows: RailRow[]) => void
+  /**
+   * The threads another process is running right now — the Claude app, for a
+   * session on the phone — by id, and the threads of Lanes' own open to the
+   * phone (`phone`, Continue on phone). Their dot wears a ring.
+   */
+  elsewhere?: ReadonlyMap<string, Elsewhere & { phone?: boolean }>
 }
 
 const MODES: RailMode[] = ['recent', 'lanes', 'folders']
 const LABEL: Record<RailMode, string> = {
-  recent: 'Recent',
-  lanes: 'Lanes',
-  folders: 'Folders'
+  recent: k('Recent'),
+  lanes: k('Lanes'),
+  folders: k('Folders')
 }
 
 function Star({ filled }: { filled: boolean }): React.JSX.Element {
@@ -120,16 +128,52 @@ function Caret({ open }: { open: boolean }): React.JSX.Element {
   )
 }
 
-const ThreadDot = ({ waiting }: { waiting: boolean }): React.JSX.Element => (
+/**
+ * A thread's dot. Ink when its last word was yours. Ringed while another
+ * process runs it — the Claude app, for the phone — and the ring breathes
+ * while a turn is under way there.
+ */
+const ThreadDot = ({
+  waiting,
+  live
+}: {
+  waiting: boolean
+  live?: 'busy' | 'idle'
+}): React.JSX.Element => (
   <div
+    data-live={live}
+    className={live === 'busy' ? 'rail-live-busy' : undefined}
     style={{
       width: 7,
       height: 7,
       borderRadius: 99,
-      background: waiting ? 'var(--ink)' : 'var(--dot)',
+      background: waiting ? 'var(--ink)' : live ? 'var(--ink3)' : 'var(--dot)',
+      boxShadow: live ? '0 0 0 1.5px var(--card), 0 0 0 2.5px var(--ink3)' : undefined,
       flex: 'none'
     }}
   />
+)
+
+/**
+ * A thread that has been on the phone: a session started there, or one Lanes
+ * handed over. Drawn in the row's quietest grey, after the title — it says
+ * where a thread has been, not that anything needs doing.
+ */
+export const PhoneGlyph = ({ size = 10 }: { size?: number }): React.JSX.Element => (
+  <svg
+    data-phone="1"
+    width={Math.round(size * 0.7)}
+    height={size}
+    viewBox="0 0 7 10"
+    fill="none"
+    stroke="var(--mute)"
+    strokeWidth="1"
+    style={{ flex: 'none' }}
+    aria-hidden="true"
+  >
+    <rect x="0.5" y="0.5" width="6" height="9" rx="1.4" />
+    <path d="M2.6 7.7h1.8" strokeLinecap="round" />
+  </svg>
 )
 
 const NoteBar = (): React.JSX.Element => (
@@ -149,6 +193,10 @@ interface Row {
   kind?: TabKind
   id?: string
   waiting?: boolean
+  /** Running in another process right now — and whether a turn is, there. */
+  live?: 'busy' | 'idle'
+  /** A thread that has been on the phone (attached to claude.ai), or a note started on the iPhone. */
+  remote?: boolean
   sub?: string
   meta?: string
   here?: boolean
@@ -179,7 +227,7 @@ export default function Rail(p: Props): React.JSX.Element {
   /** A thread's lane as the chrome writes it — UNASSIGNED where there are lanes and it is in none. */
   const laneWord = (id: string): string => {
     const lane = p.laneOfChat(id)
-    return lane ? laneLabel(lane) : 'UNASSIGNED'
+    return lane ? laneLabel(lane) : t('UNASSIGNED')
   }
 
   const toggleDir = (key: string): void =>
@@ -210,30 +258,48 @@ export default function Rail(p: Props): React.JSX.Element {
   const rows: Row[] = []
   const order: RailRow[] = []
 
-  const threadRow = (t: ThreadSummary, padLeft: number, sub?: string): void => {
-    const here = p.showing('chat', t.id)
+  const threadRow = (th: ThreadSummary, padLeft: number, sub?: string): void => {
+    const here = p.showing('chat', th.id)
     // A thread that has been forked is still one thread and one row. The count
     // is the only thing the rail says about it — which path you are on is the
     // transcript's business, and it says so at the seam.
-    const paths = t.paths > 1 ? ` · ${t.paths} paths` : ''
+    const paths = th.paths > 1 ? ` · ${tn(th.paths, '{n} path', '{n} paths')}` : ''
+    const away = p.elsewhere?.get(th.id)
+    const live = away ? (away.busy ? 'busy' : 'idle') : undefined
+    // Said in the row's tooltip, after what it already says: where the thread
+    // has been, and that it is running somewhere else now.
+    const where = [
+      th.remote || away?.phone ? t('on your phone') : '',
+      away?.phone
+        ? live === 'busy'
+          ? t('answering your phone now')
+          : t('open to your phone now')
+        : live === 'busy'
+          ? t('answering in another app now')
+          : live
+            ? t('open in another app now')
+            : ''
+    ].filter(Boolean)
     rows.push({
-      key: `t:${t.id}`,
-      label: t.title,
+      key: `t:${th.id}`,
+      label: th.title,
       kind: 'chat',
-      id: t.id,
-      waiting: t.state.startsWith('left mid-thought'),
+      id: th.id,
+      waiting: th.waiting,
+      live,
+      remote: Boolean(th.remote || away?.phone),
       // Whichever of the two lines this row is using: RECENT puts the lane and
       // the age in a sub-line and leaves the meta empty, LANES does the reverse.
       sub: sub ? `${sub}${paths}` : sub,
-      meta: sub ? '' : `${age(t.touched)}${paths}`,
-      when: t.touched,
+      meta: sub ? '' : `${age(th.touched)}${paths}`,
+      when: th.touched,
       here,
       height: sub ? 42 : 28,
       padLeft,
       starrable: true,
-      title: `Thread${hasLanes ? ` · ${laneWord(t.id)}` : ''} — ${t.title}${paths}`
+      title: `${hasLanes ? t('Thread · {place} — {title}', { place: laneWord(th.id), title: th.title }) : t('Thread — {title}', { title: th.title })}${paths}${where.map((w) => ` · ${w}`).join('')}`
     })
-    order.push({ kind: 'chat', id: t.id })
+    order.push({ kind: 'chat', id: th.id })
   }
 
   const noteRow = (n: NoteEntry, padLeft: number, sub?: string): void => {
@@ -250,7 +316,11 @@ export default function Rail(p: Props): React.JSX.Element {
       height: sub ? 42 : 28,
       padLeft,
       starrable: true,
-      title: `Note · ${folderLabel(n.folder)}`
+      // The same small phone a thread on the phone carries: this one came from there.
+      remote: Boolean(n.phone),
+      title: n.phone
+        ? t('Note · {folder} · started on your iPhone', { folder: folderLabel(n.folder) })
+        : t('Note · {folder}', { folder: folderLabel(n.folder) })
     })
     order.push({ kind: 'note', id: n.path })
   }
@@ -298,7 +368,7 @@ export default function Rail(p: Props): React.JSX.Element {
       if (!narrowing && list.length > fold)
         rows.push({
           key: `m:${key}`,
-          label: shown ? 'Show less' : `${list.length - fold} more`,
+          label: shown ? t('Show less') : t('{n} more', { n: list.length - fold }),
           group: { open: shown, toggle: () => toggleMore(key) },
           height: 24,
           padLeft: 8
@@ -307,18 +377,18 @@ export default function Rail(p: Props): React.JSX.Element {
     section(
       '__recent_threads__',
       [...threadMatches].sort((a, b) => b.touched - a.touched),
-      'THREADS',
-      (t: ThreadSummary) => t.touched,
-      (t: ThreadSummary) =>
-        threadRow(t, 8, hasLanes ? `${laneWord(t.id)} · ${age(t.touched)}` : age(t.touched))
+      t('THREADS'),
+      (th: ThreadSummary) => th.touched,
+      (th: ThreadSummary) =>
+        threadRow(th, 8, hasLanes ? `${laneWord(th.id)} · ${age(th.touched)}` : age(th.touched))
     )
     section(
       '__recent_notes__',
       [...noteMatches].sort((a, b) => b.edited - a.edited),
-      'NOTES',
+      t('NOTES'),
       (n: NoteEntry) => n.edited,
       (n: NoteEntry) =>
-        noteRow(n, 8, `${(folderSegments(n.folder)[0] || 'VAULT').toUpperCase()} · ${age(n.edited)}`)
+        noteRow(n, 8, `${(folderSegments(n.folder)[0] || t('VAULT')).toUpperCase()} · ${age(n.edited)}`)
     )
   } else if (mode === 'lanes') {
     // Lanes answers "what am I working on", so it is threads only: a lane's
@@ -330,7 +400,7 @@ export default function Rail(p: Props): React.JSX.Element {
       if (list) list.push(t)
       else groups.set(key, [t])
     }
-    const bands = [...p.lanes.map((l) => ({ key: l.id, name: laneLabel(l) })), { key: '__none__', name: 'UNATTACHED' }]
+    const bands = [...p.lanes.map((l) => ({ key: l.id, name: laneLabel(l) })), { key: '__none__', name: t('UNATTACHED') }]
     for (const band of bands) {
       const all = (groups.get(band.key) ?? []).sort(byThread)
       if (narrowing && !all.length) continue
@@ -357,7 +427,7 @@ export default function Rail(p: Props): React.JSX.Element {
       if (all.length > cap) {
         rows.push({
           key: `m:${band.key}`,
-          label: `${all.length - cap} more`,
+          label: t('{n} more', { n: all.length - cap }),
           group: { open: false, toggle: () => toggleMore(band.key) },
           height: 24,
           padLeft: 25,
@@ -421,7 +491,7 @@ export default function Rail(p: Props): React.JSX.Element {
         if (child.notes.length > cap)
           rows.push({
             key: `m:${key}`,
-            label: `${child.notes.length - cap} more here — ⌘K finds them`,
+            label: t('{n} more here — ⌘K finds them', { n: child.notes.length - cap }),
             group: { open: false, toggle: () => toggleMore(key) },
             height: 24,
             padLeft: 8 + (depth + 1) * 17
@@ -436,7 +506,7 @@ export default function Rail(p: Props): React.JSX.Element {
         if (node.notes.length > cap)
           rows.push({
             key: 'm:__root__',
-            label: `${node.notes.length - cap} more here — ⌘K finds them`,
+            label: t('{n} more here — ⌘K finds them', { n: node.notes.length - cap }),
             group: { open: false, toggle: () => toggleMore('__root__') },
             height: 24,
             padLeft: 8
@@ -456,7 +526,10 @@ export default function Rail(p: Props): React.JSX.Element {
   /* ---------- the starred card ---------- */
   const starredThreads = p.threads.filter((t) => marks.has(t.id))
   const starredNotes = p.notes.filter((n) => marks.has(n.path))
-  const starCount = starredThreads.length + starredNotes.length
+  // In the order starred, as ⌥⌘1–9 count them.
+  const pageBy = new Map(p.pages.map((a) => [a.path, a]))
+  const starredPages = starredPagesOf(p.marks, new Set(pageBy.keys())).map((path) => pageBy.get(path) as ArtifactEntry)
+  const starCount = starredThreads.length + starredNotes.length + starredPages.length
 
   return (
     <div
@@ -487,7 +560,7 @@ export default function Rail(p: Props): React.JSX.Element {
           onClick={p.onToggleStarred}
           onMouseEnter={() => setHover('__star__')}
           onMouseLeave={() => setHover(null)}
-          title="Starred"
+          title={t('Starred')}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -509,7 +582,7 @@ export default function Rail(p: Props): React.JSX.Element {
               color: 'var(--mute)'
             }}
           >
-            STARRED
+            {t('STARRED')}
           </div>
           <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
             {starCount}
@@ -539,22 +612,41 @@ export default function Rail(p: Props): React.JSX.Element {
                   textWrap: 'pretty'
                 }}
               >
-                Nothing starred yet. Star any thread or note to keep it here.
+                {t('Nothing starred yet. Star any thread, note or page to keep it here.')}
               </div>
             ) : null}
-            {starredThreads.length ? <SectionLabel>THREADS</SectionLabel> : null}
+            {starredPages.length ? <SectionLabel>{t('PAGES')}</SectionLabel> : null}
+            {starredPages.map((a, n) => (
+              <StarredRow
+                key={`sp:${a.path}`}
+                label={a.title}
+                here={p.showing('artifact', a.path)}
+                glyph={<PageSquare />}
+                keys={n < STARRED_KEYS ? `⌥⌘${n + 1}` : undefined}
+                page={a.path}
+                onOpen={(newTab) => p.onOpen('artifact', a.path, newTab)}
+                onContext={(e) => e.preventDefault()}
+                onUnstar={() => p.onToggleMark(a.path)}
+              />
+            ))}
+            {starredThreads.length ? <SectionLabel>{t('THREADS')}</SectionLabel> : null}
             {starredThreads.map((t) => (
               <StarredRow
                 key={`st:${t.id}`}
                 label={t.title}
                 here={p.showing('chat', t.id)}
-                glyph={<ThreadDot waiting={t.state.startsWith('left mid-thought')} />}
+                glyph={
+                  <ThreadDot
+                    waiting={t.waiting}
+                    live={p.elsewhere?.get(t.id) ? (p.elsewhere.get(t.id)?.busy ? 'busy' : 'idle') : undefined}
+                  />
+                }
                 onOpen={(newTab) => p.onOpen('chat', t.id, newTab)}
                 onContext={(e) => p.onContext(e, 'chat', t.id, t.title)}
                 onUnstar={() => p.onToggleMark(t.id)}
               />
             ))}
-            {starredNotes.length ? <SectionLabel>NOTES</SectionLabel> : null}
+            {starredNotes.length ? <SectionLabel>{t('NOTES')}</SectionLabel> : null}
             {starredNotes.map((n) => (
               <StarredRow
                 key={`sn:${n.path}`}
@@ -598,7 +690,7 @@ export default function Rail(p: Props): React.JSX.Element {
                 whiteSpace: 'nowrap'
               }}
             >
-              {LABEL[m]}
+              {t(LABEL[m])}
             </div>
           ))}
         </div>
@@ -623,7 +715,7 @@ export default function Rail(p: Props): React.JSX.Element {
                 else (e.target as HTMLInputElement).blur()
               }
             }}
-            placeholder="Filter"
+            placeholder={t('Filter')}
             style={{
               width: '100%',
               height: 26,
@@ -651,7 +743,7 @@ export default function Rail(p: Props): React.JSX.Element {
         >
           {p.loading ? (
             <div style={{ padding: '8px 6px', font: '400 11px var(--sans)', color: 'var(--mute)' }}>
-              Reading your sessions…
+              {t('Reading your sessions…')}
             </div>
           ) : null}
           {!p.loading && !rows.length ? (
@@ -663,7 +755,7 @@ export default function Rail(p: Props): React.JSX.Element {
                 textWrap: 'pretty'
               }}
             >
-              {narrowing ? `Nothing matches “${p.query}”.` : 'Nothing here yet.'}
+              {narrowing ? t('Nothing matches “{query}”.', { query: p.query }) : t('Nothing here yet.')}
             </div>
           ) : null}
           {rows.map((r) => (
@@ -691,8 +783,6 @@ export default function Rail(p: Props): React.JSX.Element {
           ))}
         </div>
 
-        {p.update ? <UpdateLine update={p.update} onRestart={p.onRestartUpdate} onCancel={p.onCancelUpdate} /> : null}
-
         <div
           style={{
             flex: 'none',
@@ -708,13 +798,31 @@ export default function Rail(p: Props): React.JSX.Element {
             {/* While narrowing this is a ratio, not a total: a footer that keeps
                 reporting the whole vault while the list shows a slice of it is
                 the one thing on screen saying you are seeing everything. */}
-            {narrowing
-              ? `${threadMatches.length}/${p.threads.length} threads · ${noteMatches.length}/${p.notes.length} notes`
-              : `${p.threads.length} threads · ${p.notes.length} notes`}
+            {/* Each half kept whole: where a language's words do not fit on
+                one line, the count breaks at its dot rather than mid-phrase. */}
+            {(narrowing
+              ? t('{a}/{b} threads · {c}/{d} notes', {
+                  a: threadMatches.length,
+                  b: p.threads.length,
+                  c: noteMatches.length,
+                  d: p.notes.length
+                })
+              : t('{a} threads · {b} notes', { a: p.threads.length, b: p.notes.length })
+            )
+              .split(' · ')
+              .map((half, i, all) => (
+                <React.Fragment key={i}>
+                  <span style={{ whiteSpace: 'nowrap' }}>
+                    {half}
+                    {i < all.length - 1 ? ' ·' : ''}
+                  </span>
+                  {i < all.length - 1 ? ' ' : ''}
+                </React.Fragment>
+              ))}
           </div>
           <div
             onClick={() => p.onSort(p.sort === 'az' ? 'recent' : 'az')}
-            title={p.sort === 'az' ? 'Sorted by title — click for most recent' : 'Sorted by most recent — click for A–Z'}
+            title={p.sort === 'az' ? t('Sorted by title — click for most recent') : t('Sorted by most recent — click for A–Z')}
             style={{
               font: '600 8.5px var(--mono)',
               letterSpacing: '.1em',
@@ -723,7 +831,7 @@ export default function Rail(p: Props): React.JSX.Element {
               flex: 'none'
             }}
           >
-            {p.sort === 'az' ? 'A–Z' : 'RECENT'}
+            {p.sort === 'az' ? 'A–Z' : t('RECENT')}
           </div>
           <HideLink onClick={p.onHide} />
         </div>
@@ -757,7 +865,7 @@ function HideLink({ onClick }: { onClick: () => void }): React.JSX.Element {
       onClick={onClick}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
-      title="Hide · ⌥1"
+      title={t('Hide · ⌥1')}
       style={{
         font: '400 11px var(--sans)',
         color: hov ? 'var(--ink)' : 'var(--mute)',
@@ -765,7 +873,16 @@ function HideLink({ onClick }: { onClick: () => void }): React.JSX.Element {
         flex: 'none'
       }}
     >
-      hide
+      {t('hide')}
+    </div>
+  )
+}
+
+/** A page in a frame, as its tab draws it: a square drawn as its edge. */
+function PageSquare(): React.JSX.Element {
+  return (
+    <div style={{ width: 14, display: 'flex', justifyContent: 'center', flex: 'none' }}>
+      <div style={{ width: 8, height: 8, borderRadius: 2, boxShadow: 'inset 0 0 0 1.5px var(--dot)' }} />
     </div>
   )
 }
@@ -774,6 +891,8 @@ function StarredRow({
   label,
   here,
   glyph,
+  keys,
+  page,
   onOpen,
   onContext,
   onUnstar
@@ -781,6 +900,10 @@ function StarredRow({
   label: string
   here: boolean
   glyph: React.ReactNode
+  /** The key that opens it, said quietly at the row's end: a starred page's ⌥⌘N. */
+  keys?: string
+  /** A starred page's path, on the row for what reads the rail. */
+  page?: string
   onOpen: (newTab: boolean) => void
   onContext: (e: React.MouseEvent) => void
   onUnstar: () => void
@@ -789,6 +912,7 @@ function StarredRow({
   return (
     <div
       data-row="1"
+      data-starred-page={page}
       onClick={(e) => onOpen(e.metaKey)}
       onContextMenu={onContext}
       onMouseEnter={() => setHov(true)}
@@ -820,12 +944,15 @@ function StarredRow({
       >
         {label}
       </div>
+      {keys && !hov ? (
+        <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>{keys}</div>
+      ) : null}
       <div
         onClick={(e) => {
           e.stopPropagation()
           onUnstar()
         }}
-        title="Unstar"
+        title={t('Unstar')}
         style={{
           width: 17,
           height: 17,
@@ -917,7 +1044,7 @@ function RowView({
       }}
     >
       {row.group ? <Caret open={row.group.open} /> : null}
-      {row.kind === 'chat' ? <ThreadDot waiting={Boolean(row.waiting)} /> : null}
+      {row.kind === 'chat' ? <ThreadDot waiting={Boolean(row.waiting)} live={row.live} /> : null}
       {row.kind === 'note' ? <NoteBar /> : null}
 
       <div style={{ flex: 1, minWidth: 0 }}>
@@ -957,6 +1084,8 @@ function RowView({
         ) : null}
       </div>
 
+      {row.remote ? <PhoneGlyph /> : null}
+
       {row.starrable ? (
         <div
           data-pin="1"
@@ -964,7 +1093,7 @@ function RowView({
             e.stopPropagation()
             onStar()
           }}
-          title={starred ? 'Unstar' : 'Star'}
+          title={starred ? t('Unstar') : t('Star')}
           style={{
             width: 17,
             height: 17,
@@ -1064,7 +1193,7 @@ export function RailShell({
       onClick={hidden ? onShow : undefined}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
-      title={hidden ? 'Browse threads and notes · ⌥1' : undefined}
+      title={hidden ? t('Browse threads and notes · ⌥1') : undefined}
       style={{
         flex: 'none',
         width: shifted ? SHUT : OPEN,

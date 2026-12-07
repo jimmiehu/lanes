@@ -24,10 +24,22 @@
 //     `npm run install-app` (build/refresh.sh) copies its build in holding
 //     the same lock;
 //   - what runs out of the installed bundle is found by its path as it is, so
-//     a running "Lanes (2).app" or "Lanes [2.app" is not replaced either.
+//     a running "Lanes (2).app" or "Lanes [2.app" is not replaced either;
+//   - the copy can be made first, with `--stage`, while the app still runs:
+//     it lands in a folder of its own beside the app, checked whole, and
+//     nothing else is touched; an install told `--staged` that folder only
+//     renames, and leaves nothing beside the app; a folder that is not a
+//     copy of the same new app is not used (the install copies as before)
+//     and is removed; a folder outside the app's own is never touched; a
+//     staged install refused, as when the app was opened again, leaves the
+//     old app and removes the copy; a different app is not staged at all;
+//     and a staged folder an hour old is cleared by the next --stage.
 //
 // `open` and the notification are stand-ins; nothing outside the check's own
 // folder is touched.
+//
+// Red before --stage (update-status): it was an unknown switch, so the whole
+// install ran in its place — the app replaced while it was still running.
 //
 // Red at the commit before: there was no build/swap.sh. One at a time, and
 // the path as it is: red before them — two swaps at once both failed and left
@@ -36,7 +48,7 @@
 //
 //   node checks/swap.mjs
 import { spawn, spawnSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -102,6 +114,7 @@ const bundle = (at, which, { id = 'com.example.lanes-check', sign = true } = {})
   }
   return at
 }
+const verifies = (at) => spawnSync('codesign', ['--verify', '--strict', '--deep', at]).status === 0
 const which = (at) => (existsSync(join(at, 'Contents/Resources/which')) ? readFileSync(join(at, 'Contents/Resources/which'), 'utf8') : null)
 const swap = (from, to, ...more) => spawnSync('/bin/bash', [script, from, to, ...more], { env, encoding: 'utf8' })
 const TO = join(apps, 'Lanes.app')
@@ -156,10 +169,79 @@ writeFileSync(join(tampered, 'Contents/Resources/which'), 'changed after signing
 refused('an app that does not match its signature', tampered)
 
 // Something running out of the installed bundle: its path is all the swap can see of it.
-const running = spawn('/usr/bin/perl', ['-e', 'sleep 30', join(TO, 'Contents/MacOS/Lanes')])
+// It outlives the swap's wait for helpers, which on a busy Mac (a slow `ps` per
+// poll) runs past half a minute; each stand-in is killed right after its swap.
+const running = spawn('/usr/bin/perl', ['-e', 'sleep 120', join(TO, 'Contents/MacOS/Lanes')])
 await new Promise((r) => setTimeout(r, 300))
 refused('the installed app running', NEW)
 running.kill()
+
+/* ---------- the copy made first: --stage, then --staged ---------- */
+
+{
+  reset()
+  // One an earlier app staged and never installed, an hour and more ago.
+  const stale = join(apps, '.Lanes-staged.stale')
+  mkdirSync(join(stale, 'new.app'), { recursive: true })
+  // Two hours old, set from here: `touch -d '2 hours ago'` is GNU's, and the
+  // Mac's touch refuses it, so the folder never aged there.
+  const twoHoursAgo = new Date(Date.now() - 2 * 3600 * 1000)
+  utimesSync(stale, twoHoursAgo, twoHoursAgo)
+  const staged = swap(NEW, TO, '--stage')
+  const dir = staged.stdout.trim()
+  ok('--stage says the folder it copied into', staged.status === 0 && dirname(dir) === apps && /^\.Lanes-staged\./.test(dir.split('/').pop() ?? ''), `${staged.status} ${staged.stdout} ${staged.stderr}`)
+  ok('a copy of the new app, whole, in it', which(join(dir, 'new.app')) === 'new' && verifies(join(dir, 'new.app')))
+  ok('and the installed app untouched', which(TO) === 'old')
+  ok('a staged folder an hour old is cleared', !existsSync(stale))
+  ok('nothing said, nothing opened', lines(notes).length === 0 && lines(opened).length === 0)
+  const before = lines(join(box, 'swap.log')).length
+  const sleeper = spawn('/bin/sleep', ['0.4'])
+  const done = swap(NEW, TO, '--wait', String(sleeper.pid), '--staged', dir, '--reopen')
+  const said = lines(join(box, 'swap.log')).slice(before)
+  ok('--staged installs that copy', done.status === 0 && which(TO) === 'new' && verifies(TO), done.stderr)
+  ok('and says it was the one made before', said.some((l) => / {2}updated .*\(prepared before Lanes quit\)$/.test(l)), said.join(' | '))
+  ok('and leaves nothing beside the app', leftovers().length === 0, leftovers().join(', '))
+  ok('and reopens it when asked', JSON.stringify(lines(opened)) === JSON.stringify([TO]), lines(opened).join(' | '))
+}
+{
+  // A copy of another new app is not this install's: not used, and removed.
+  reset()
+  const other = bundle(join(builds, 'Other-new.app'), 'other-new')
+  const dir = swap(other, TO, '--stage').stdout.trim()
+  const r = swap(NEW, TO, '--staged', dir)
+  const said = lines(join(box, 'swap.log')).slice(-1)[0] ?? ''
+  ok('a staged copy of another app is not used: the install copies its own', r.status === 0 && which(TO) === 'new' && !/prepared/.test(said), `${r.stderr} ${said}`)
+  ok('and that copy is removed', !existsSync(dir) && leftovers().length === 0, leftovers().join(', '))
+}
+{
+  // A folder that is not one --stage makes beside this app is never touched.
+  reset()
+  const elsewhere = join(builds, '.Lanes-staged.elsewhere')
+  bundle(join(elsewhere, 'new.app'), 'elsewhere')
+  writeFileSync(join(elsewhere, 'from'), NEW)
+  const r = swap(NEW, TO, '--staged', elsewhere)
+  ok('a staged folder outside the app’s own is ignored, and kept', r.status === 0 && which(TO) === 'new' && which(join(elsewhere, 'new.app')) === 'elsewhere', r.stderr)
+  rmSync(elsewhere, { recursive: true, force: true })
+}
+{
+  // Opened again before the renames: refused, the old app as it was, the copy gone.
+  reset()
+  const dir = swap(NEW, TO, '--stage').stdout.trim()
+  const running = spawn('/usr/bin/perl', ['-e', 'sleep 120', join(TO, 'Contents/MacOS/Lanes')])
+  await new Promise((r) => setTimeout(r, 300))
+  const r = swap(NEW, TO, '--staged', dir, '--reopen')
+  running.kill()
+  ok('a staged install with the app running: refused', r.status !== 0 && which(TO) === 'old', r.stderr)
+  ok('and the copy removed, nothing beside the app', !existsSync(dir) && leftovers().length === 0, leftovers().join(', '))
+  ok('and said, and reopened as it was', /Lanes was not updated/.test(lines(notes)[0] ?? '') && JSON.stringify(lines(opened)) === JSON.stringify([TO]))
+}
+{
+  // A different app is not staged at all, and nothing is said of it.
+  reset()
+  const r = swap(bundle(join(builds, 'Other.app'), 'other', { id: 'com.example.other' }), TO, '--stage')
+  ok('--stage refuses a different app, and leaves nothing', r.status !== 0 && r.stdout.trim() === '' && leftovers().length === 0 && which(TO) === 'old', `${r.status} ${r.stdout} ${leftovers().join(', ')}`)
+  ok('with no notification: the install still copies for itself', lines(notes).length === 0)
+}
 
 /* ---------- a first install, and one started from inside ---------- */
 
@@ -194,7 +276,6 @@ const start = (from, to, ...more) =>
     c.stderr.on('data', (d) => (said += d))
     c.on('close', (status) => done({ status, said: said.trim() }))
   })
-const verifies = (at) => spawnSync('codesign', ['--verify', '--strict', '--deep', at]).status === 0
 const installs = () => lines(join(box, 'swap.log')).filter((l) => / {2}updated /.test(l)).length
 const LOCK = join(apps, '.Lanes-install.lock')
 
@@ -272,7 +353,7 @@ if (harmless) {
 // nothing, or is no pattern at all: either way the app looked closed.
 const odd = async (name) => {
   const to = bundle(join(apps, name), 'old')
-  const running = spawn('/usr/bin/perl', ['-e', 'sleep 30', join(to, 'Contents/MacOS/Lanes')])
+  const running = spawn('/usr/bin/perl', ['-e', 'sleep 120', join(to, 'Contents/MacOS/Lanes')])
   await sleep(300)
   const r = await start(NEW, to)
   running.kill()

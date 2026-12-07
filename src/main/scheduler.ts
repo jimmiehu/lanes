@@ -6,6 +6,7 @@ import { dueSlot } from '../shared/schedule'
 import type { PromptRun, RanNotice, SavedPrompt, StartOptions, StreamEvent } from '../shared/types'
 import type { CliSession } from './cli'
 import { flushNow, loadState, patchState } from './state'
+import { t } from '../shared/i18n.ts'
 
 /**
  * PROMPTS THAT KEEP TIME, run from main.
@@ -65,7 +66,7 @@ export async function settleRuns(): Promise<void> {
     const runs = { ...st.runs }
     for (const [id, r] of Object.entries(runs)) {
       if (r.outcome === 'running') {
-        runs[id] = { ...r, outcome: 'error', note: 'stopped when Lanes quit', ask: undefined }
+        runs[id] = { ...r, outcome: 'error', note: t('stopped when Lanes quit'), ask: undefined }
         moved = true
       } else if (r.ask) {
         runs[id] = { ...r, ask: undefined }
@@ -146,14 +147,14 @@ export function startScheduler(deps: Deps): { poke: () => void } {
           update({
             outcome: 'asked',
             ask: e.request,
-            note: `wants a yes for ${e.request.tool}: ${e.request.summary}`
+            note: t('wants a yes for {tool}: {what}', { tool: e.request.tool, what: e.request.summary })
           })
           break
         case 'error': {
           const hit = limitIn(e.message)
           update(
             hit
-              ? { outcome: 'limit', note: hit.resetsAt ? `resets ${clockAt(hit.resetsAt)}` : hit.said }
+              ? { outcome: 'limit', note: hit.resetsAt ? t('resets {time}', { time: clockAt(hit.resetsAt) }) : hit.said }
               : { outcome: 'error', note: e.message.split('\n')[0].slice(0, 200) }
           )
           break
@@ -167,7 +168,7 @@ export function startScheduler(deps: Deps): { poke: () => void } {
         case 'exit':
           if (outcome === 'asked') break
           if (outcome === 'running')
-            update({ outcome: 'error', note: 'the CLI stopped before it answered', finishedAt: Date.now() })
+            update({ outcome: 'error', note: t('the CLI stopped before it answered'), finishedAt: Date.now() })
           over()
           break
         default:

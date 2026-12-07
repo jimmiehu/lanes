@@ -2,6 +2,8 @@
   "node": [
     "pathways.mjs",
     "transcript.mjs",
+    "artifact-csp.mjs",
+    "artifact-keys.mjs",
     "limit.mjs",
     "session-clock.mjs",
     "usage.mjs",
@@ -27,7 +29,19 @@
     "vault-roots.mjs",
     "vault-chooser.mjs",
     "open-links.mjs",
-    "install-app.mjs"
+    "artifact-paths.mjs",
+    "artifact-comments.mjs",
+    "artifact-actions.mjs",
+    "artifact-threads.mjs",
+    "install-app.mjs",
+    "graph.mjs",
+    "i18n.mjs",
+    "read-aloud.mjs",
+    "eleven.mjs",
+    "setup-plan.mjs",
+    "elsewhere.mjs",
+    "link.mjs",
+    "qr.mjs"
   ],
   "nodeNoStrip": [
     "edit-fuzz.mjs",
@@ -35,7 +49,9 @@
     "command-turn.mjs",
     "context-window.mjs",
     "cli-grant.mjs",
+    "session-prompt.mjs",
     "follow.mjs",
+    "follow-check.mjs",
     "swap.mjs"
   ],
   "smoke": [
@@ -51,6 +67,86 @@
     "prompts-settings"
   ],
   "checks": {
+    "artifact-comment.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-spoof.js": {
+      "stub": "artifact",
+      "timeout": 120,
+      "after": "test ! -e {vault}/.lanes/actions && test ! -e {vault}/.lanes/artifact-state"
+    },
+    "artifact-send.js": {
+      "stub": "artifact",
+      "timeout": 200
+    },
+    "artifact-draft.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-act.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-state.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-home.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-draft-restored.js": {
+      "stub": "artifact",
+      "timeout": 120,
+      "seed": {
+        "tabs": [
+          [
+            { "kind": "chat", "id": "5a3e0001-0000-4000-8000-000000000001" },
+            { "kind": "chat", "id": "5a3e0002-0000-4000-8000-000000000002" }
+          ],
+          []
+        ],
+        "activeTab": [1, 0],
+        "attachments": { "5a3e0001-0000-4000-8000-000000000001": "projects/garden/board.html" }
+      },
+      "note": "restores two sample threads with the second in front, the first attached to the page the check writes"
+    },
+    "page-note-link.js": { "stub": "artifact", "timeout": 120 },
+    "artifact-open.js": {
+      "stub": "artifact",
+      "timeout": 120
+    },
+    "artifact-reload.js": {
+      "stub": "artifact",
+      "timeout": 120
+    },
+    "artifact-full.js": {
+      "stub": "artifact",
+      "timeout": 120
+    },
+    "artifact-window.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "artifact-pages.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
+    "pages-bar.js": {
+      "stub": "artifact",
+      "timeout": 180
+    },
+    "artifact-tab-keys.js": {
+      "stub": "artifact",
+      "timeout": 120
+    },
+    "artifact-sandbox.js": {
+      "stub": "artifact",
+      "timeout": 150,
+      "env": { "LANES_DEBUG_FRAMES": "1" },
+      "after": "node checks/frame-process.mjs /private/tmp/lanes-check-logs/artifact-sandbox.log"
+    },
     "autonomous-ask.js": {},
     "blank-tab.js": {},
     "branch.js": {
@@ -81,14 +177,31 @@
       "stub": "slow",
       "after": "node checks/update-plan.mjs {follow} reopen"
     },
+    "update-check.js": {
+      "followCheck": true
+    },
     "update-quit.js": {
       "update": true,
       "after": "node checks/update-plan.mjs {follow} quit"
+    },
+    "update-landed.js": {
+      "landed": "ok"
+    },
+    "update-missed.js": {
+      "update": true,
+      "landed": "missed"
     },
     "context-live.js": {
       "stub": "window"
     },
     "copy-block.js": {},
+    "note-link.js": {},
+    "read-aloud-eleven.js": {
+      "timeout": 180,
+      "env": { "LANES_CURL": "checks/stand-ins/eleven-curl.sh", "LANES_PLAIN_KEYS": "1" },
+      "note": "ElevenLabs is stood in for by checks/stand-ins/eleven-curl.sh: nothing leaves the machine"
+    },
+    "read-aloud.js": { "fixture": "thread", "timeout": 180, "note": "stands in for the speech synthesizer; reads a note it seeds and the fixture's thread" },
     "doc.js": {
       "fixture": "thread",
       "note": "thread, not sample: on a vault with no thread its thread half reports 'not run'; the thread fixture is what serves it"
@@ -118,6 +231,10 @@
     },
     "head.js": {
       "fixture": "thread"
+    },
+    "graph.js": {
+      "timeout": 150,
+      "note": "starts from the most linked note the rail lists (the sample's hub, rim and spoke link each other), clicks its neighbours on the canvas, reads its keystones' pixels, leans on the runner's aged notes for the edited filter, and waits up to one thirty-second sweep for a note it writes"
     },
     "headings.js": {},
     "highlight.js": {
@@ -294,6 +411,8 @@
     },
     "seam.js": {},
     "session-clock.js": {},
+    "language.js": {},
+    "settings-version.js": {},
     "shedding.js": {},
     "signed-out.js": {
       "stub": "signedout",
@@ -319,6 +438,12 @@
     },
     "thread-links.js": {
       "fixture": "thread"
+    },
+    "doc-links.js": {
+      "fixture": "thread",
+      "env": { "LANES_OPEN_LOG": "/private/tmp/lanes-check-logs/doc-links.opened" },
+      "after": "node checks/open-log.mjs /private/tmp/lanes-check-logs/doc-links.opened {vault}",
+      "note": "links to a letter outside the vault, spaces in its name: each click is logged as opened by main (LANES_OPEN_LOG), and nothing really opens"
     },
     "thread-text.js": {
       "live": true,
@@ -346,6 +471,43 @@
     },
     "to-start.js": {
       "fixture": "thread"
+    },
+    "phone-session.js": {
+      "fixture": "thread",
+      "phone": { "turnAt": 25000, "endAt": 45000 },
+      "timeout": 150,
+      "note": "a stand-in phone (checks/stand-ins/phone.mjs) holds the fixture's thread, takes a turn at 25 s and lets go at 45 s"
+    },
+    "phone-note-mark.js": {
+      "note": "a note whose header says source: iPhone carries the rail's phone mark; one that only says it in its body does not"
+    },
+    "phone-look.js": {
+      "fixture": "thread",
+      "phone": { "turnAt": 100000, "endAt": 110000 },
+      "note": "for --shot: the rail's mark and ring and the note over the composer, the phone holding the thread"
+    },
+    "phone-switch.js": {
+      "fixture": "thread",
+      "env": { "STUB_TRANSCRIPT": "1", "STUB_DELAY": "1500", "STUB_RC_DELAY": "1200", "STUB_RC_TURN_MS": "14000", "STUB_RC_ANSWER_MS": "2500" },
+      "timeout": 150,
+      "note": "Continue on phone: the stand-in CLI answers Remote Control as the CLI does and takes a turn from the phone 14 s after it came on"
+    },
+    "phone-refused.js": {
+      "fixture": "thread",
+      "env": { "STUB_TRANSCRIPT": "1", "STUB_RC": "refuse" },
+      "timeout": 90,
+      "note": "the stand-in refuses Remote Control in the CLI's cloud-session words"
+    },
+    "phone-switch-look.js": {
+      "fixture": "thread",
+      "env": { "STUB_TRANSCRIPT": "1" },
+      "note": "for --shot: a thread turned over to the phone, the card, the head's sign and the rail's ring"
+    },
+    "phone-copy.js": {
+      "fixture": "thread",
+      "phone": { "turnAt": 100000, "endAt": 110000 },
+      "timeout": 120,
+      "note": "the stand-in phone holds the fixture's thread for the whole run"
     },
     "undo.js": {
       "timeout": 120
@@ -397,6 +559,14 @@
     "palette-threads.js": {
       "threads": "many",
       "note": "every thread under THREADS, dated by its lines; note rows name their file"
+    },
+    "setup.js": {
+      "fixture": "empty",
+      "seed": { "lanes": [], "readOnlyFolders": [], "language": "en" },
+      "env": { "LANES_SETUP": "1" },
+      "timeout": 150,
+      "after": "node checks/setup-files.mjs {vault}",
+      "note": "runs in the setup window first (walks every screen, clicks Set up), then in the main window; LANES_SETUP opens setup on the empty fixture and answers the folder picker with LANES_VAULT"
     }
   }
 }

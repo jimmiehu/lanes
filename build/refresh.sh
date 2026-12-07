@@ -133,7 +133,10 @@ if [ -n "$pid" ]; then
     fail "Lanes built, not installed: a turn is running in it. The next run installs it, once that turn lands."
   fi
   osascript -e 'quit app "Lanes"' >/dev/null 2>&1 || true
-  for _ in $(seq 1 30); do
+  # Up to two minutes: a Lanes with an update ready copies it before it goes,
+  # saying "Installing the update" (src/main/update.ts), and gives that as
+  # long before it goes anyway.
+  for _ in $(seq 1 300); do
     [ -z "$(running_pid)" ] && break
     sleep 0.4
   done

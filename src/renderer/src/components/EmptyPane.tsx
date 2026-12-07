@@ -1,5 +1,6 @@
 import React from 'react'
 import { paneShell } from './Pane'
+import { t, tn } from '@shared/i18n'
 import type { TabKind } from '../state/pane'
 
 export interface EmptyRow {
@@ -126,10 +127,10 @@ export function EmptyBody({
   // nothing kept — an empty labelled list would be a worse answer than a
   // different question.
   const rows = (starred.length ? starred : recent).slice(0, 4)
-  const label = starred.length ? 'STARRED' : 'RECENT'
+  const label = starred.length ? t('STARRED') : t('RECENT')
   const pendingLabel = isNote
-    ? `${pending} open task${pending === 1 ? '' : 's'}`
-    : `${pending} waiting on you`
+    ? tn(pending, '{n} open task', '{n} open tasks')
+    : t('{n} waiting on you', { n: pending })
 
   return (
     <div
@@ -251,7 +252,7 @@ export function EmptyBody({
               color: 'var(--faint)'
             }}
           >
-            {isNote ? 'NOTE PANE' : 'THREAD PANE'}
+            {isNote ? t('NOTE PANE') : t('THREAD PANE')}
           </div>
           <div
             style={{
@@ -261,7 +262,7 @@ export function EmptyBody({
               textAlign: 'center'
             }}
           >
-            {isNote ? 'No note open' : 'No thread open'}
+            {isNote ? t('No note open') : t('No thread open')}
           </div>
           {/* "always open here" is doing the teaching: it states the pane's
               role, which is the one thing a new user does not know. */}
@@ -275,8 +276,8 @@ export function EmptyBody({
             }}
           >
             {isNote
-              ? 'Notes always open here. Start one, pick one up, follow a link out of a thread, or search.'
-              : 'Conversations always open here. Pick one up where you left it, or search.'}
+              ? t('Notes always open here. Start one, pick one up, follow a link out of a thread, or search.')
+              : t('Conversations always open here. Pick one up where you left it, or search.')}
           </div>
         </div>
 
@@ -286,16 +287,16 @@ export function EmptyBody({
               press if the only thing it offered was other people's notes. */}
           {onNew ? (
             <ActionChip
-              label="New note"
+              label={t('New note')}
               keyHint="⌘N"
-              title="A new note, here — named by what you type in its title"
+              title={t('A new note, here — named by what you type in its title')}
               onClick={onNew}
             />
           ) : null}
           <ActionChip
-            label="Search everything"
+            label={t('Search everything')}
             keyHint="⌘K"
-            title="Threads, notes and open tasks"
+            title={t('Threads, notes and open tasks')}
             onClick={onSearch}
           />
           {pending > 0 ? (
@@ -303,8 +304,8 @@ export function EmptyBody({
               label={pendingLabel}
               title={
                 isNote
-                  ? 'Unchecked tasks across every note'
-                  : 'Threads where the last word was yours'
+                  ? t('Unchecked tasks across every note')
+                  : t('Threads where the last word was yours')
               }
               onClick={onPending}
             />

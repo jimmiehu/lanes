@@ -1,27 +1,33 @@
 import { laneOfPath as sharedLaneOfPath, type LaneLike } from '@shared/lanes'
+import { t, type Lang } from '@shared/i18n'
 
 /** "4m", "3h", "6d" — the sidebar's age column. */
 export function age(ms: number): string {
   const s = Math.round((Date.now() - ms) / 1000)
-  if (s < 60) return `${Math.max(1, s)}s`
+  if (s < 60) return t('{n}s', { n: Math.max(1, s) })
   const m = Math.round(s / 60)
-  if (m < 60) return `${m}m`
+  if (m < 60) return t('{n}m', { n: m })
   const h = Math.round(m / 60)
-  if (h < 24) return `${h}h`
-  return `${Math.round(h / 24)}d`
+  if (h < 24) return t('{n}h', { n: h })
+  return t('{n}d', { n: Math.round(h / 24) })
 }
 
 /** "4m ago", "yesterday", "3w ago" — how a note says when it was last edited. */
 export function ago(ms: number): string {
   const mins = Math.round((Date.now() - ms) / 60000)
-  if (mins < 60) return `${Math.max(1, mins)}m ago`
+  if (mins < 60) return t('{n}m ago', { n: Math.max(1, mins) })
   const h = Math.round(mins / 60)
-  if (h < 24) return `${h}h ago`
+  if (h < 24) return t('{n}h ago', { n: h })
   const d = Math.round(h / 24)
-  if (d === 1) return 'yesterday'
-  if (d < 30) return `${d}d ago`
+  if (d === 1) return t('yesterday')
+  if (d < 30) return t('{n}d ago', { n: d })
   const w = Math.round(d / 7)
-  return w < 9 ? `${w}w ago` : `${Math.round(d / 30)}mo ago`
+  return w < 9 ? t('{n}w ago', { n: w }) : t('{n}mo ago', { n: Math.round(d / 30) })
+}
+
+/** "640 B", "2.1 KB" — how big a thing the details panel names is, a page's state at most 64 KB. */
+export function sizeLabel(bytes: number): string {
+  return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`
 }
 
 /**
@@ -112,8 +118,13 @@ export function isReadOnly(path: string, folders: readonly string[] | undefined)
 export const isRoot = (folder: string): boolean => !folder || folder === '.'
 
 export const folderLabel = (folder: string): string =>
-  isRoot(folder) ? 'vault root' : folder
+  isRoot(folder) ? t('vault root') : folder
 
 /** The path segments of a folder, with the root sentinel meaning "none". */
 export const folderSegments = (folder: string): string[] =>
   isRoot(folder) ? [] : folder.split('/')
+
+/** A language, named in the one the window speaks: what SYSTEM is now. */
+export function langName(l: Lang): string {
+  return l === 'de' ? t('German') : t('English')
+}

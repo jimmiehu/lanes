@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ModelDef } from '../shared/types'
+import { k } from '../shared/i18n.ts'
 
 /**
  * The folder every session runs in and every note is read from — the
@@ -42,7 +43,7 @@ export const MODELS: ModelDef[] = [
     id: 'opus',
     cliId: 'claude-opus-5',
     name: 'OPUS 5',
-    note: 'deepest reasoning, slowest',
+    note: k('deepest reasoning, slowest'),
     dot: 'var(--ink)',
     window: 200000
   },
@@ -50,7 +51,7 @@ export const MODELS: ModelDef[] = [
     id: 'sonnet',
     cliId: 'claude-sonnet-5',
     name: 'SONNET 5',
-    note: 'balanced — the default',
+    note: k('balanced — the default'),
     dot: 'var(--ink3)',
     window: 200000
   },
@@ -58,7 +59,7 @@ export const MODELS: ModelDef[] = [
     id: 'haiku',
     cliId: 'claude-haiku-4-5-20251001',
     name: 'HAIKU 4.5',
-    note: 'fastest, cheapest',
+    note: k('fastest, cheapest'),
     dot: 'var(--mute)',
     window: 200000
   }
@@ -68,15 +69,15 @@ export const DEFAULT_MODEL = 'sonnet'
 
 /** The playful verb set from the design; one is picked per turn. */
 export const VERBS: { ing: string; past: string }[] = [
-  { ing: 'Steeping', past: 'Steeped' },
-  { ing: 'Crunching', past: 'Crunched' },
-  { ing: 'Toasting', past: 'Toasted' },
-  { ing: 'Percolating', past: 'Percolated' },
-  { ing: 'Marinating', past: 'Marinated' },
-  { ing: 'Whisking', past: 'Whisked' },
-  { ing: 'Simmering', past: 'Simmered' },
-  { ing: 'Kneading', past: 'Kneaded' },
-  { ing: 'Brewing', past: 'Brewed' },
-  { ing: 'Reducing', past: 'Reduced' },
-  { ing: 'Proofing', past: 'Proofed' }
+  { ing: k('Steeping'), past: k('Steeped') },
+  { ing: k('Crunching'), past: k('Crunched') },
+  { ing: k('Toasting'), past: k('Toasted') },
+  { ing: k('Percolating'), past: k('Percolated') },
+  { ing: k('Marinating'), past: k('Marinated') },
+  { ing: k('Whisking'), past: k('Whisked') },
+  { ing: k('Simmering'), past: k('Simmered') },
+  { ing: k('Kneading'), past: k('Kneaded') },
+  { ing: k('Brewing'), past: k('Brewed') },
+  { ing: k('Reducing'), past: k('Reduced') },
+  { ing: k('Proofing'), past: k('Proofed') }
 ]

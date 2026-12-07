@@ -476,6 +476,10 @@ The writing rules, all in the editor's own keymap:
   link's faint underline to full ink and gives it the pointer. A link to a note
   that does not exist yet makes it, in the new-note folder, and opens it —
   writing `[[a name]]` and `⌘`-clicking it is how a note grows another.
+-  **A right-click on a link** opens the menu the same link has in READ: a
+  note's for a wikilink, a vault path or a link to a note, *Copy link to this
+  note* among it; a file's for a link to any other file. Before, a right-click
+  in the editor did nothing at all.
 
 **Typing is not a shortcut.** The window answers keys of its own, and a key
 typed into a note must not fire one, so every key without `⌘` or `⌃` stops at
@@ -851,9 +855,10 @@ rest, in the app.
 
 ## A note as a PDF
 
-`pdf`, beside `copy` in the writing bar, or *Export as PDF…* on any note's
-context menu — including a note you are not looking at, since main reads it
-itself.
+The pdf sign — a page with an arrow, beside copy in the writing bar — or
+*Export as PDF…* on any note's context menu, including a note you are not
+looking at, since main reads it itself. While it is made the sign dims; a tick
+says it was saved.
 
 **The PDF cannot drift from the screen, by construction.** A hidden window loads
 the app's own bundle with `?print=<path>` and mounts the same `Doc` component
@@ -898,6 +903,95 @@ panel is invisible to a renderer script, and a claim that cannot be checked is
 a claim to be believed.
 `checks/pdf.js` drives the app and `checks/pdf-file.mjs` reads the bytes that
 land — A4, more than one page, real fonts rather than a picture of text.
+
+## Reading a note aloud
+
+The play button ▸, beside `pdf` in the writing bar, reads the note from its
+title down in one of the Mac's own voices; with words selected in it, it reads
+those words. It is grey at rest, like the words beside it, and ink while this
+note is being read: a pause sign while it reads, play while it is paused, and a
+press pauses or goes on. Edit → Speech →
+**Read Aloud** (⌥⌘R) does the same from anywhere — with nothing being read, it
+reads the note in the pane that has the focus — and **Stop Reading Aloud**
+(⌥⌘.) stops. A thread reads aloud too: see [Reading a thread
+aloud](threads.md#reading-a-thread-aloud).
+
+**What is read is what READ shows,** a block at a time: the title once, the
+headings, paragraphs, list items (a numbered list with its numbers), tasks,
+quotes and tables, row by row. A link says its label, a bare address its site
+(`docs.example.org`), a `[[wikilink]]` the note's name, a path its last part.
+Not read: front matter, code blocks, images, rules, an embedded note, comments,
+HTML and its comments — none of them is prose, and a voice spelling out a
+shell command helps nobody. The words come from the draft on screen, not the
+file, so what you hear is what you see. `src/shared/speech.ts`.
+
+**While it reads, the status bar is its player.** Three bars rise and fall
+beside *Reading aloud*, the note's title and how far along it is, *3 of 14*;
+then ⌖, which takes you to the reading — its tab in front, wherever you have
+gone since, and the paragraph being read in view (the title does the same);
+then ⏮ back a
+paragraph (to the start of this one, if it is well under way), pause or go
+on, ⏭ on a paragraph, the speed — 0.8× to 2×, a click for the next, kept with
+the one in Settings — and ✕ to stop. The reading is the window's, not the
+pane's: it goes on while you open other things, and starting another ends it.
+
+**The paragraph being read is washed** — a step on the grey ramp, `--speak`,
+painted by the CSS Custom Highlight API as find's marks are, so nothing is put
+into the page — and the pane **follows it**: a paragraph out of sight is
+brought up, as long as the one before it was in view. Scroll away to read
+something else and it leaves you there; ⌖ in the status bar brings you back,
+and the pane follows again from there. In WRITE the editor draws only the lines near the screen, so nothing is
+washed there; the note is read all the same.
+
+**Pause keeps the place.** A pause cancels the line and keeps the last word
+boundary the voice reported; going on starts again at that word. A change of
+speed does the same, so the new pace starts where you were.
+
+**The voice is the Mac's, and matches the note.** Each note is read in a voice
+of its own language — German or English, told from its commonest words, with
+code, addresses and paths left out of the count — so a German note is not
+read with an English accent. A paragraph keeps the note's language unless it
+plainly is the other one, a quotation say; a few English words in German do
+not change the voice. The voice for each language is
+the best one installed (a Premium or Enhanced voice, or any other a Mac does
+not come with — somebody downloaded it — then the system's own, then the
+familiar ones; never the joke voices), or the one picked in Settings →
+Interface → **Read aloud**. Speaking is the window's speech synthesis, which on
+a Mac is the system's: nothing is sent anywhere, and a voice that says it
+speaks through a server is never used. With no voice at all the status bar says
+so, and where to find them: System Settings → Accessibility → Read & Speak
+(Spoken Content before macOS 26).
+
+**The voices a Mac comes with are small.** Out of the box it has Samantha and
+Anna in their smallest form, and they sound thin. Apple's Premium voices are
+free and far more natural, but each is a download: System Settings →
+Accessibility → Read & Speak, ⓘ beside System voice, the language on the left,
+then a voice and its Premium version (before macOS 26, Spoken Content → System
+voice → Manage Voices…). When the best a
+language has is a small voice, Settings → Interface → Read aloud says so,
+names a few worth having, and opens that pane. The window's speech engine
+reads its list of voices once, so a voice downloaded while Lanes is open is
+read in after Lanes is reopened.
+
+**Or ElevenLabs' voices, if you want them.** Settings → Interface → Read
+aloud → Voices: *ElevenLabs*, with your API key, reads in a voice of your
+account's instead — one for English and one for German, and the model — and
+everything above stays as it is: the same player, washing, following and
+speed. Each line is sent to ElevenLabs as it comes up, with a little of the
+lines either side so it is spoken as part of a run, and the next two are asked
+for while this one plays, so there is no gap between them; the first takes a
+moment, and the status bar says *getting the voice…* meanwhile. Pause holds
+the line where it is. A line heard once is kept on the Mac and plays from
+there next time, at no cost. If ElevenLabs refuses — the key, no characters
+left, a voice gone — or cannot be reached, the Mac's voice reads on from that
+line and the status bar says why. What is sent, and how, is in
+[PRIVACY.md](../PRIVACY.md#the-network). `checks/eleven.mjs` holds the
+requests and `checks/read-aloud-eleven.js` drives it against a stand-in for
+ElevenLabs; nothing is sent from either.
+
+The system's own *Start Speaking* is still in Edit → Speech, for whatever is
+selected anywhere. `checks/read-aloud.mjs` holds what is said and the voice;
+`checks/read-aloud.js` drives a note and a thread with a stand-in synthesizer.
 
 ## A note too long to draw
 
@@ -1121,7 +1215,9 @@ app's safety mode: Standard makes the edits, Guarded asks for each one.
 **Every open comment, from ⌘K.** The note index gathers open comments as it
 gathers open tasks, in the pass that already reads every note, and patches them
 as a note is written. ⌘K's **COMMENTS**, beside TASKS, is a row per comment:
-what it says, and under it its note and what it is about, sixty at most — with
+what it says, and under it its note and what it is about, sixty of the notes'
+at most, with an artifact's comments listed beside them (see
+[Artifacts](artifacts.md#sending-them-to-claude)) — with
 nothing typed, the notes touched last first; typed, the ones whose words,
 anchor or note match, and in ALL they are rows among the others once something
 is typed. `↵` opens the note at the comment — scrolled to it, a fold it is in

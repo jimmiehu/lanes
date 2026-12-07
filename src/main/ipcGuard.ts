@@ -1,4 +1,5 @@
 import type { AppState, LaneDef, SafetyId } from '../shared/types'
+import { isLanguage } from '../shared/i18n.ts'
 
 /**
  * WHAT THE RENDERER HANDS MAIN, CHECKED AT THE DOOR.
@@ -42,7 +43,34 @@ const SHAPES: Record<string, (v: unknown) => boolean> = {
   lanes: (v) => Array.isArray(v) && v.every(isLane),
   readOnlyFolders: (v) => Array.isArray(v) && v.every(isString),
   newNoteFolder: isString,
+  // The home chip's artifact: a path, judged by `artifactPath` at each use, or none.
+  homeArtifact: (v) => v === null || isString(v),
+  // The pages drawn with the whole pane: paths, each judged when it is drawn.
+  fullArtifacts: (v) => Array.isArray(v) && v.every(isString),
   safety: isSafety,
+  // Main builds its menu and its dialogs in it, so only a language it speaks.
+  language: isLanguage,
+  // Read aloud's voices: only the two engines there are — the other one sends
+  // the words being read off this Mac, so nothing but its own name turns it on.
+  speechEngine: (v) => v === 'mac' || v === 'elevenlabs',
+  elevenVoices: (v) =>
+    isRecord(v) &&
+    Object.entries(v).every(
+      ([k, x]) => (k === 'en' || k === 'de') && isRecord(x) && isString(x.id) && /^[A-Za-z0-9]{8,40}$/.test(x.id) && isString(x.name)
+    ),
+  elevenModel: isString,
+  // The phone link: whether anything listens, and where. A port that is no
+  // port, or a switch that is no boolean, and the whole setting is refused.
+  phoneLink: (v) =>
+    isRecord(v) &&
+    typeof v.on === 'boolean' &&
+    typeof v.port === 'number' &&
+    Number.isInteger(v.port) &&
+    v.port >= 1024 &&
+    v.port <= 65535 &&
+    isString(v.rule) &&
+    v.rule.length <= 4000 &&
+    isString(v.notesInto),
   // A list with anything but prompts in it is refused whole: saved short, it
   // would quietly delete the prompts it left out.
   prompts: (v) => Array.isArray(v) && v.every(isRecord)
@@ -96,4 +124,55 @@ export function lanesIn(v: unknown): LaneDef[] {
 /** The read-only folders a state file holds, read the same way: the strings among them. */
 export function foldersIn(v: unknown): string[] {
   return Array.isArray(v) ? v.filter(isString) : []
+}
+
+/**
+ * WHO IS ASKING: a message from a window's own page — its main frame — and
+ * from nothing framed inside it. The window holds one frame, an artifact's
+ * page, sandboxed and given no preload, so it has no bridge to ask through;
+ * this is the door that would stay shut if it ever found one. The print
+ * window's page is its own main frame, and answers to the same rule.
+ *
+ * Asked of what electron hands every handler (`event.senderFrame`,
+ * `event.sender.mainFrame`), loosely typed, so a check can ask it in node.
+ */
+export function fromMainFrame(e: unknown): boolean {
+  if (!isRecord(e)) return false
+  const from = e.senderFrame
+  const sender = e.sender
+  const main = typeof sender === 'object' && sender !== null ? (sender as { mainFrame?: unknown }).mainFrame : undefined
+  return from !== null && from !== undefined && from === main
+}
+
+/**
+ * THE ADDRESSES OF EVERY FRAME INSIDE THE WINDOW THAT SENT A MESSAGE — its
+ * main frame left out — read off what electron hands every handler
+ * (`event.sender.mainFrame.framesInSubtree`, each frame's `url`). A frame
+ * gone by the time it is asked has no address and is left out; anything not
+ * shaped as electron shapes it is no frame at all. What `frameServes`
+ * (src/shared/artifacts.ts) is asked of: which page an artifact's frame
+ * really shows, which the window, holding the frame sandboxed, cannot read.
+ */
+export function framesOf(e: unknown): string[] {
+  if (!isRecord(e) || typeof e.sender !== 'object' || e.sender === null) return []
+  const main = (e.sender as { mainFrame?: unknown }).mainFrame
+  if (typeof main !== 'object' || main === null) return []
+  let all: unknown
+  try {
+    all = (main as { framesInSubtree?: unknown }).framesInSubtree
+  } catch {
+    return []
+  }
+  if (!Array.isArray(all)) return []
+  const urls: string[] = []
+  for (const f of all) {
+    if (f === main || typeof f !== 'object' || f === null) continue
+    try {
+      const url = (f as { url?: unknown }).url
+      if (typeof url === 'string') urls.push(url)
+    } catch {
+      /* gone between the list and the ask */
+    }
+  }
+  return urls
 }

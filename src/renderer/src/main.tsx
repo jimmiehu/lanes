@@ -2,7 +2,9 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import App from './App'
 import PrintView from './components/PrintView'
+import Setup from './components/Setup'
 import './styles/global.css'
+import { setLang } from '@shared/i18n'
 
 // dev: surface renderer errors to the capture harness
 ;(window as unknown as { __errs: string[] }).__errs = []
@@ -25,10 +27,23 @@ window.addEventListener('unhandledrejection', (e) => (window as unknown as { __e
  * measured in the milliseconds before `printToPDF`.
  */
 const printing = new URLSearchParams(window.location.search).get('print')
+// A print window is told its language in the URL; the app sets its own from the setting.
+if (printing && new URLSearchParams(window.location.search).get('lang') === 'de') setLang('de')
+
+/**
+ * `?setup=1` is the setup window (main's setup.ts): the same bundle on its
+ * own screen, before there is a folder — so nothing of the app is mounted
+ * that would ask for one.
+ */
+const setup = new URLSearchParams(window.location.search).get('setup') === '1'
 
 createRoot(document.getElementById('root') as HTMLElement).render(
   printing ? (
     <PrintView path={printing} />
+  ) : setup ? (
+    <StrictMode>
+      <Setup />
+    </StrictMode>
   ) : (
     <StrictMode>
       <App />

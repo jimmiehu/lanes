@@ -119,11 +119,11 @@ const VAULT_PATH = /^\/?(?:[\w.-]+\/)+[\w.-]+\.md$/
  * as `file:/x` or `file:x` it read as a scheme of its own and went to the web's
  * handler — straight to the system, which opened whatever was there. The
  * slashes past the scheme's own two are the path's, so `file:///x` and
- * `file:/x` are both `/x`.
+ * `file:/x` are both `/x`, and so is `file://localhost/x`.
  */
 export function fileAddress(href: string): { path: string; note: boolean } | null {
   let h = href.trim()
-  const file = /^file:(?:\/\/)?/i.exec(h)
+  const file = /^file:(?:\/\/(?:localhost(?=\/))?)?/i.exec(h)
   if (file) h = h.slice(file[0].length)
   else if (/^[a-z][a-z0-9+.-]*:/i.test(h)) return null
   h = h.replace(/[?#].*$/, '')
@@ -137,10 +137,21 @@ export function fileAddress(href: string): { path: string; note: boolean } | nul
   return { path: h, note: /\.md$/i.test(h) }
 }
 
+/**
+ * A link's address as written between its parentheses. CommonMark's own way to
+ * write one with spaces in it is in angle brackets —
+ * `[the letter](</Users/…/Verein/Kündigung Gartenparzelle.pdf>)` — and the
+ * brackets are the link's, not the path's. A name with a pair of parentheses
+ * in it, `Form%20(1).xlsx`, is read whole: the pattern takes one level of them.
+ */
+export function linkHref(raw: string): string {
+  return raw.length > 1 && raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw
+}
+
 export function parseRuns(input: string): Run[] {
   const runs: Run[] = []
   const pattern =
-    /(\{==.+?==\})|(\{>>.*?<<\})|(==(?=[^\s=])(?:\{==.+?==\}|\{>>.*?<<\}|`[^`]+`|[^=])+?(?<=[^\s={])==)|(\[\[[^\]]+\]\])|(\*\*[^*]+\*\*)|(`[^`]+`)|(\[[^\]]+\]\([^)\s]+\))|(\*[^*\s][^*]*\*)|(\/?(?:[\w.-]+\/)+[\w.-]+\.md)/g
+    /(\{==.+?==\})|(\{>>.*?<<\})|(==(?=[^\s=])(?:\{==.+?==\}|\{>>.*?<<\}|`[^`]+`|[^=])+?(?<=[^\s={])==)|(\[\[[^\]]+\]\])|(\*\*[^*]+\*\*)|(`[^`]+`)|(\[[^\]]+\]\((?:<[^<>\n]+>|(?:[^()\s]|\([^()\s]*\))+)\))|(\*[^*\s][^*]*\*)|(\/?(?:[\w.-]+\/)+[\w.-]+\.md)/g
   let last = 0
   let m: RegExpExecArray | null
 
@@ -181,7 +192,7 @@ export function parseRuns(input: string): Run[] {
     }
     else if (tok.startsWith('[')) {
       const split = tok.indexOf('](')
-      const href = tok.slice(split + 2, -1)
+      const href = linkHref(tok.slice(split + 2, -1))
       for (const r of parseRuns(tok.slice(1, split))) runs.push({ ...r, href })
     } else if (VAULT_PATH.test(tok)) {
       // The path stays as written — it is what was announced; it just becomes

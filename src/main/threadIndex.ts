@@ -6,7 +6,8 @@ import { laneFromPaths } from './lanes'
 import { lanesIn } from './ipcGuard'
 import { noteAt, noteIndex, refIn, resolveIn, type NoteIndex } from './notes'
 import { familyRoot } from '../shared/pathways'
-import { distill, refreshVaultRoots, TOUCH } from './sessions'
+import { distill, refreshVaultRoots, TOUCH, UNTITLED } from './sessions'
+import { k, t, tn } from '../shared/i18n.ts'
 import type {
   LaneDef,
   LinkedNote,
@@ -55,8 +56,12 @@ import type {
  *
  * 7: a record says when its thread last moved (`lastAt`), from its lines'
  * timestamps rather than the file's mtime. Every cached record predates it.
+ *
+ * 8: a record says whether the thread has been on the phone (`remote`, its
+ * claude.ai session from the transcript's `bridge-session` lines) and which
+ * program last wrote it (`via`). A file that has not moved may have both.
  */
-const CACHE_VERSION = 7
+const CACHE_VERSION = 8
 
 const cacheFile = (): string => join(app.getPath('userData'), 'lanes-index.json')
 
@@ -372,21 +377,22 @@ async function weighted(): Promise<Weights> {
 
 /* ---------- what the app asks it ---------- */
 
+/** How long a thread has been quiet, as `quiet for` says it — in German, `seit`, which wants the dative. */
 function humanGap(ms: number): string {
   const mins = Math.max(1, Math.round(ms / 60000))
-  if (mins < 60) return `${mins} minute${mins === 1 ? '' : 's'}`
+  if (mins < 60) return tn(mins, 'quiet for {n} minute', 'quiet for {n} minutes')
   const hours = Math.round(mins / 60)
-  if (hours < 24) return `${hours} hour${hours === 1 ? '' : 's'}`
+  if (hours < 24) return tn(hours, 'quiet for {n} hour', 'quiet for {n} hours')
   const days = Math.round(hours / 24)
-  if (days < 30) return `${days} day${days === 1 ? '' : 's'}`
+  if (days < 30) return tn(days, 'quiet for {n} day', 'quiet for {n} days')
   const months = Math.round(days / 30)
-  return `${months} month${months === 1 ? '' : 's'}`
+  return tn(months, 'quiet for {n} month', 'quiet for {n} months')
 }
 
 /** The sidebar's second line. Chats waiting for you are out of scope for v1. */
 function stateLine(r: ThreadRecord): string {
-  if (r.lastRole === 'you') return 'left mid-thought'
-  return `quiet for ${humanGap(Date.now() - r.lastAt)}`
+  if (r.lastRole === 'you') return t('left mid-thought')
+  return humanGap(Date.now() - r.lastAt)
 }
 
 /**
@@ -430,15 +436,20 @@ function summarise(pathways: Pathways): ThreadSummary[] {
       const face = r.id === root ? (newest.get(root) ?? r) : r
       return {
         id: r.id,
-        title: r.title,
+        title: r.title === UNTITLED && !r.named ? t(UNTITLED) : r.title,
         named: r.named,
         started: r.started,
         touched: face.lastAt,
         messageCount: face.messageCount,
         lane: laneFromPaths(r.touches, lanes, VAULT),
         state: stateLine(face),
+        waiting: face.lastRole === 'you',
         root,
-        paths: size.get(root) ?? 1
+        paths: size.get(root) ?? 1,
+        // Its own, not the face's: the link is to this session's page, and a
+        // path cut from it in Lanes carries the same lines up to the cut.
+        remote: r.remote ?? null,
+        via: face.via ?? null
       }
     })
     .sort((a, b) => b.touched - a.touched)
@@ -460,11 +471,11 @@ const LINKED_CAP = 8
 
 /** What the thread did with the note, for the row's mono meta line. */
 const EVIDENCE: Record<TouchKind, string> = {
-  [TOUCH.write]: 'written',
-  [TOUCH.edit]: 'edited',
-  [TOUCH.read]: 'read',
-  [TOUCH.shell]: 'in a command',
-  [TOUCH.mention]: 'mentioned'
+  [TOUCH.write]: k('written'),
+  [TOUCH.edit]: k('edited'),
+  [TOUCH.read]: k('read'),
+  [TOUCH.shell]: k('in a command'),
+  [TOUCH.mention]: k('mentioned')
 }
 
 /**
@@ -483,7 +494,51 @@ export async function linkedNotes(id: string): Promise<LinkedNote[]> {
     if (out.length >= LINKED_CAP) break
     const hit = noteAt(w.notes, path)
     if (!hit || out.some((n) => n.path === hit)) continue
-    out.push({ ...refIn(w.notes, hit), why: EVIDENCE[vec.by.get(path)!.kind] })
+    out.push({ ...refIn(w.notes, hit), why: t(EVIDENCE[vec.by.get(path)!.kind]) })
+  }
+  return out
+}
+
+/**
+ * The pages this thread worked on — the vault's .html files, by the same rule
+ * as `linkedNotes`, which keeps to notes: best first, with what it did to
+ * each. `pages` is the vault's pages now, so one moved or deleted is no row.
+ */
+export async function linkedPages(id: string, pages: ReadonlySet<string>): Promise<{ path: string; why: string }[]> {
+  const w = await weighted()
+  const vec = w.vectors.get(id)
+  if (!vec) return []
+  const out: { path: string; why: string }[] = []
+  for (const path of vec.order) {
+    if (out.length >= LINKED_CAP) break
+    if (!pages.has(path) || out.some((p) => p.path === path)) continue
+    out.push({ path, why: t(EVIDENCE[vec.by.get(path)!.kind]) })
+  }
+  return out
+}
+
+/**
+ * Every thread's notes, for the graph's threads: what each thread's details
+ * list as NOTES IN CONTEXT, by the same rule — `linkedNotes`, asked of every
+ * thread at once. One point per conversation, so only a family's root is
+ * asked: its paths share the opening that the weighting is read from, and a
+ * graph that drew each path would draw one thread three times.
+ */
+export async function threadNotes(pathways: Pathways = {}): Promise<Map<string, string[]>> {
+  await refresh()
+  const w = await weighted()
+  const out = new Map<string, string[]>()
+  for (const s of summarise(pathways)) {
+    if (s.id !== s.root) continue
+    const vec = w.vectors.get(s.id)
+    if (!vec) continue
+    const notes: string[] = []
+    for (const path of vec.order) {
+      if (notes.length >= LINKED_CAP) break
+      const hit = noteAt(w.notes, path)
+      if (hit && !notes.includes(hit)) notes.push(hit)
+    }
+    if (notes.length) out.set(s.id, notes)
   }
   return out
 }
@@ -507,7 +562,8 @@ export async function linkedNotes(id: string): Promise<LinkedNote[]> {
 export async function chatsOfNote(
   path: string,
   attached: string[] = [],
-  pathways: Pathways = {}
+  pathways: Pathways = {},
+  wrote = false
 ): Promise<ThreadSummary[]> {
   // `threads()` refreshes and these do not, so a rail that renders before the
   // first thread list would otherwise show every note as having no chats.
@@ -516,6 +572,14 @@ export async function chatsOfNote(
   const ids = new Set(attached)
   const note = noteAt(w.notes, path)
   if (note) for (const id of w.chatsByNote.get(note) ?? []) ids.add(id)
+  // Any other path of the vault — an artifact — by itself: every path a
+  // thread touched is kept, not only notes. `wrote` keeps the threads that
+  // wrote or edited it, for the thread a comment on an artifact goes to.
+  else
+    for (const id of w.threadsByPath.get(path) ?? []) {
+      const kind = w.vectors.get(id)?.by.get(path)?.kind ?? 0
+      if (!wrote || kind >= TOUCH.edit) ids.add(id)
+    }
 
   // One row per thread. A family's paths all carry the copied prefix, so they
   // all touched this note — but they are one conversation, and a note that
@@ -558,13 +622,20 @@ const FOLDER_CAP = 2
  */
 const RELATED_FLOOR = 0.02
 
+/**
+ * What a thread did to a note, as `whyLine` says it: `wrote`, which German
+ * says as its participle (`geschrieben`), its sentences being built round
+ * `haben` — so `edited`, `read` and `mentioned` are the same German as the
+ * row's EVIDENCE. Translated where the sentence is made.
+ */
 const VERB: Record<TouchKind, string> = {
-  [TOUCH.write]: 'wrote',
-  [TOUCH.edit]: 'edited',
-  [TOUCH.read]: 'read',
-  [TOUCH.shell]: 'touched',
-  [TOUCH.mention]: 'mentioned'
+  [TOUCH.write]: k('wrote'),
+  [TOUCH.edit]: k('edited'),
+  [TOUCH.read]: k('read'),
+  [TOUCH.shell]: k('touched'),
+  [TOUCH.mention]: k('mentioned')
 }
+const verb = (kind: TouchKind): string => t(VERB[kind])
 
 interface Shared {
   path: string
@@ -584,8 +655,8 @@ interface Shared {
  * losing its shape.
  */
 function quoted(title: string, max = 48): string {
-  const t = title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
-  return `“${t}”`
+  const cut = title.length > max ? `${title.slice(0, max - 1).trimEnd()}…` : title
+  return t('“{title}”', { title: cut })
 }
 
 /** Two titles in one sentence get half the room each, or the row runs four lines deep. */
@@ -613,29 +684,29 @@ function whyLine(shared: Shared[]): { why: string; weak: boolean } {
 
   if (notes.length >= 3) {
     return strong(
-      `Shares ${notes.length} notes with this thread, ${quoted(notes[0].title!)} most of all.`
+      t('Shares {n} notes with this thread, {note} most of all.', { n: notes.length, note: quoted(notes[0].title!) })
     )
   }
   if (notes.length === 2) {
     return strong(
-      `Also worked on ${quoted(notes[0].title!, PAIR)} and ${quoted(notes[1].title!, PAIR)}.`
+      t('Also worked on {one} and {other}.', { one: quoted(notes[0].title!, PAIR), other: quoted(notes[1].title!, PAIR) })
     )
   }
   if (notes.length === 1) {
     const { mine, theirs, title } = notes[0]
-    const t = quoted(title!)
-    if (mine === theirs) return strong(`Both threads ${VERB[mine]} ${t}.`)
-    return strong(`${cap(VERB[theirs])} ${t} — this thread ${VERB[mine]} it.`)
+    const note = quoted(title!)
+    if (mine === theirs) return strong(t('Both threads {did} {note}.', { did: verb(mine), note }))
+    return strong(cap(t('{they} {note} — this thread {did} it.', { they: verb(theirs), note, did: verb(mine) })))
   }
 
   const folder = shared.find((s) => isFolder(s.path))
   if (folder) {
-    return { why: `Working the same corner of the vault — ${folder.path.replace(/\/$/, '')}.`, weak: true }
+    return { why: t('Working the same corner of the vault — {folder}.', { folder: folder.path.replace(/\/$/, '') }), weak: true }
   }
 
   const file = shared[0]
-  if (file) return strong(`Also touched ${basename(file.path)}.`)
-  return { why: 'Surfaced by overlap with this thread.', weak: true }
+  if (file) return strong(t('Also touched {file}.', { file: basename(file.path) }))
+  return { why: t('Surfaced by overlap with this thread.'), weak: true }
 }
 
 /**

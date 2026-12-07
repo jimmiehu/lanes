@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type {
+  ArtifactEntry,
   CommentHit,
   LaneDef,
   NoteEntry,
@@ -15,7 +16,9 @@ import { firstLine } from '@shared/prompts'
 import { describe } from '@shared/schedule'
 import { age } from '../lib/format'
 import { laneLabel } from '@shared/lanes'
+import { k, t, tn } from '@shared/i18n'
 import { CommentGlyph } from './Comments'
+import GraphGlyph from './GraphGlyph'
 
 /**
  * What a tab holding this thing is doing — the same three facts its glyph in
@@ -26,7 +29,7 @@ export interface OpenMark {
   unseen: boolean
 }
 
-export type PalKind = 'all' | 'chats' | 'notes' | 'tasks' | 'comments' | 'waiting' | 'prompts'
+export type PalKind = 'all' | 'chats' | 'notes' | 'artifacts' | 'tasks' | 'comments' | 'waiting' | 'prompts'
 export type PalSort = 'recent' | 'az' | 'folder'
 
 export interface PalRow {
@@ -37,8 +40,10 @@ export interface PalRow {
    * is a saved prompt and `skill` one of the vault's skills, and ↵ RUNS either.
    * `review` is the pass over the comments of the note in front, run the same way.
    * `comment` is an open comment in a note, which opens the note at it.
+   * `artifact` is an `.html` page in the vault, which opens on the right.
+   * `graph` is the graph of the vault's notes, which opens on the right too.
    */
-  kind: 'chat' | 'note' | 'new' | 'newChat' | 'task' | 'prompt' | 'skill' | 'review' | 'comment'
+  kind: 'chat' | 'note' | 'artifact' | 'graph' | 'new' | 'newChat' | 'task' | 'prompt' | 'skill' | 'review' | 'comment'
   id: string
   title: string
   sub: string
@@ -54,6 +59,8 @@ export interface PalRow {
   changed?: number
   /** A scheduled prompt's schedule, `WEEKDAYS 06:00` — when it next runs by itself. */
   when?: string
+  /** A thread whose last word was yours — what WAITING keeps. */
+  waiting?: boolean
   /** Matched on its text rather than its name; `sub` is the matching line. */
   byText?: boolean
   /**
@@ -62,6 +69,8 @@ export interface PalRow {
    * puts that title first.
    */
   hit?: number
+  /** A page starred: where it stands among them (0 the first, ⌥⌘1), and so where it sits in PAGES. */
+  star?: number
 }
 
 interface Props {
@@ -73,6 +82,10 @@ interface Props {
   initialKind?: PalKind
   threads: ThreadSummary[]
   notes: NoteEntry[]
+  /** The vault's artifacts — its `.html` pages — by the titles they give themselves. */
+  artifacts: ArtifactEntry[]
+  /** The pages starred, in the order starred: first in ARTIFACTS with nothing typed, and marked ★. */
+  starredPages?: string[]
   laneOf: (id: string) => LaneDef | null
   /** Whether there are lanes at all. With none, a thread's row names none — not even UNATTACHED. */
   hasLanes: boolean
@@ -90,7 +103,7 @@ interface Props {
    * by the id the palette lists it under — its family's root — so a path of it
    * open in a tab answers for the row.
    */
-  openOf: (kind: 'chat' | 'note', id: string) => OpenMark | null
+  openOf: (kind: 'chat' | 'note' | 'artifact' | 'graph', id: string) => OpenMark | null
   /** Notes matching on their text, fetched by App as the query settles. */
   contentHits: NoteHit[]
   /** Open tasks matching the query, from the same index pass. */
@@ -104,7 +117,7 @@ interface Props {
   onQueryChange: (q: string) => void
   onClose: () => void
   /** A task opens as the note that holds it — that is where its line lives. */
-  onPick: (kind: 'chat' | 'note', id: string, newTab: boolean) => void
+  onPick: (kind: 'chat' | 'note' | 'artifact' | 'graph', id: string, newTab: boolean) => void
   /** The prompts kept in Settings — found by their names after a `/`. */
   prompts: SavedPrompt[]
   /** Runs one: sent at once, or — `send` false — left in a new thread's composer. */
@@ -113,7 +126,13 @@ interface Props {
   skills: SkillDef[]
   onRunSkill: (id: string, send: boolean) => void
   /** The note in front, while it has comments open: its pass is offered here. */
-  review: { path: string; title: string; count: number } | null
+  review: { path: string; title: string; count: number; artifact?: boolean } | null
+  /**
+   * The artifact in front, if one is: where a comment whose page is gone can be
+   * attached — and whether its page keeps anything of its own, which a gone
+   * page's state does not displace.
+   */
+  frontArtifact: { path: string; title: string; kept: boolean } | null
   onReview: (path: string) => void
   /**
    * Makes a note from what was typed and opens it. Resolves with a reason when
@@ -131,6 +150,8 @@ interface Props {
 }
 
 const LIMIT = 40
+/** A comment's row: a note's by where it is in the note, an artifact's by its id. */
+const commentRow = (c: CommentHit): string => (c.artifact ? `${c.path}#${c.artifact.id}` : `${c.path}#${c.from}`)
 /**
  * A note's file, said where its folder used to be: `garden/compost-bays.md`.
  * The title is often prose the note gave itself, and the name on disk is what
@@ -242,16 +263,17 @@ export default function Palette(p: Props): React.JSX.Element {
     let out: PalRow[] = []
     if (kind === 'all' || kind === 'chats' || kind === 'waiting') {
       out = out.concat(
-        p.threads.map((t) => {
-          const lane = p.laneOf(t.id)
+        p.threads.map((th) => {
+          const lane = p.laneOf(th.id)
           return {
             kind: 'chat' as const,
-            id: t.id,
-            title: t.title,
-            sub: p.hasLanes ? `${lane ? laneLabel(lane) : 'UNATTACHED'} · ${t.state}` : t.state,
+            id: th.id,
+            title: th.title,
+            sub: p.hasLanes ? `${lane ? laneLabel(lane) : t('UNATTACHED')} · ${th.state}` : th.state,
             group: lane ? lane.folder : null,
-            at: t.touched,
-            changed: t.touched
+            at: th.touched,
+            changed: th.touched,
+            waiting: th.waiting
           }
         })
       )
@@ -299,6 +321,41 @@ export default function Palette(p: Props): React.JSX.Element {
         }
       }
     }
+    // ARTIFACTS: the vault's pages, by the title each gives itself and its path.
+    if (kind === 'all' || kind === 'artifacts') {
+      out = out.concat(
+        p.artifacts.map((a) => {
+          const star = p.starredPages?.indexOf(a.path) ?? -1
+          return {
+            kind: 'artifact' as const,
+            id: a.path,
+            title: a.title,
+            sub: a.path,
+            group: a.folder === '.' ? '' : a.folder,
+            at: a.edited,
+            changed: a.edited,
+            hay: `${a.title} ${a.path}`,
+            ...(star >= 0 ? { star } : {})
+          }
+        })
+      )
+    }
+    // THE GRAPH: one row, found by asking for it — `graph`, `map`, `links` —
+    // and never in the list with nothing typed, where it would be one more
+    // row between you and what you came for. ⌥3 and the top bar's chip are
+    // the ways in that need no asking.
+    if (kind === 'all' && query) {
+      out.push({
+        kind: 'graph',
+        id: 'vault',
+        title: t('Graph'),
+        sub: t('every note, and the links between them · ⌥3'),
+        group: null,
+        at: 0,
+        // English always, and the language's own words besides.
+        hay: `graph map links network web of notes vault ${t('graph map links network web of notes vault')}`
+      } as PalRow)
+    }
     /*
      * Names, on the one rule the whole app now uses: the phrase if it is there,
      * otherwise every word of it somewhere, in any order. `river notes` was
@@ -319,7 +376,7 @@ export default function Palette(p: Props): React.JSX.Element {
     // WAITING is a filter on state, not a kind of thing: the threads whose last
     // word was yours. Derived, never authored — who spoke last is the only
     // thing an app can honestly know.
-    if (kind === 'waiting') out = out.filter((r) => r.kind === 'chat' && /mid-thought/.test(r.sub))
+    if (kind === 'waiting') out = out.filter((r) => r.kind === 'chat' && !!r.waiting)
     /*
      * COMMENTS: every open one in the vault, a row each — what it says, and
      * under it its note and what it is about. With nothing typed, all of them,
@@ -330,9 +387,21 @@ export default function Palette(p: Props): React.JSX.Element {
       for (const c of p.commentHits) {
         out.push({
           kind: 'comment',
-          id: `${c.path}#${c.from}`,
-          title: c.text || '(no words)',
-          sub: `${c.title} · ${c.anchor ? `on “${c.anchor}”` : 'at a point'}`,
+          id: commentRow(c),
+          title: c.text || t('(no words)'),
+          // A comment whose artifact is gone says so, and where it can go —
+          // with what its page kept, unless the one in front keeps its own.
+          sub: c.artifact?.orphan
+            ? `${t('{path} is gone', { path: c.path })} · ${
+                p.frontArtifact
+                  ? c.artifact.kept && p.frontArtifact.kept
+                    ? t('↵ attaches it to “{title}”, whose page keeps its own state', { title: p.frontArtifact.title })
+                    : c.artifact.kept
+                      ? t('↵ attaches it and what its page kept to “{title}”', { title: p.frontArtifact.title })
+                      : t('↵ attaches it to “{title}”', { title: p.frontArtifact.title })
+                  : t('open the artifact it belongs to, then ↵')
+              }`
+            : `${c.title} · ${c.anchor ? t('on “{anchor}”', { anchor: c.anchor }) : t('at a point')}`,
           group: c.folder,
           at: c.edited,
           changed: c.edited,
@@ -343,13 +412,13 @@ export default function Palette(p: Props): React.JSX.Element {
     }
     // TASKS indexes the lines inside notes, not the notes themselves.
     if (kind === 'all' || kind === 'tasks') {
-      for (const t of p.taskHits) {
+      for (const hit of p.taskHits) {
         out.push({
           kind: 'task',
-          id: t.path,
-          title: t.text,
-          sub: t.title,
-          group: t.folder,
+          id: hit.path,
+          title: hit.text,
+          sub: hit.title,
+          group: hit.folder,
           at: 0,
           byText: true
         })
@@ -368,16 +437,16 @@ export default function Palette(p: Props): React.JSX.Element {
       const known = new Map(p.threads.map((t) => [t.id, t]))
       for (const h of p.threadHits) {
         if (already.has(h.id)) continue
-        const t = known.get(h.id)
+        const th = known.get(h.id)
         const lane = p.laneOf(h.id)
         out.push({
           kind: 'chat',
           id: h.id,
-          title: t?.title ?? 'thread',
+          title: th?.title ?? t('thread'),
           sub: h.snippet,
           group: lane ? lane.folder : null,
-          at: t?.touched ?? 0,
-          changed: t?.touched,
+          at: th?.touched ?? 0,
+          changed: th?.touched,
           byText: true
         })
       }
@@ -421,9 +490,15 @@ export default function Palette(p: Props): React.JSX.Element {
     // would otherwise push every text hit past the cap and out of sight.
     // A phrase beats scattered words, then the chosen sort decides. Typing a
     // title in order has to put that title first, whatever RECENT thinks.
+    // The pages starred first, in the order starred, when ARTIFACTS is asked
+    // for with nothing typed (⌘O): the bookmarks, then the rest.
+    const starFirst =
+      kind === 'artifacts' && !query
+        ? (a: PalRow, b: PalRow) => (a.star ?? Infinity) - (b.star ?? Infinity) || 0
+        : () => 0
     const named = out
       .filter((r) => !r.byText)
-      .sort((a, b) => (b.hit ?? PHRASE) - (a.hit ?? PHRASE) || within(a, b))
+      .sort((a, b) => (b.hit ?? PHRASE) - (a.hit ?? PHRASE) || starFirst(a, b) || within(a, b))
     const texts = out.filter((r) => r.byText).sort(within)
     /*
      * THREADS and WAITING are whole lists, not a page of one. There are a few
@@ -469,7 +544,7 @@ export default function Palette(p: Props): React.JSX.Element {
         kind: 'newChat',
         id: q.trim(),
         title: q.trim(),
-        sub: query ? 'ready to send, not sent' : 'empty, with the caret in it',
+        sub: query ? t('ready to send, not sent') : t('empty, with the caret in it'),
         group: null,
         at: 0
       })
@@ -479,7 +554,7 @@ export default function Palette(p: Props): React.JSX.Element {
         kind: 'new',
         id: q.trim(),
         title: q.trim(),
-        sub: query ? p.newInto || 'the vault root' : 'untitled — name it in its title',
+        sub: query ? p.newInto || t('the vault root') : t('untitled — name it in its title'),
         group: null,
         at: 0
       })
@@ -492,12 +567,14 @@ export default function Palette(p: Props): React.JSX.Element {
      */
     if (p.review && (kind === 'all' || kind === 'notes')) {
       const r = p.review
-      if (!query || rank(qq, foldOnce(`go through comments review ${r.title}`)))
+      if (!query || rank(qq, foldOnce(`go through comments review ${t('go through comments review')} ${r.title}`)))
         offers.push({
           kind: 'review',
           id: r.path,
-          title: `Go through ${r.count === 1 ? 'the comment' : `${r.count} comments`} in “${r.title}”`,
-          sub: 'a new thread: Claude answers, edits the note, and clears what it handled',
+          title: tn(r.count, 'Go through the comment in “{title}”', 'Go through {n} comments in “{title}”', { title: r.title }),
+          sub: r.artifact
+            ? t('a new thread: Claude changes the page, and says what it did with each')
+            : t('a new thread: Claude answers, edits the note, and clears what it handled'),
           group: null,
           at: 0
         })
@@ -556,7 +633,9 @@ export default function Palette(p: Props): React.JSX.Element {
   const matches = rows.filter((r) => !isOffer(r)).length
   const selRow = rows[sel]
   const selOpen =
-    selRow && (selRow.kind === 'chat' || selRow.kind === 'note') ? p.openOf(selRow.kind, selRow.id) : null
+    selRow && (selRow.kind === 'chat' || selRow.kind === 'note' || selRow.kind === 'artifact' || selRow.kind === 'graph')
+      ? p.openOf(selRow.kind, selRow.id)
+      : null
   // A name after `/` is looked for among the prompts alone; nothing in the
   // vault's text or the threads' is worth a search for it.
   useEffect(() => p.onQueryChange(promptsOnly ? '' : q), [q, p, promptsOnly])
@@ -566,7 +645,14 @@ export default function Palette(p: Props): React.JSX.Element {
     el?.scrollIntoView({ block: 'nearest' })
   }, [sel])
 
-  useEffect(() => {
+  /*
+   * ↵ ACTS ON THE LIST THAT IS DRAWN. A layout effect, so the keys are rebound
+   * in the same commit that draws new rows. As a passive effect the binding
+   * trailed the drawing — by more than a tenth of a second when the list
+   * changed under an open palette, a sweep's push rather than a keystroke —
+   * and ↵ in that gap read the rows before: nothing, or the wrong row.
+   */
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape') {
         e.preventDefault()
@@ -598,7 +684,7 @@ export default function Palette(p: Props): React.JSX.Element {
           return
         }
         if (r.kind === 'comment') {
-          const hit = p.commentHits.find((c) => `${c.path}#${c.from}` === r.id)
+          const hit = p.commentHits.find((c) => commentRow(c) === r.id)
           // ⇧↵ is the note's pass; ↵ the note, at the comment.
           if (hit && e.shiftKey) p.onReview(hit.path)
           else if (hit) p.onOpenComment(hit)
@@ -612,7 +698,7 @@ export default function Palette(p: Props): React.JSX.Element {
           p.onCreateChat(r.id)
           return
         }
-        p.onPick(r.kind === 'chat' ? 'chat' : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
+        p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -648,7 +734,7 @@ export default function Palette(p: Props): React.JSX.Element {
               letterSpacing: '.08em'
             }}
           >
-            {label}
+            {t(label)}
           </div>
         )
       })}
@@ -700,7 +786,7 @@ export default function Palette(p: Props): React.JSX.Element {
             data-palette-input="1"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Search notes and chats — / for prompts and skills"
+            placeholder={t('Search notes and chats — / for prompts and skills')}
             autoFocus
             style={{ flex: 1, minWidth: 0, font: '400 14px var(--sans)', color: 'var(--ink)' }}
           />
@@ -713,7 +799,7 @@ export default function Palette(p: Props): React.JSX.Element {
             }}
           >
             {matches}
-            {matches === LIMIT && kind !== 'chats' && kind !== 'waiting' ? '+' : ''} {matches === 1 ? 'result' : 'results'}
+            {matches === LIMIT && kind !== 'chats' && kind !== 'waiting' ? '+' : ''} {matches === 1 ? t('result') : t('results')}
           </div>
         </div>
 
@@ -722,7 +808,9 @@ export default function Palette(p: Props): React.JSX.Element {
             flex: 'none',
             display: 'flex',
             alignItems: 'center',
+            flexWrap: 'wrap',
             gap: 10,
+            rowGap: 6,
             padding: '8px 15px',
             borderBottom: '1px solid var(--div)',
             background: 'var(--card)'
@@ -735,42 +823,47 @@ export default function Palette(p: Props): React.JSX.Element {
               lights PROMPTS, since that is the list it is showing. */}
           {seg<PalKind>(
             [
-              ['all', 'ALL'],
-              ['chats', 'THREADS'],
-              ['notes', 'NOTES'],
-              ['tasks', 'TASKS'],
-              ['comments', 'COMMENTS'],
-              ['waiting', 'WAITING'],
-              ['prompts', 'PROMPTS']
+              ['all', k('ALL')],
+              ['chats', k('THREADS')],
+              ['notes', k('NOTES')],
+              ['artifacts', k('ARTIFACTS')],
+              ['tasks', k('TASKS')],
+              ['comments', k('COMMENTS')],
+              ['waiting', k('WAITING')],
+              ['prompts', k('PROMPTS')]
             ],
             slash ? 'prompts' : kind,
             setKind
           )}
-          <div style={{ flex: 1 }} />
-          <div
-            style={{
-              font: '400 9px var(--mono)',
-              letterSpacing: '.1em',
-              color: 'var(--mute)',
-              flex: 'none'
-            }}
-          >
-            SORT
+          {/* The sort keeps to the right, and goes under the kinds as one piece
+              when a language's words leave no room beside them. */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 'none', marginLeft: 'auto' }}>
+            <div
+              style={{
+                font: '400 9px var(--mono)',
+                letterSpacing: '.1em',
+                color: 'var(--mute)',
+                flex: 'none'
+              }}
+            >
+              {t('SORT')}
+            </div>
+            {seg<PalSort>(
+              [
+                ['recent', k('RECENT')],
+                ['az', 'A–Z'],
+                ['folder', k('FOLDER')]
+              ],
+              sort,
+              setSort
+            )}
           </div>
-          {seg<PalSort>(
-            [
-              ['recent', 'RECENT'],
-              ['az', 'A–Z'],
-              ['folder', 'FOLDER']
-            ],
-            sort,
-            setSort
-          )}
         </div>
 
         <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
           {rows.map((r, i) => {
-            const mark = r.kind === 'chat' || r.kind === 'note' ? p.openOf(r.kind, r.id) : null
+            const mark =
+              r.kind === 'chat' || r.kind === 'note' || r.kind === 'artifact' || r.kind === 'graph' ? p.openOf(r.kind, r.id) : null
             return (
             <div
               key={`${r.kind}:${r.id}:${i}`}
@@ -788,7 +881,7 @@ export default function Palette(p: Props): React.JSX.Element {
                   return
                 }
                 if (r.kind === 'comment') {
-                  const hit = p.commentHits.find((c) => `${c.path}#${c.from}` === r.id)
+                  const hit = p.commentHits.find((c) => commentRow(c) === r.id)
                   if (hit && e.shiftKey) p.onReview(hit.path)
                   else if (hit) p.onOpenComment(hit)
                   return
@@ -801,7 +894,7 @@ export default function Palette(p: Props): React.JSX.Element {
                   p.onCreateChat(r.id)
                   return
                 }
-                p.onPick(r.kind === 'chat' ? 'chat' : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
+                p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
               }}
               onMouseEnter={() => {
                 if (moved.current) setSel(i)
@@ -862,6 +955,23 @@ export default function Palette(p: Props): React.JSX.Element {
                 >
                   +
                 </div>
+              ) : r.kind === 'graph' ? (
+                <span data-pal-glyph={mark ? 'open' : 'closed'} style={{ display: 'flex', margin: '0 1px' }}>
+                  <GraphGlyph tab color={mark ? 'var(--ink)' : 'var(--mute)'} />
+                </span>
+              ) : r.kind === 'artifact' ? (
+                // The square the tab wears: a page in a frame.
+                <div
+                  data-pal-glyph={mark ? 'open' : 'closed'}
+                  style={{
+                    width: 10,
+                    height: 10,
+                    margin: '0 1.5px',
+                    borderRadius: 2,
+                    boxShadow: `inset 0 0 0 1.3px ${mark ? 'var(--ink)' : 'var(--mute)'}`,
+                    flex: 'none'
+                  }}
+                />
               ) : r.kind === 'task' ? (
                 // An unchecked box: this row is a task, and it is open.
                 <div
@@ -927,12 +1037,12 @@ export default function Palette(p: Props): React.JSX.Element {
                 >
                   {r.kind === 'new'
                     ? r.title
-                      ? `New note “${r.title}”`
-                      : 'New note'
+                      ? t('New note “{title}”', { title: r.title })
+                      : t('New note')
                     : r.kind === 'newChat'
                       ? r.title
-                        ? `New thread “${r.title}”`
-                        : 'New thread'
+                        ? t('New thread “{title}”', { title: r.title })
+                        : t('New thread')
                       : r.title}
                 </div>
                 <div
@@ -949,7 +1059,7 @@ export default function Palette(p: Props): React.JSX.Element {
                       // Nothing typed means nothing to file, so the row says
                       // where it is taking you rather than where it would put
                       // a name it does not have.
-                      (r.title ? `in ${r.sub} — or type folder/name` : r.sub))
+                      (r.title ? t('in {folder} — or type folder/name', { folder: r.sub }) : r.sub))
                     : r.sub}
                 </div>
               </div>
@@ -995,25 +1105,31 @@ export default function Palette(p: Props): React.JSX.Element {
                 }}
               >
                 {r.kind === 'new'
-                  ? 'NEW NOTE'
+                  ? t('NEW NOTE')
                   : r.kind === 'newChat'
-                    ? 'NEW THREAD'
+                    ? t('NEW THREAD')
                     : r.kind === 'prompt'
-                      ? 'PROMPT'
+                      ? t('PROMPT')
                       : r.kind === 'review'
-                        ? 'PASS'
+                        ? t('PASS')
                       : r.kind === 'comment'
-                        ? 'COMMENT'
+                        ? t('COMMENT')
                       : r.kind === 'skill'
-                        ? 'SKILL'
+                        ? t('SKILL')
                       : // TEXT means "found inside it" whichever it is: the badge
                       // answers why this row is here, and a thread matched on a
                       // sentence is not the same claim as one matched on its name.
                       r.byText
-                      ? 'TEXT'
+                      ? t('TEXT')
                       : r.kind === 'chat'
-                        ? 'CHAT'
-                        : 'NOTE'}
+                        ? t('CHAT')
+                        : r.kind === 'artifact'
+                          ? r.star !== undefined
+                            ? `★ ${r.star < 9 ? `⌥⌘${r.star + 1}` : t('ARTIFACT')}`
+                            : t('ARTIFACT')
+                          : r.kind === 'graph'
+                            ? t('GRAPH')
+                            : t('NOTE')}
               </div>
             </div>
             )
@@ -1025,12 +1141,12 @@ export default function Palette(p: Props): React.JSX.Element {
             >
               {/* Asked for prompts and there are none: say where they are made. */}
               {promptsOnly && !p.prompts.length && !p.skills.length
-                ? 'No prompts yet — keep one in Settings → Prompts, and it is here after a /.'
+                ? t('No prompts yet — keep one in Settings → Prompts, and it is here after a /.')
                 : promptsOnly
                   ? p.skills.length
-                    ? 'No prompt or skill by that name.'
-                    : 'No prompt by that name.'
-                  : 'Nothing matches that.'}
+                    ? t('No prompt or skill by that name.')
+                    : t('No prompt by that name.')
+                  : t('Nothing matches that.')}
             </div>
           ) : null}
         </div>
@@ -1051,14 +1167,20 @@ export default function Palette(p: Props): React.JSX.Element {
             {/* Something a tab already holds is not opened again, here or in a
                 new tab — ↵ and ⌘↵ alike go to that tab — so the line says so. */}
             {selRow?.kind === 'review'
-              ? '↑↓ move · ↵ go through them · esc close'
+              ? t('↑↓ move · ↵ go through them · esc close')
               : selRow?.kind === 'comment'
-              ? '↑↓ move · ↵ open it there · ⇧↵ go through its note · esc close'
+              ? p.commentHits.find((c) => commentRow(c) === selRow.id)?.artifact?.orphan
+                ? t('↑↓ move · ↵ attach it to the artifact in front · esc close')
+                : p.commentHits.find((c) => commentRow(c) === selRow.id)?.artifact
+                  ? t('↑↓ move · ↵ open it there · ⇧↵ go through its artifact · esc close')
+                  : t('↑↓ move · ↵ open it there · ⇧↵ go through its note · esc close')
               : isRun(selRow)
-              ? '↑↓ move · ↵ run it · ⇧↵ open it unsent · esc close'
+              ? t('↑↓ move · ↵ run it · ⇧↵ open it unsent · esc close')
               : selOpen
-                ? '↑↓ move · ↵ go to its tab · esc close'
-                : `↑↓ move · ↵ open ${p.defaultNewTab ? 'in a new tab' : 'here'} · ⌘↵ new tab · esc close`}
+                ? t('↑↓ move · ↵ go to its tab · esc close')
+                : p.defaultNewTab
+                  ? t('↑↓ move · ↵ open in a new tab · ⌘↵ new tab · esc close')
+                  : t('↑↓ move · ↵ open here · ⌘↵ new tab · esc close')}
           </div>
           <div style={{ flex: 1 }} />
           <div style={{ flex: 'none' }}>{p.targetFor(rows[sel]?.kind ?? 'note')}</div>

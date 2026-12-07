@@ -1,6 +1,9 @@
 import { createContext, useContext, useEffect, useState } from 'react'
 import { fileAddress, parseRuns, type Run } from '@shared/blocks'
 import { looksLikePath } from '@shared/written'
+import { isArtifactPath } from '@shared/artifacts'
+import { t } from '@shared/i18n'
+import { anchored, menuAt, openWritten } from '../lib/openFile'
 
 /**
  * How a link to a note is followed. `newTab` is the ⌘ on the click. `address`
@@ -22,25 +25,38 @@ export type Follow = (
 export const WikiContext = createContext<Follow | null>(null)
 
 /**
+ * What a menu needs of the right-click that opened it: where it was, and that
+ * nothing else answers it. React's event and the DOM's own both are one — the
+ * editor's links are drawn by CodeMirror, not React.
+ */
+export type MenuEvent = Pick<MouseEvent, 'preventDefault' | 'stopPropagation' | 'clientX' | 'clientY'>
+
+/**
  * Right-clicking a `[[wikilink]]` offers the same *Open in pane A / B* menu a
  * row in either rail does. Travels by context for the same reason as above.
  */
-export const WikiMenuContext = createContext<
-  ((e: React.MouseEvent, target: string) => void) | null
->(null)
+export const WikiMenuContext = createContext<((e: MenuEvent, target: string) => void) | null>(null)
 
 /**
  * Right-clicking a path to a file — a link to one, or a path written in
  * backticks — offers to open it or show it in the Finder (see `FileMenu`).
  * `text` is the path as written; the note it was written in comes by
- * `DocPathContext`, since a path is found nearest the note first.
+ * `DocPathContext`, since a path is found nearest the note first. `link`: it
+ * is a link's address, so a space in it is part of a name.
  */
-export const FileMenuContext = createContext<
-  ((e: React.MouseEvent, text: string, note: string) => void) | null
->(null)
+export const FileMenuContext = createContext<((e: MenuEvent, text: string, note: string, link?: boolean) => void) | null>(
+  null
+)
 
 /** The note a document is drawn from, vault-relative; '' in a thread. */
 export const DocPathContext = createContext('')
+
+/**
+ * How an artifact — an `.html` in the vault — is opened from a link to it or
+ * from the tool row that wrote it: on the right, in a tab of its own. Answers
+ * whether it opened; a path that is no artifact of the vault opens nothing.
+ */
+export const ArtifactOpenContext = createContext<((path: string) => Promise<boolean>) | null>(null)
 
 /**
  * Code that names a file or a folder: `build_rules.py`, `inbox/reading/`. It
@@ -167,9 +183,10 @@ export function bareNotes(text: string, names: ReadonlyMap<string, string>): Thr
  * A LINK THAT LEADS NOWHERE SAYS SO. A click that did nothing at all looked
  * exactly like a click that missed, so you clicked again, and then again. Now
  * the link answers where it stands: a small note under it, for a moment, and
- * nothing in the line around it moves.
+ * nothing in the line around it moves. A note's link was looked for in the
+ * vault; a file's, and a note's written from outside it, on the whole Mac.
  */
-function Nowhere(): React.JSX.Element {
+function Nowhere({ mac = false }: { mac?: boolean }): React.JSX.Element {
   return (
     <span
       data-link-nowhere="1"
@@ -194,7 +211,7 @@ function Nowhere(): React.JSX.Element {
         animation: 'riseIn .12s ease-out'
       }}
     >
-      not in the vault
+      {mac ? t('not found on this Mac') : t('not in the vault')}
     </span>
   )
 }
@@ -208,6 +225,22 @@ function useNowhere(): [boolean, () => void] {
     return () => clearTimeout(t)
   }, [on])
   return [on, () => setOn(true)]
+}
+
+/**
+ * A link to a file, followed: found where it is and opened (see `openWritten`),
+ * or — when two places share its name — the menu a right-click opens, there,
+ * to pick from. Answers whether it led anywhere.
+ */
+async function followFile(
+  path: string,
+  note: string,
+  at: { clientX: number; clientY: number },
+  menu: ((e: MenuEvent, text: string, note: string, link?: boolean) => void) | null
+): Promise<boolean> {
+  const how = await openWritten(path, note)
+  if (how === 'several' && menu) menu(menuAt(at), path, note, true)
+  return how !== 'none'
 }
 
 /**
@@ -230,10 +263,17 @@ export function NoteLink({
   /** A path written in backticks keeps looking like one. */
   code?: boolean
   follow?: Follow
-  menu?: ((e: React.MouseEvent, target: string) => void) | null
+  menu?: ((e: MenuEvent, target: string) => void) | null
   children: React.ReactNode
 }): React.JSX.Element {
   const [nowhere, sayNowhere] = useNowhere()
+  const fileMenu = useContext(FileMenuContext)
+  const note = useContext(DocPathContext)
+  // A `.md` addressed from the root, from home or from above, that no note of
+  // the vault answers to, is a file somewhere else: opened where it is, as a
+  // link to any other file is, and its right-click is a file's.
+  const elsewhere = address && anchored(target)
+  const [mac, setMac] = useState(false)
   return (
     <span
       data-wiki={target}
@@ -241,13 +281,34 @@ export function NoteLink({
       onClick={
         follow
           ? (e) => {
+              const at = menuAt(e)
               const went = follow(target, e.metaKey || e.ctrlKey, address ? { address: true } : undefined)
-              if (went) void went.then((ok) => (ok ? undefined : sayNowhere()))
+              if (!went) return
+              void went.then(async (ok) => {
+                if (ok) return
+                if (elsewhere && (await followFile(target, note, at, fileMenu))) return
+                setMac(elsewhere)
+                sayNowhere()
+              })
             }
           : undefined
       }
-      onContextMenu={menu ? (e) => menu(e, target) : undefined}
-      title={follow ? `Open ${target} · ⌘-click for a tab of its own` : target}
+      onContextMenu={
+        elsewhere && fileMenu
+          ? (e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              const at = menuAt(e)
+              void window.lanes.resolveLink(target).then((path) => {
+                if (path && menu) menu(at, target)
+                else fileMenu(at, target, note, true)
+              })
+            }
+          : menu
+            ? (e) => menu(e, target)
+            : undefined
+      }
+      title={follow ? t('Open {target} · ⌘-click for a tab of its own', { target }) : target}
       style={{
         position: 'relative',
         color: 'var(--ink)',
@@ -263,27 +324,37 @@ export function NoteLink({
       }}
     >
       {children}
-      {nowhere ? <Nowhere /> : null}
+      {nowhere ? <Nowhere mac={mac} /> : null}
     </span>
   )
 }
 
 /**
- * A markdown link to a file in the vault that is not a note — a PDF, a page, a
- * script. Shown in the Finder: what it is, where it is, and nothing run.
+ * A link to a file that is not a note — a PDF, a Word file, a spreadsheet, a
+ * folder — in the vault or anywhere else on this Mac. Opened where it is (see
+ * `openWritten`): a document in its own app, a folder in the Finder, and
+ * nothing run. An `.html` page of the vault is the exception: an artifact,
+ * opened on the right.
  */
 export function FileLink({ path, children }: { path: string; children: React.ReactNode }): React.JSX.Element {
   const [nowhere, sayNowhere] = useNowhere()
   const menu = useContext(FileMenuContext)
   const note = useContext(DocPathContext)
+  const artifact = useContext(ArtifactOpenContext)
+  const page = Boolean(artifact) && isArtifactPath(path)
   return (
     <span
       data-file-link={path}
-      onClick={() => {
-        void window.lanes.reveal(path).then((ok) => (ok ? undefined : sayNowhere()))
+      data-artifact-link={page ? path : undefined}
+      onClick={(e) => {
+        const at = menuAt(e)
+        void (async () => {
+          if (page && artifact && (await artifact(path))) return
+          if (!(await followFile(path, note, at, menu))) sayNowhere()
+        })()
       }}
-      onContextMenu={menu ? (e) => menu(e, path, note) : undefined}
-      title={`Show ${path} in the Finder`}
+      onContextMenu={menu ? (e) => menu(e, path, note, true) : undefined}
+      title={page ? t('Open {page} on the right', { page: path }) : t('Open {path}', { path })}
       style={{
         position: 'relative',
         color: 'var(--ink)',
@@ -294,7 +365,7 @@ export function FileLink({ path, children }: { path: string; children: React.Rea
       }}
     >
       {children}
-      {nowhere ? <Nowhere /> : null}
+      {nowhere ? <Nowhere mac /> : null}
     </span>
   )
 }
@@ -311,7 +382,7 @@ export function HrefLink({
 }: {
   href: string
   follow?: Follow
-  menu?: ((e: React.MouseEvent, target: string) => void) | null
+  menu?: ((e: MenuEvent, target: string) => void) | null
   children: React.ReactNode
 }): React.JSX.Element {
   const local = fileAddress(href)

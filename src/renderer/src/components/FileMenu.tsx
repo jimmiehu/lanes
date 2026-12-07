@@ -1,4 +1,6 @@
 import type { FoundFile } from '@shared/types'
+import { t } from '@shared/i18n'
+import { useCopied } from '../lib/useCopied'
 
 /**
  * What can be done to a file or a folder a note or a thread names — from a
@@ -8,7 +10,8 @@ import type { FoundFile } from '@shared/types'
  * lists, and a file outside them has exactly two things to say about it. Every
  * place it was found is listed, by its folder, with both under it — a name two
  * folders share is not this menu's to guess between. Nothing found says so,
- * rather than the right-click doing nothing.
+ * rather than the right-click doing nothing. Each place can also be copied,
+ * whole, as a note can from its own menu.
  */
 export interface FileTarget {
   /** As it was written. */
@@ -23,6 +26,8 @@ interface Props {
   target: FileTarget
   onOpen: (f: FoundFile) => void
   onReveal: (f: FoundFile) => void
+  /** Its path, whole, to the clipboard; answers whether it got there. */
+  onCopy: (f: FoundFile) => Promise<boolean>
   onClose: () => void
 }
 
@@ -79,7 +84,8 @@ const quiet: React.CSSProperties = {
 
 export default function FileMenu(p: Props): React.JSX.Element {
   const { found } = p.target
-  const kind = !found.length ? 'PATH' : found.every((f) => f.dir) ? 'FOLDER' : 'FILE'
+  const { copied, copy } = useCopied(p.onClose)
+  const kind = !found.length ? t('PATH') : found.every((f) => f.dir) ? t('FOLDER') : t('FILE')
   return (
     <div
       onClick={p.onClose}
@@ -138,7 +144,7 @@ export default function FileMenu(p: Props): React.JSX.Element {
               color: 'var(--ink3)'
             }}
           >
-            Not found on this Mac
+            {t('Not found on this Mac')}
           </div>
         ) : (
           found.map((f) => (
@@ -150,16 +156,19 @@ export default function FileMenu(p: Props): React.JSX.Element {
                 {f.where}
               </div>
               {f.open === 'none' ? null : (
-                <Item onClick={() => p.onOpen(f)} hint={f.open === 'text' ? 'as text' : undefined}>
-                  Open
+                <Item onClick={() => p.onOpen(f)} hint={f.open === 'text' ? t('as text') : undefined}>
+                  {t('Open')}
                 </Item>
               )}
-              <Item onClick={() => p.onReveal(f)}>Show in Finder</Item>
+              <Item onClick={() => p.onReveal(f)}>{t('Show in Finder')}</Item>
+              <Item onClick={() => copy(f.path, () => p.onCopy(f))} hint={copied === f.path ? '✓' : undefined}>
+                {copied === f.path ? t('Copied') : t('Copy path')}
+              </Item>
             </div>
           ))
         )}
         {p.target.more ? (
-          <div style={{ ...quiet, padding: '4px 11px 3px' }}>and {p.target.more} more of the same name</div>
+          <div style={{ ...quiet, padding: '4px 11px 3px' }}>{t('and {n} more of the same name', { n: p.target.more })}</div>
         ) : null}
       </div>
     </div>

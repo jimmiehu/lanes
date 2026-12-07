@@ -8,7 +8,9 @@ thread is searched at all. The keys that reach it are in
 ## What counts as a match
 
 One rule, in `src/shared/find.ts`, for everything ⌘K searches: names, note
-bodies, transcript text, tasks and comments. The rail's filter and ⌘F are not
+bodies, transcript text, tasks and comments, a note's or an artifact's — and the vault's artifacts, its
+`.html` pages, which ARTIFACTS (and ALL) lists by the title each page gives
+itself and its path; what is inside a page is not searched. The rail's filter and ⌘F are not
 ⌘K, and each matches what you typed as one phrase — see the end of this page,
 and [Keys](keys.md).
 

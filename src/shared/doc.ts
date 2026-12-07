@@ -7,6 +7,7 @@
  * node ever tries to resolve them. This one imports values.
  */
 import { parseRuns, plain, splitRow, type Run } from './blocks.ts'
+import { t } from './i18n.ts'
 
 /**
  * Note markdown, per the original design. Deliberately the supported set and
@@ -104,19 +105,19 @@ function takeSummary(inner: string[]): { summary: string; rest: string[]; used: 
     const hit = one.exec(inner[i])
     if (hit) {
       const said = `${hit[1].trim()} ${hit[2].trim()}`.trim()
-      return { summary: said || 'Details', rest: inner.slice(i + 1), used: i + 1 }
+      return { summary: said || t('Details'), rest: inner.slice(i + 1), used: i + 1 }
     }
     if (/^\s*<summary(?:\s[^>]*)?>/i.test(inner[i])) {
       const held: string[] = [inner[i].replace(/^\s*<summary(?:\s[^>]*)?>/i, '')]
       let j = i + 1
       for (; j < inner.length && !/<\/summary>/i.test(inner[j]); j++) held.push(inner[j])
       if (j < inner.length) held.push(inner[j].replace(/<\/summary>.*$/i, ''))
-      return { summary: held.join(' ').trim() || 'Details', rest: inner.slice(j + 1), used: j + 1 }
+      return { summary: held.join(' ').trim() || t('Details'), rest: inner.slice(j + 1), used: j + 1 }
     }
     // The first thing in the body is not a summary, so there is not one.
     break
   }
-  return { summary: 'Details', rest: inner, used: 0 }
+  return { summary: t('Details'), rest: inner, used: 0 }
 }
 
 /**

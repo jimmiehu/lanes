@@ -43,7 +43,13 @@ for (const p of [
   '…/Allotment/Scripts/rotation/next_year',
   '~/Desktop/plot-map.pdf',
   '/Users/someone/file.txt',
-  'rotation/next_year/README.md'
+  'rotation/next_year/README.md',
+  // A document's path, as a person names it — Claude links the one it made.
+  '/Users/someone/Library/CloudStorage/Dropbox/Verein/Kündigung Gartenparzelle 12 2026-12-02.pdf',
+  'Shared/Unterlagen/Verein/Kündigung Gartenparzelle 12 2026-12-02.docx',
+  '~/My Drive/Allotment plans/',
+  '../../Personal/Allotment/bed plan.pdf',
+  'inbox/Expense form (1).xlsx'
 ]) {
   is(looksLikePath(p), `a path: ${p}`)
 }
@@ -65,21 +71,35 @@ for (const w of [
   '*.pdf',
   '.env',
   '/',
-  '…/'
+  '…/',
+  // A command and its arguments are not one path, spaces and all.
+  'cp brief.txt notes/',
+  'python3 scripts/sow.py',
+  'git commit -m beds/plan.md',
+  'scripts/water.py --dry-run',
+  'notes/a.md && rm notes/b.md',
+  'Expense form (1).xlsx'
 ]) {
   is(!looksLikePath(w), `not a path: ${w}`)
 }
+// A link's address was written as a path: a space there is part of a name.
+is(looksLikePath('Expense form (1).xlsx', true), 'a link’s bare name with a space is a path')
+is(!looksLikePath('bed plan\nwater.pdf', true), 'but not one with a line break in it')
 
 /* ---------- how a written path is read ---------- */
 
 const r = (t) => readWritten(t)
-is(j(r('harvest/2026-Q3/Oslo/')) === j({ rest: 'harvest/2026-Q3/Oslo', from: null, elided: false, folder: true, name: 'Oslo' }), 'a folder, said so', j(r('harvest/2026-Q3/Oslo/')))
+is(j(r('harvest/2026-Q3/Oslo/')) === j({ rest: 'harvest/2026-Q3/Oslo', from: null, elided: false, folder: true, name: 'Oslo', up: 0 }), 'a folder, said so', j(r('harvest/2026-Q3/Oslo/')))
 is(r('…/Allotment/Scripts')?.elided === true && r('…/Allotment/Scripts')?.rest === 'Allotment/Scripts', '`…/` is a head left out')
 is(r('.../Allotment/Scripts')?.elided === true, '`.../` too')
 is(r('~/Desktop/a.pdf')?.from === 'home' && r('~/Desktop/a.pdf')?.rest === 'Desktop/a.pdf', '`~/` is home')
 is(r('/Users/x/a.pdf')?.from === 'root', 'a leading slash is the root')
 is(r('./notes/a.txt')?.rest === 'notes/a.txt', '`./` is taken off')
-is(r('../secret/a.txt') === null && r('notes/../../a.txt') === null, '`..` is no one place, and walks nowhere')
+is(r('notes/../../a.txt') === null && r('notes/..') === null, '`..` inside a path is no one place, and walks nowhere')
+is(r('../../Personal/a.txt')?.up === 2 && r('../../Personal/a.txt')?.rest === 'Personal/a.txt', '`../` at its head is folders up from where it was written: one place')
+is(r('./../x/a.txt')?.up === 1 && r('../x/a.txt')?.from === null, '`./` before it too')
+is(r('…/../a.txt') === null && r('~/../a.txt') === null, 'but not after `…/` or `~/`')
+is(r('/Users/x/Verein/Kündigung Gartenparzelle.pdf')?.name === 'Kündigung Gartenparzelle.pdf', 'a name with spaces is one name')
 is(r('beanpole') === null, 'a word is not read as a path')
 
 /* ---------- which places it can mean ---------- */
@@ -91,6 +111,9 @@ is(endsIn(`${Q}/harvest/2026-Q3/Oslo`, oslo), 'Q3’s Oslo is the one written')
 is(!endsIn(`${Q}/harvest/2026-Q2/Oslo`, oslo), 'Q2’s is not, though it shares the name')
 is(!endsIn(`${Q}/harvest/2026-Q3/XOslo`, oslo), 'a longer name ending in it is not it')
 is(endsIn(`${Q}/harvest/2026-q3/oslo`, oslo), 'case does not tell two places apart on this disk')
+const nfd = 'Begru\u0308ndung.pdf'
+const nfc = 'Begr\u00fcndung.pdf'
+is(endsIn(`${Q}/Verein/${nfd}`, r(`Verein/${nfc}`)) && endsIn(`${Q}/Verein/${nfc}`, r(`Verein/${nfd}`)), 'nor the two ways to write `ü`')
 
 is(unwanted(`${HOME}/.Trash/sow_check.py`, HOME), 'the Trash is nobody’s meaning')
 is(unwanted(`${HOME}/Library/Caches/x/sow_check.py`, HOME), 'nor a cache')

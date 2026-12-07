@@ -1,3 +1,4 @@
+import { t } from '@shared/i18n'
 /**
  * What the top bar's `+` asks. The workspace makes two kinds of thing and the
  * button only ever made one of them, so the other had to be found in a rail
@@ -79,10 +80,10 @@ export default function NewMenu(p: Props): React.JSX.Element {
             color: 'var(--mute)'
           }}
         >
-          NEW
+          {t('NEW')}
         </div>
-        <Item label="Thread" hint="⌘T" onClick={p.onChat} />
-        <Item label="Note" hint="⌘N" onClick={p.onNote} />
+        <Item label={t('Thread')} hint="⌘T" onClick={p.onChat} />
+        <Item label={t('Note')} hint="⌘N" onClick={p.onNote} />
       </div>
     </div>
   )

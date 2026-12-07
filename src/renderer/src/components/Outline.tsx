@@ -1,4 +1,5 @@
 import { MIN_PAD, paneGutters } from '../lib/layout'
+import { t } from '@shared/i18n'
 
 /**
  * The note outline — a contents overview in the pane's LEFT MARGIN, built to
@@ -92,7 +93,7 @@ export default function Outline({
     >
       <div style={{ width: '100%', maxWidth: measure, position: 'relative' }}>
         <nav
-          aria-label="Contents"
+          aria-label={t('Contents')}
           data-outline="1"
           data-outline-open={closed ? '0' : '1'}
           style={{
@@ -126,7 +127,7 @@ export default function Outline({
               className="toc-btn toc-ticks"
               onClick={onToggle}
               aria-expanded={false}
-              title="Contents"
+              title={t('Contents')}
               style={{
                 display: 'flex',
                 flexDirection: 'column',
@@ -158,7 +159,7 @@ export default function Outline({
                   className="toc-btn toc-head"
                   onClick={onToggle}
                   aria-expanded
-                  title="Hide contents"
+                  title={t('Hide contents')}
                   style={{ display: 'flex', alignItems: 'center', gap: 6 }}
                 >
                   <svg
@@ -181,7 +182,7 @@ export default function Outline({
                       color: 'var(--faint)'
                     }}
                   >
-                    CONTENTS
+                    {t('CONTENTS')}
                   </div>
                 </button>
               </div>

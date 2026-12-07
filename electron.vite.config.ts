@@ -1,5 +1,7 @@
 import { execSync } from 'node:child_process'
-import { resolve } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { build as bundle } from 'esbuild'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
@@ -20,9 +22,42 @@ const BUILD = (() => {
   }
 })()
 
+/** The version a release carries: package.json's, shown beside the build in Settings. */
+const VERSION: string = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version
+
+/**
+ * The agent an artifact's page is served with (src/renderer/src/artifact/
+ * agent.ts): a script for the page, written in TypeScript beside the window's
+ * own code, so it is checked against the DOM with the rest of it — and served
+ * by main, as one file. Main imports it as `…/agent.ts?agent`; this bundles it
+ * and the shared modules it uses into a single script, handed to main as a
+ * string. Nothing is fetched, at build time or after.
+ */
+const agentScript = {
+  name: 'lanes-agent',
+  resolveId(id: string, importer?: string): string | null {
+    if (!id.endsWith('?agent')) return null
+    return `${resolve(dirname(importer ?? ''), id.slice(0, -'?agent'.length))}?agent`
+  },
+  async load(this: { addWatchFile: (file: string) => void }, id: string): Promise<string | null> {
+    if (!id.endsWith('?agent')) return null
+    const out = await bundle({
+      entryPoints: [id.slice(0, -'?agent'.length)],
+      bundle: true,
+      format: 'iife',
+      target: 'chrome120',
+      write: false,
+      metafile: true,
+      logLevel: 'error'
+    })
+    for (const input of Object.keys(out.metafile.inputs)) this.addWatchFile(resolve(input))
+    return `export default ${JSON.stringify(out.outputFiles[0].text)}`
+  }
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), agentScript],
     // Main asks it too: whether an update is newer than the app (update.ts).
     define: { __BUILD__: JSON.stringify(BUILD) },
     build: { rollupOptions: { input: { index: resolve('src/main/index.ts') } } }
@@ -44,7 +79,7 @@ export default defineConfig({
   },
   renderer: {
     root: 'src/renderer',
-    define: { __BUILD__: JSON.stringify(BUILD) },
+    define: { __BUILD__: JSON.stringify(BUILD), __VERSION__: JSON.stringify(VERSION) },
     resolve: {
       alias: {
         '@': resolve('src/renderer/src'),

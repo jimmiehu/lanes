@@ -36,8 +36,9 @@
 
   const ctl = () => document.querySelector('[data-pdf]')
   log.hasControl = Boolean(ctl())
-  log.saysPdf = ctl()?.textContent.trim() === 'pdf'
-  // It matches the bar's grammar: a lowercase word, no button, no border.
+  // A sign since 26 Nov, as the rest of the bar: a page with an arrow, no word.
+  log.saysPdf = ctl()?.dataset.pdf === 'idle' && Boolean(ctl()?.querySelector('svg')) && ctl()?.textContent.trim() === ''
+  // It matches the bar's grammar: grey, no border, the bar's hover.
   log.matchesTheBar = ctl()?.className.includes('note-copy')
 
   /* ---------- 2. it exports ---------- */
@@ -55,9 +56,9 @@
   log.state = ctl()?.dataset.pdf
   log.exported = log.state === 'saved'
   log.promptly = log.ms < 20000
-  // And the word goes back, rather than leaving a badge behind.
+  // And the sign goes back, rather than leaving a badge behind.
   await sleep(2200)
-  log.settlesBack = ctl()?.textContent.trim() === 'pdf'
+  log.settlesBack = ctl()?.dataset.pdf === 'idle'
 
   /* ---------- 3. the file itself is checks/pdf-file.mjs ---------- */
 

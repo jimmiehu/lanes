@@ -1,4 +1,5 @@
 import { EditorView } from '@codemirror/view'
+import { t } from '@shared/i18n'
 
 /**
  * THE LETTERS TYPED WHILE A NOTE IS BEING MADE.
@@ -111,7 +112,7 @@ export function holdTyping(): Hold {
   if (held) return held
   const was = document.activeElement
   const box = document.createElement('textarea')
-  box.setAttribute('aria-label', 'New note')
+  box.setAttribute('aria-label', t('New note'))
   // Named for what it is, so nothing mistakes it for a field the app put up to
   // ask something — it asks nothing, and is gone before the note is.
   box.dataset.typeAhead = '1'

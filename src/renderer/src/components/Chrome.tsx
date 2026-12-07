@@ -2,6 +2,7 @@ import React from 'react'
 import type { ThemeId } from '@shared/types'
 import { ago } from '../lib/format'
 import { clockAt } from '@shared/limit'
+import { k, locale, t, tn } from '@shared/i18n'
 import { readSession, sessionLeft } from '@shared/sessionClock'
 import { live, percent, statusOf, tone, type Tone, type Usage, type UsageWindow } from '@shared/usage'
 
@@ -57,7 +58,7 @@ export function TopChip({
     <div
       onClick={onClick}
       title={title}
-      {...(testId ? { [`data-${testId}`]: '1' } : {})}
+      {...(testId ? { [`data-${testId}`]: '1', 'data-on': on ? '1' : '0' } : {})}
       onMouseEnter={() => setHov(true)}
       onMouseLeave={() => setHov(false)}
       style={
@@ -94,6 +95,27 @@ export function BrowseGlyph(): React.JSX.Element {
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15">
       <rect x="1.9" y="2.7" width="10.2" height="8.6" rx="1.5" />
       <path d="M5.3 2.7v8.6" />
+    </svg>
+  )
+}
+
+/** A small house: the artifact made home, brought back by ⌥4. */
+export function HomeGlyph(): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15" strokeLinejoin="round">
+      <path d="M2.4 6.6 L7 2.6 L11.6 6.6" />
+      <path d="M3.7 5.6 V11.4 H10.3 V5.6" />
+      <path d="M5.9 11.4 V8.6 H8.1 V11.4" />
+    </svg>
+  )
+}
+
+/** A bookmark ribbon over a page: the pages kept, and the way to the rest. */
+export function PagesGlyph(): React.JSX.Element {
+  return (
+    <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15" strokeLinejoin="round">
+      <path d="M3 2.4 H11 V11.6 H3 Z" />
+      <path d="M6.2 2.4 V7.2 L7.6 6.1 L9 7.2 V2.4" />
     </svg>
   )
 }
@@ -161,7 +183,7 @@ export function PlusGlyph(): React.JSX.Element {
 function whenAt(ms: number, now: number): string {
   const d = new Date(ms)
   if (d.toDateString() === new Date(now).toDateString()) return clockAt(ms)
-  return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}, ${clockAt(ms)}`
+  return `${d.toLocaleDateString(locale() ?? [], { weekday: 'short', day: 'numeric', month: 'short' })}, ${clockAt(ms)}`
 }
 
 /**
@@ -331,7 +353,7 @@ export function SessionClock({
             }
           }}
           onBlur={() => setDraft(null)}
-          title="Time left — 5:00, 3:20, 90m — or when it resets, at 17:40. Empty clears it."
+          title={t('Time left — 5:00, 3:20, 90m — or when it resets, at 17:40. Empty clears it.')}
           style={{
             width: 64,
             height: 23,
@@ -353,18 +375,26 @@ export function SessionClock({
 
   const title =
     left === null
-      ? 'Session clock — it sets itself with your next turn. Click for more.'
+      ? t('Session clock — it sets itself with your next turn. Click for more.')
       : over
-        ? 'The session window has reset — the next turn starts a new one'
+        ? t('The session window has reset — the next turn starts a new one')
         : used !== null
-          ? `${percent(used)} of this session used — ${sessionLeft(left)} left, resets ${clockAt(endsAt as number)}.${
+          ? [
+              t('{used} of this session used — {left} left, resets {time}.', {
+                used: percent(used),
+                left: sessionLeft(left),
+                time: clockAt(endsAt as number)
+              }),
               said === 'rejected'
-                ? ' The CLI refused the last turn.'
+                ? t('The CLI refused the last turn.')
                 : said === 'allowed_warning'
-                  ? ' The CLI says it is running low.'
-                  : ''
-            } Click for both windows.`
-          : `${sessionLeft(left)} left — resets at ${clockAt(endsAt as number)}. Click for both windows.`
+                  ? t('The CLI says it is running low.')
+                  : '',
+              t('Click for both windows.')
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : `${t('{left} left — resets at {time}.', { left: sessionLeft(left), time: clockAt(endsAt as number) })} ${t('Click for both windows.')}`
 
   return (
     <div ref={wrap} style={{ position: 'relative', flex: 'none' }}>
@@ -397,7 +427,7 @@ export function SessionClock({
         }}
       >
         {used !== null ? <UsageRing used={used} tint={tone(used, said)} /> : null}
-        {left === null ? '5h' : over ? 'READY' : sessionLeft(left)}
+        {left === null ? t('5h') : over ? t('READY') : sessionLeft(left)}
       </div>
       {card ? (
         <UsageCard
@@ -446,22 +476,22 @@ function UsageCard({
   } as React.CSSProperties
   const row = (id: 'session' | 'week', name: string, w: UsageWindow | null): React.JSX.Element => {
     // A window that is not running has no figure, and nothing to colour.
-    const t = w ? tone(w.used, statusOf(usage, id)) : 'plain'
+    const tint = w ? tone(w.used, statusOf(usage, id)) : 'plain'
     return (
       <div
         data-usage-row={id}
         data-usage-used={w?.used != null ? percent(w.used) : undefined}
         style={{ display: 'flex', alignItems: 'baseline', gap: 10, height: 22 }}
       >
-        <div style={label}>{name}</div>
+        <div style={label}>{t(name)}</div>
         <div
-          data-usage-figure={t}
+          data-usage-figure={tint}
           style={{
             width: 36,
             flex: 'none',
             // Weight as well as hue, so the two do not rest on colour alone.
-            font: `${t === 'plain' ? 400 : 600} 11px var(--mono)`,
-            color: t === 'plain' ? 'var(--ink)' : `var(--${t})`,
+            font: `${tint === 'plain' ? 400 : 600} 11px var(--mono)`,
+            color: tint === 'plain' ? 'var(--ink)' : `var(--${tint})`,
             fontVariantNumeric: 'tabular-nums',
             textAlign: 'right'
           }}
@@ -472,7 +502,7 @@ function UsageCard({
           data-usage-resets="1"
           style={{ flex: 1, minWidth: 0, font: '400 11px var(--sans)', color: 'var(--ink3)' }}
         >
-          {w ? `resets ${whenAt(w.resetsAt, now)}` : 'no window running'}
+          {w ? t('resets {when}', { when: whenAt(w.resetsAt, now) }) : t('no window running')}
         </div>
       </div>
     )
@@ -499,12 +529,12 @@ function UsageCard({
     >
       {usage ? (
         <>
-          {row('session', 'SESSION', session)}
-          {row('week', 'WEEK', week)}
+          {row('session', k('SESSION'), session)}
+          {row('week', k('WEEK'), week)}
         </>
       ) : (
         <div style={{ font: '400 11px/1.5 var(--sans)', color: 'var(--ink3)', padding: '2px 0 4px' }}>
-          No figures yet — the CLI sends them with each turn.
+          {t('No figures yet — the CLI sends them with each turn.')}
         </div>
       )}
       <div
@@ -518,7 +548,7 @@ function UsageCard({
         }}
       >
         <div data-usage-seen="1" style={{ flex: 1, font: '400 9.5px var(--mono)', color: 'var(--mute)' }}>
-          {usage ? `as of ${whenAt(usage.seen, now)}` : ''}
+          {usage ? t('as of {when}', { when: whenAt(usage.seen, now) }) : ''}
         </div>
         <div
           data-session-byhand="1"
@@ -534,7 +564,7 @@ function UsageCard({
             borderRadius: 5
           }}
         >
-          set by hand
+          {t('set by hand')}
         </div>
       </div>
     </div>
@@ -594,7 +624,7 @@ export function SearchPill({ onClick }: { onClick: () => void }): React.JSX.Elem
           textOverflow: 'ellipsis'
         }}
       >
-        Search threads and notes
+        {t('Search threads and notes')}
       </div>
       <div style={{ font: '400 9.5px var(--mono)', color: 'var(--faint)', flex: 'none' }}>⌘K</div>
     </div>
@@ -613,23 +643,28 @@ export function StatusBar({
   threads,
   notes,
   lanes,
-  sweptAt
+  sweptAt,
+  right
 }: {
   threads: number
   notes: number
   lanes: number
   /** When main last *looked*, which is what "synced" honestly means. */
   sweptAt: number
+  /** Said at the right, before the freshness: an update ready, or just put in (UpdateStatus). */
+  right?: React.ReactNode
 }): React.JSX.Element {
   const [, tick] = React.useState(0)
   React.useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 30_000)
     return () => clearInterval(t)
   }, [])
-  const synced = Date.now() - sweptAt < 45_000 ? 'synced just now' : `synced ${ago(sweptAt)}`
+  const synced = Date.now() - sweptAt < 45_000 ? t('synced just now') : t('synced {ago}', { ago: ago(sweptAt) })
   return (
     <div
+      data-statusbar="1"
       style={{
+        position: 'relative',
         height: 30,
         flex: 'none',
         display: 'flex',
@@ -642,11 +677,11 @@ export function StatusBar({
       }}
     >
       <div style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {threads} {threads === 1 ? 'thread' : 'threads'} · {notes}{' '}
-        {notes === 1 ? 'note' : 'notes'}
+        {tn(threads, '{n} thread', '{n} threads')} · {tn(notes, '{n} note', '{n} notes')}
         {/* "across 0 lanes" would be a count of something nobody has made. */}
-        {lanes ? ` across ${lanes} ${lanes === 1 ? 'lane' : 'lanes'}` : null}
+        {lanes ? ` ${tn(lanes, 'across {n} lane', 'across {n} lanes')}` : null}
       </div>
+      {right}
       <div style={{ flex: 'none', whiteSpace: 'nowrap' }}>{synced}</div>
     </div>
   )

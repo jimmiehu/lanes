@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TabState } from '../state/pane'
+import GraphGlyph from './GraphGlyph'
+import { t } from '@shared/i18n'
+import { useCopied } from '../lib/useCopied'
 
 interface Props {
   tabs: TabState[]
@@ -22,8 +25,27 @@ interface Props {
   onRename: (i: number) => void
   /** Notes only — the note behind the tab, in the Finder. */
   onReveal: (i: number) => void
+  /**
+   * Notes and pages: the file behind the tab, whole (`path`) — and for a note,
+   * the `[[link]]` to it (`link`). Answers whether it reached the clipboard.
+   */
+  onCopy?: (i: number, as: 'path' | 'link') => Promise<boolean>
+  /** Artifacts only: whether this one is home, for the menu's wording. */
+  homeOf?: (tab: TabState) => boolean
+  /** Artifacts only: make it home, or stop. */
+  onToggleHome?: (i: number) => void
+  /** Artifacts only: whether its page is drawn with its head folded, for the menu's wording. */
+  headHiddenOf?: (tab: TabState) => boolean
+  /** Artifacts only: fold its head away, or bring it back. */
+  onToggleHead?: (i: number) => void
   /** Reorder within this strip. `to` is an insertion index into the current array. */
   onReorder: (from: number, to: number) => void
+  /**
+   * What the tab in front puts at the row's far end — an artifact's ↻ and ⤢.
+   * At the row's end because the row is the one thing above an artifact that
+   * stays when its head is folded away.
+   */
+  trail?: React.ReactNode
 }
 
 /**
@@ -129,7 +151,7 @@ function EdgeDot({ side, at, onClick }: { side: 'left' | 'right'; at: number; on
         e.stopPropagation()
         onClick()
       }}
-      title="An answer is waiting in a tab out of sight — show it"
+      title={t('An answer is waiting in a tab out of sight — show it')}
       style={{
         position: 'absolute',
         left: side === 'left' ? at - 9 : at - 3,
@@ -461,22 +483,22 @@ export default function TabStrip(p: Props): React.JSX.Element {
             maskImage: view.left || view.right ? fade : undefined
           }}
         >
-          {order.map(({ t, i }, slot) => {
+          {order.map(({ t: tb, i }, slot) => {
             const on = i === p.active
-            const isNote = t.kind === 'note'
+            const isNote = tb.kind === 'note'
             // Pinned tabs wear a monogram; every other tab keeps its words.
-            const mono = t.pinned
+            const mono = tb.pinned
             return (
               <div
-                key={t.key}
+                key={tb.key}
                 data-tab="1"
                 data-tab-on={on ? '1' : '0'}
-                data-tab-key={t.key}
+                data-tab-key={tb.key}
                 data-tab-index={i}
-                data-tab-pinned={t.pinned ? '1' : '0'}
-                data-tab-waiting={!on && t.unseen ? '1' : '0'}
-                data-tab-dragging={drag?.key === t.key ? '1' : undefined}
-                onPointerDown={(e) => press(e, t.key)}
+                data-tab-pinned={tb.pinned ? '1' : '0'}
+                data-tab-waiting={!on && tb.unseen ? '1' : '0'}
+                data-tab-dragging={drag?.key === tb.key ? '1' : undefined}
+                onPointerDown={(e) => press(e, tb.key)}
                 onClick={() => {
                   if (dragged.current) return
                   p.onSelect(i)
@@ -486,7 +508,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                   e.stopPropagation()
                   setMenu({ i, x: e.clientX, y: e.clientY })
                 }}
-                title={p.titleOf(t)}
+                title={p.titleOf(tb)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -494,7 +516,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                   maxWidth: mono ? 'none' : 180,
                   // Held at a readable width as the row fills — but a short
                   // title is never padded out to it.
-                  minWidth: mono ? 0 : Math.min(TITLE_MIN, Math.round(40 + [...t.title].length * 6.6)),
+                  minWidth: mono ? 0 : Math.min(TITLE_MIN, Math.round(40 + [...tb.title].length * 6.6)),
                   flex: mono ? '0 0 auto' : '1 1 auto',
                   // Extra air rather than a rule: spacing is how everything else
                   // in this design groups.
@@ -502,7 +524,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                   paddingBottom: 7,
                   borderBottom: `1px solid ${on ? 'var(--ink)' : 'transparent'}`,
                   cursor: 'pointer',
-                  ...shift(t.key)
+                  ...shift(tb.key)
                 }}
               >
                 {isNote ? (
@@ -515,9 +537,25 @@ export default function TabStrip(p: Props): React.JSX.Element {
                       flex: 'none'
                     }}
                   />
+                ) : tb.kind === 'graph' ? (
+                  <span data-tab-kind="graph" style={{ display: 'flex' }}>
+                    <GraphGlyph tab color={on ? 'var(--ink)' : 'var(--dot)'} />
+                  </span>
+                ) : tb.kind === 'artifact' ? (
+                  // A page in a frame: a square drawn as its edge.
+                  <div
+                    data-tab-kind="artifact"
+                    style={{
+                      width: 8,
+                      height: 8,
+                      borderRadius: 2,
+                      boxShadow: `inset 0 0 0 1.5px ${on ? 'var(--ink)' : 'var(--dot)'}`,
+                      flex: 'none'
+                    }}
+                  />
                 ) : (
                   <div
-                    data-tab-unseen={t.unseen ? '1' : '0'}
+                    data-tab-unseen={tb.unseen ? '1' : '0'}
                     style={{
                       width: 6,
                       height: 6,
@@ -537,14 +575,14 @@ export default function TabStrip(p: Props): React.JSX.Element {
                        * scanning the strip, quiet enough that a row of them is
                        * not an alarm.
                        */
-                      background: on || t.unseen ? 'var(--ink)' : 'var(--dot)',
-                      boxShadow: t.unseen
+                      background: on || tb.unseen ? 'var(--ink)' : 'var(--dot)',
+                      boxShadow: tb.unseen
                         ? '0 0 0 3px color-mix(in srgb, var(--ink) 13%, transparent)'
                         : undefined,
                       flex: 'none',
-                      animation: t.pending
+                      animation: tb.pending
                         ? 'cursorBlink 1.4s ease-in-out infinite'
-                        : t.unseen
+                        : tb.unseen
                           ? 'dotArrive .42s cubic-bezier(.2,.9,.3,1)'
                           : undefined
                     }}
@@ -557,11 +595,11 @@ export default function TabStrip(p: Props): React.JSX.Element {
                     style={{
                       font: '600 9.5px var(--mono)',
                       letterSpacing: '.06em',
-                      color: on ? 'var(--ink)' : t.unseen ? 'var(--ink2)' : 'var(--mute)',
+                      color: on ? 'var(--ink)' : tb.unseen ? 'var(--ink2)' : 'var(--mute)',
                       flex: 'none'
                     }}
                   >
-                    {monogram(t.title)}
+                    {monogram(tb.title)}
                   </div>
                 ) : (
                   <div
@@ -569,16 +607,16 @@ export default function TabStrip(p: Props): React.JSX.Element {
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      font: `${on || t.unseen ? 500 : 400} 11.5px var(--sans)`,
+                      font: `${on || tb.unseen ? 500 : 400} 11.5px var(--sans)`,
                       // A tab with something waiting on it reads a step nearer
                       // than the ones that have nothing.
-                      color: on ? 'var(--ink)' : t.unseen ? 'var(--ink2)' : 'var(--mute)',
+                      color: on ? 'var(--ink)' : tb.unseen ? 'var(--ink2)' : 'var(--mute)',
                       whiteSpace: 'nowrap',
                       overflow: 'hidden',
                       textOverflow: 'ellipsis'
                     }}
                   >
-                    {t.title}
+                    {tb.title}
                   </div>
                 )}
 
@@ -589,7 +627,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                       e.stopPropagation()
                       p.onClose(i)
                     }}
-                    title="Close · ⌘W"
+                    title={t('Close · ⌘W')}
                     className="tab-x"
                     style={{
                       width: 15,
@@ -642,7 +680,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
               const box = e.currentTarget.getBoundingClientRect()
               setListOpen((was) => (was ? null : { x: box.right, y: box.bottom + 7 }))
             }}
-            title={`${p.tabs.length} tabs — open the list`}
+            title={t('{n} tabs — open the list', { n: p.tabs.length })}
             className="tab-count"
             style={{
               height: 15,
@@ -670,7 +708,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
             e.stopPropagation()
             p.onPlus()
           }}
-          title="Open something else · ⌘K"
+          title={t('Open something else · ⌘K')}
           style={{
             width: 15,
             height: 15,
@@ -694,6 +732,15 @@ export default function TabStrip(p: Props): React.JSX.Element {
             <path d="M7 3.2v7.6M3.2 7h7.6" />
           </svg>
         </div>
+
+        {p.trail ? (
+          <>
+            <div style={{ flex: 1, minWidth: 0 }} />
+            <div data-tab-trail="1" style={{ display: 'flex', alignItems: 'center', gap: 2, marginBottom: 5, flex: 'none' }}>
+              {p.trail}
+            </div>
+          </>
+        ) : null}
       </div>
 
       {listOpen ? (
@@ -719,6 +766,8 @@ export default function TabStrip(p: Props): React.JSX.Element {
           pinned={p.tabs[menu.i]?.pinned ?? false}
           starred={p.tabs[menu.i] ? p.starredOf(p.tabs[menu.i]) : false}
           kind={p.tabs[menu.i]?.kind ?? 'chat'}
+          home={p.tabs[menu.i] && p.homeOf ? p.homeOf(p.tabs[menu.i]) : false}
+          headHidden={p.tabs[menu.i] && p.headHiddenOf ? p.headHiddenOf(p.tabs[menu.i]) : false}
           many={p.tabs.length > 1}
           onRename={() => {
             p.onRename(menu.i)
@@ -728,8 +777,19 @@ export default function TabStrip(p: Props): React.JSX.Element {
             p.onReveal(menu.i)
             setMenu(null)
           }}
+          // Not closed here: the row says Copied first, then closes it (onDone).
+          onCopy={(as) => p.onCopy?.(menu.i, as) ?? Promise.resolve(false)}
+          onDone={() => setMenu(null)}
           onPin={() => {
             p.onTogglePin(menu.i)
+            setMenu(null)
+          }}
+          onHome={() => {
+            p.onToggleHome?.(menu.i)
+            setMenu(null)
+          }}
+          onHead={() => {
+            p.onToggleHead?.(menu.i)
             setMenu(null)
           }}
           onStar={() => {
@@ -812,12 +872,12 @@ function TabList({
           animation: 'riseIn .12s ease-out'
         }}
       >
-        {order.map(({ t, i }) => (
+        {order.map(({ t: tb, i }) => (
           <TabListRow
-            key={t.key}
-            tab={t}
+            key={tb.key}
+            tab={tb}
             on={i === active}
-            title={titleOf(t)}
+            title={titleOf(tb)}
             onSelect={() => onSelect(i)}
             onClose={() => onClose(i)}
           />
@@ -874,6 +934,18 @@ function TabListRow({
             flex: 'none'
           }}
         />
+      ) : tab.kind === 'graph' ? (
+        <GraphGlyph tab color={on ? 'var(--ink)' : 'var(--dot)'} />
+      ) : tab.kind === 'artifact' ? (
+        <div
+          style={{
+            width: 8,
+            height: 8,
+            borderRadius: 2,
+            boxShadow: `inset 0 0 0 1.5px ${on ? 'var(--ink)' : 'var(--dot)'}`,
+            flex: 'none'
+          }}
+        />
       ) : (
         <div
           style={{
@@ -904,7 +976,7 @@ function TabListRow({
       </div>
       {tab.pinned ? (
         <div style={{ font: '400 8px var(--mono)', letterSpacing: '.12em', color: 'var(--faint)', flex: 'none' }}>
-          PINNED
+          {t('PINNED')}
         </div>
       ) : (
         <div
@@ -913,7 +985,7 @@ function TabListRow({
             e.stopPropagation()
             onClose()
           }}
-          title="Close · ⌘W"
+          title={t('Close · ⌘W')}
           className="tab-x"
           style={{
             width: 15,
@@ -947,10 +1019,16 @@ function TabMenu({
   pinned,
   starred,
   kind,
+  home,
+  headHidden,
   many,
   onRename,
   onReveal,
+  onCopy,
+  onDone,
   onPin,
+  onHome,
+  onHead,
   onStar,
   onClose,
   onCloseOthers
@@ -959,31 +1037,76 @@ function TabMenu({
   y: number
   pinned: boolean
   starred: boolean
-  kind: 'chat' | 'note'
+  kind: 'chat' | 'note' | 'artifact' | 'graph'
+  home: boolean
+  headHidden: boolean
   many: boolean
   onRename: () => void
   onReveal: () => void
+  onCopy: (as: 'path' | 'link') => Promise<boolean>
+  onDone: () => void
   onPin: () => void
+  onHome: () => void
+  onHead: () => void
   onStar: () => void
   onClose: () => void
   onCloseOthers: () => void
 }): React.JSX.Element {
-  const items: { label: string; keys?: string; act: () => void }[] = [
-    // Both kinds now: a thread's name is an override the app keeps, and a
+  type Row = { label: string; keys?: string; act: () => void; copy?: string; done?: boolean }
+  // A copy row says Copied where it was pressed, then the menu goes (useCopied).
+  const { copied, copy } = useCopied(onDone)
+  const copyRow = (as: 'path' | 'link', label: string): Row => ({
+    label: copied === as ? t('Copied') : label,
+    keys: copied === as ? '✓' : undefined,
+    act: () => copy(as, () => onCopy(as)),
+    copy: as,
+    done: copied === as
+  })
+  const items: Row[] = [
+    // A thread and a note: a thread's name is an override the app keeps, and a
     // note's is its first heading and its filename — different underneath, the
-    // same thing to ask for.
-    { label: 'Rename…', act: onRename },
-    { label: pinned ? 'Unpin tab' : 'Pin tab', act: onPin },
-    {
-      label: `${starred ? 'Unstar' : 'Star'} this ${kind === 'note' ? 'note' : 'thread'}`,
-      act: onStar
-    },
-    // Notes only: a thread is a transcript in the CLI's own store, not a thing
+    // same thing to ask for. An artifact is called what its page says, so it
+    // is not renamed here; it is starred — a bookmark, in the rail's Starred,
+    // the Pages bar and ⌥⌘1–9. The graph has neither: it is the vault's,
+    // and called what it is.
+    ...(kind === 'artifact' || kind === 'graph' ? [] : [{ label: t('Rename…'), act: onRename }]),
+    { label: pinned ? t('Unpin tab') : t('Pin tab'), act: onPin },
+    // An artifact may be home: the page the top bar's house (⌥4) brings back.
+    ...(kind === 'artifact' ? [{ label: home ? t('Stop using as home') : t('Use as home'), act: onHome }] : []),
+    ...(kind === 'graph'
+      ? []
+      : [
+          {
+            label: starred
+              ? kind === 'note'
+                ? t('Unstar this note')
+                : kind === 'artifact'
+                  ? t('Unstar this page')
+                  : t('Unstar this thread')
+              : kind === 'note'
+                ? t('Star this note')
+                : kind === 'artifact'
+                  ? t('Star this page')
+                  : t('Star this thread'),
+            act: onStar
+          }
+        ]),
+    // Files only: a thread is a transcript in the CLI's own store, not a thing
     // the reader keeps in a folder.
-    ...(kind === 'note' ? [{ label: 'Show in Finder', act: onReveal }] : []),
-    { label: 'Close', keys: '⌘W', act: onClose }
+    ...(kind === 'note' || kind === 'artifact' ? [{ label: t('Show in Finder'), act: onReveal }] : []),
+    // Handed on: the file, whole, for anywhere a path goes — and a note's
+    // [[link]], for another note. A page has no [[link]] of its own.
+    ...(kind === 'note'
+      ? [copyRow('path', t('Copy link to this note')), copyRow('link', t('Copy as a [[link]]'))]
+      : kind === 'artifact'
+        ? [copyRow('path', t('Copy link to this page'))]
+        : []),
+    // An artifact's head — ARTIFACT, its title, the line under it — folded
+    // away for good on this page, the tab row kept: a dashboard you live in.
+    ...(kind === 'artifact' ? [{ label: headHidden ? t('Show the header') : t('Hide the header'), act: onHead }] : []),
+    { label: t('Close'), keys: '⌘W', act: onClose }
   ]
-  if (many) items.push({ label: 'Close others', act: onCloseOthers })
+  if (many) items.push({ label: t('Close others'), act: onCloseOthers })
 
   return (
     <>
@@ -1005,7 +1128,14 @@ function TabMenu({
         }}
       >
         {items.map((it) => (
-          <MenuItem key={it.label} label={it.label} keys={it.keys} onClick={it.act} />
+          <MenuItem
+            key={it.copy ?? it.label}
+            label={it.label}
+            keys={it.keys}
+            copy={it.copy}
+            done={it.done}
+            onClick={it.act}
+          />
         ))}
       </div>
     </>
@@ -1015,15 +1145,23 @@ function TabMenu({
 function MenuItem({
   label,
   keys,
+  copy,
+  done,
   onClick
 }: {
   label: string
   keys?: string
+  /** A copy row: what it copies, and whether it just did. */
+  copy?: string
+  done?: boolean
   onClick: () => void
 }): React.JSX.Element {
   const [hov, setHov] = useState(false)
   return (
     <div
+      data-tab-menu-item="1"
+      data-tab-copy={copy}
+      data-copied={done ? '1' : undefined}
       onMouseDown={(e) => {
         e.stopPropagation()
         onClick()

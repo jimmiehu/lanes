@@ -1,9 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BlockView, ToolGroup } from './Blocks'
 import Doc from './Doc'
+import { t } from '@shared/i18n'
 import { InThread, WikiContext, type Follow } from './Runs'
 import PathTicks, { type PathMark } from './PathTicks'
 import type { Message, MessageBlock, Seam, ToolBlock } from '@shared/types'
+import { lang } from '@shared/i18n'
+import { lastReply, threadSegments } from '@shared/speech'
+import { offerReading, startReading, type ReadJob } from '../lib/reader'
+import { MessageReadButton } from './ReadAloud'
+import { ACT_BOX, Icon, ICON } from './ActIcon'
 
 interface Props {
   messages: Message[]
@@ -52,10 +58,16 @@ interface Props {
   header?: React.ReactNode
   /** Settings → text size. Prose only; chrome never scales with it. */
   textScale: number
+  /**
+   * Read aloud: which path of which thread this is (the id its tab shows),
+   * its title for the status bar, and the pane, for ⌥⌘R.
+   */
+  speak?: { id: string; title: string; pane: number }
 }
 
 
-type Rendered = { kind: 'block'; block: MessageBlock } | { kind: 'tools'; tools: ToolBlock[] }
+/** `at` is the block's place in the message, which read aloud finds a run of prose by. */
+type Rendered = { kind: 'block'; block: MessageBlock; at: number } | { kind: 'tools'; tools: ToolBlock[] }
 
 /**
  * Consecutive tool calls render as one collapsible run. Grouping happens here
@@ -64,18 +76,21 @@ type Rendered = { kind: 'block'; block: MessageBlock } | { kind: 'tools'; tools:
  */
 function group(blocks: MessageBlock[], showTools: boolean): Rendered[] {
   const out: Rendered[] = []
-  for (const block of blocks) {
+  blocks.forEach((block, at) => {
     if (block.kind === 'tool') {
-      if (!showTools) continue
+      if (!showTools) return
       const last = out[out.length - 1]
       if (last?.kind === 'tools') last.tools.push(block)
       else out.push({ kind: 'tools', tools: [block] })
     } else {
-      out.push({ kind: 'block', block })
+      out.push({ kind: 'block', block, at })
     }
-  }
+  })
   return out
 }
+
+/** A message read aloud from: the thread it is in, its place there, and the start. */
+type Readable = { chat: string; at: number; go: () => void }
 
 /**
  * What a message can be done to. They live on the label row rather than in a
@@ -88,37 +103,43 @@ function Actions({
   can,
   onFork,
   onEdit,
-  onAgain
+  onAgain,
+  read
 }: {
   m: Message
   can: boolean
   onFork: () => void
   onEdit: () => void
   onAgain: () => void
+  /** Read aloud from this message to the end of the thread. */
+  read?: Readable
 }): React.JSX.Element | null {
   const [copied, setCopied] = useState(false)
   if (!can) return null
-  const cell = {
-    font: '400 10.5px var(--sans)',
-    color: 'var(--mute)',
-    cursor: 'pointer'
-  } as const
+  // Signs, not words (ActIcon.tsx): each keeps its word as its name.
+  const cell = ACT_BOX
   return (
     <div
       data-acts="1"
       style={{
         display: 'flex',
         alignItems: 'center',
-        gap: 14,
-        paddingRight: 3,
+        gap: 4,
+        // The signs' boxes are wider than their marks: the first mark lines up
+        // with the turn's words, the last with the bubble's edge.
+        marginRight: m.role === 'you' ? -4 : 0,
         alignSelf: m.role === 'you' ? 'flex-end' : 'flex-start',
-        paddingLeft: m.role === 'you' ? 0 : 18
+        paddingLeft: m.role === 'you' ? 0 : 14
       }}
     >
       <div
         className="msg-action"
-        title="Copy this message as markdown"
-        style={cell}
+        role="button"
+        data-act="copy"
+        data-copied={copied ? '1' : '0'}
+        aria-label={copied ? t('copied') : t('copy')}
+        title={copied ? t('copied') : t('Copy this message as markdown')}
+        style={copied ? { ...cell, color: 'var(--ink)' } : cell}
         onClick={() => {
           // The markdown it was rendered from, not the blocks it became —
           // parseBlocks joins wrapped lines and drops list markers, so the
@@ -129,8 +150,10 @@ function Actions({
           })
         }}
       >
-        {copied ? 'copied' : 'copy'}
+        <Icon d={copied ? ICON.done : ICON.copy} />
       </div>
+      {/* Beside copy: the other way to take a message with you — a play button. */}
+      {read ? <MessageReadButton chat={read.chat} at={read.at} read={read.go} /> : null}
       {/*
         Which verb belongs here is decided by whose turn it is, and that is what
         keeps a path honest: a cut after an answer, or before a question, and
@@ -142,36 +165,45 @@ function Actions({
         <>
           <div
             className="msg-action"
-            title="Put this back in the composer and ask it differently — this thread keeps the answer it already gave"
+            role="button"
+            data-act="edit"
+            aria-label={t('edit')}
+            title={t('Put this back in the composer and ask it differently — this thread keeps the answer it already gave')}
             style={cell}
             onClick={onEdit}
           >
-            edit
+            <Icon d={ICON.edit} />
           </div>
           {/*
             LAST, and deliberately so: it is the only one of the three that
             spends a turn on its own. The two beside it hand you something and
             wait — a clipboard, a composer with your words in it — and this one
-            has already gone by the time you have read the word.
+            has already gone by the time you have seen it.
           */}
           <div
             className="msg-action"
+            role="button"
+            data-act="resend"
             data-resend="1"
-            title="Ask this again, word for word — this thread keeps the answer it already gave"
+            aria-label={t('resend')}
+            title={t('Ask this again, word for word — this thread keeps the answer it already gave')}
             style={cell}
             onClick={onAgain}
           >
-            resend
+            <Icon d={ICON.resend} />
           </div>
         </>
       ) : (
         <div
           className="msg-action"
-          title="Carry on from here a different way, keeping everything above"
+          role="button"
+          data-act="fork"
+          aria-label={t('fork')}
+          title={t('Carry on from here a different way, keeping everything above')}
           style={cell}
           onClick={onFork}
         >
-          fork
+          <Icon d={ICON.fork} />
         </div>
       )}
     </div>
@@ -180,15 +212,20 @@ function Actions({
 
 function MessageView({
   m,
+  at,
   split,
   showTools,
   textScale,
   canBranch,
   onFork,
   onEdit,
-  onAgain
+  onAgain,
+  read
 }: {
   m: Message
+  /** Its place in the thread: read aloud finds a message by it. */
+  at: number
+  read?: Readable
   split: boolean
   showTools: boolean
   textScale: number
@@ -211,6 +248,7 @@ function MessageView({
       className="msg-row"
       data-turn="1"
       data-msg-role={m.role}
+      data-msg-at={at}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -254,6 +292,8 @@ function MessageView({
             // and rendering it as markdown would restructure your own words
             // back at you — a stray `#` is a hash, not a heading.
             <div
+              // One text node, so read aloud can wash a paragraph of it by its characters.
+              data-speak-piece="you"
               style={{
                 font: `400 ${(13.5 * textScale).toFixed(1)}px/1.6 var(--sans)`,
                 color: 'var(--body)',
@@ -267,12 +307,15 @@ function MessageView({
               {m.text}
             </div>
           ) : (
-            <Doc body={m.text} path="" scale={textScale} />
+            <div data-speak-piece="0" style={{ display: 'contents' }}>
+              <Doc body={m.text} path="" scale={textScale} />
+            </div>
           )
         ) : null}
         {group(m.blocks, showTools).map((r, i) => (
           <div
             key={r.kind === 'tools' ? r.tools[0].id : 'id' in r.block ? r.block.id : i}
+            data-speak-piece={r.kind === 'block' && r.block.kind === 'text' ? r.at + 1 : undefined}
             style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}
           >
             {r.kind === 'tools' ? <ToolGroup tools={r.tools} /> : <BlockView block={r.block} scale={textScale} />}
@@ -282,7 +325,7 @@ function MessageView({
 
       {/* Under the turn, not floating over it: the row already reserves the
           height, so nothing moves as they appear. */}
-      <Actions m={m} can={canBranch} onFork={onFork} onEdit={onEdit} onAgain={onAgain} />
+      <Actions m={m} can={canBranch} onFork={onFork} onEdit={onEdit} onAgain={onAgain} read={read} />
 
       {m.meta ? (
         <div
@@ -358,7 +401,7 @@ function SeamRow({
           color: 'var(--mute)'
         }}
       >
-        <span style={{ letterSpacing: '.02em' }}>from here</span>
+        <span style={{ letterSpacing: '.02em' }}>{t('from here')}</span>
         {paths.map((o) => {
           const busy = busyOf(o.id)
           return (
@@ -368,13 +411,13 @@ function SeamRow({
             className={onGo && !o.active ? 'msg-action' : undefined}
             title={
               o.active
-                ? `You are reading this path — ${o.label}`
+                ? t('You are reading this path — {label}', { label: o.label })
                 : onGo
                   ? busy === 'answering'
-                    ? `Still answering — ${o.label}`
+                    ? t('Still answering — {label}', { label: o.label })
                     : busy === 'asking'
-                      ? `Waiting on you — ${o.label}`
-                      : `Read this path instead — ${o.label}`
+                      ? t('Waiting on you — {label}', { label: o.label })
+                      : t('Read this path instead — {label}', { label: o.label })
                   : undefined
             }
             onClick={onGo && !o.active ? () => onGo(o.id) : undefined}
@@ -515,9 +558,56 @@ export default function MessageStream({
   onSeamMenu,
   pathKey,
   header,
-  textScale
+  textScale,
+  speak
 }: Props): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
+  /*
+   * READ ALOUD (lib/reader.ts), from a message to the end of the thread — and
+   * on past it while a turn is still coming: the reading asks for what has
+   * been written since, for as long as this thread is the one drawn here.
+   */
+  const live = useRef<{ id: string; messages: Message[]; pending: boolean } | null>(null)
+  live.current = speak ? { id: speak.id, messages, pending: Boolean(pending) } : null
+  useEffect(() => () => void (live.current = null), [])
+  const readFrom = useCallback(
+    (from: number): { job: ReadJob; start: number } | null => {
+      const now = live.current
+      if (!now || from < 0) return null
+      const id = now.id
+      const segments = threadSegments(now.messages, from, lang())
+      if (!segments.length && !now.pending) return null
+      return {
+        job: {
+          target: { kind: 'chat', id },
+          title: speak?.title ?? '',
+          segments,
+          more: (have) => {
+            const still = live.current
+            if (!still || still.id !== id) return { segments: [], waiting: false }
+            return { segments: threadSegments(still.messages, from, lang()).slice(have), waiting: still.pending }
+          }
+        },
+        start: 0
+      }
+    },
+    [speak?.title]
+  )
+  const readFromNow = useRef(readFrom)
+  readFromNow.current = readFrom
+  const pane = speak?.pane
+  // ⌥⌘R with nothing being read: the latest reply, or the one still coming.
+  useEffect(() => {
+    if (pane === undefined) return
+    return offerReading(pane, () => {
+      const now = live.current
+      if (!now) return null
+      const last = lastReply(now.messages)
+      // A turn under way whose reply has no message yet: from where it will be.
+      const from = now.pending && (last === -1 || last < now.messages.length - 1) ? now.messages.length : last
+      return readFromNow.current(from)
+    })
+  }, [pane])
   /** Seams by the message they sit above; `messages.length` sits below the last. */
   const seamsAt = useMemo(() => {
     const by = new Map<number, Seam[]>()
@@ -756,7 +846,7 @@ export default function MessageStream({
       // The rail names the ways OUT of this seam; the path you are reading is
       // already the thing on screen around it.
       const away = seam?.paths.filter((o) => !o.active) ?? []
-      const label = away.map((o) => o.label).join(', ') || 'unwritten'
+      const label = away.map((o) => o.label).join(', ') || t('unwritten')
       const busy = away.map((o) => busyOf(o.id)).find(Boolean) ?? null
       found.push({ frac: Math.min(1, Math.max(0, at / height)), label, busy })
       // The one you last went past, on the same trigger line the outline uses.
@@ -801,6 +891,7 @@ export default function MessageStream({
     <div
       ref={ref}
       data-find-scope="1"
+      data-speak-scope={speak ? `chat:${speak.id}` : undefined}
       onScroll={onScroll}
       style={{
         flex: 1,
@@ -826,7 +917,7 @@ export default function MessageStream({
         {!messages.length && !pending ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingTop: 4 }}>
             <div style={{ font: '600 13px var(--sans)', color: 'var(--ink)' }}>
-              A new thread, in the vault.
+              {t('A new thread, in the vault.')}
             </div>
             <div
               style={{
@@ -835,8 +926,9 @@ export default function MessageStream({
                 maxWidth: 460
               }}
             >
-              It runs where your notes are, so it can read and write them. The first thing you
-              send names the thread and files it into a lane.
+              {t(
+                'It runs where your notes are, so it can read and write them. The first thing you send names the thread and files it into a lane.'
+              )}
             </div>
           </div>
         ) : null}
@@ -857,6 +949,19 @@ export default function MessageStream({
             ))}
             <MessageView
               m={m}
+              at={i}
+              read={
+                speak
+                  ? {
+                      chat: speak.id,
+                      at: i,
+                      go: () => {
+                        const offer = readFrom(i)
+                        if (offer) startReading(offer.job, offer.start)
+                      }
+                    }
+                  : undefined
+              }
               split={split}
               showTools={showTools}
               textScale={textScale}
@@ -919,7 +1024,7 @@ export default function MessageStream({
           data-to-start={upward ? '1' : '0'}
           onClick={toStart}
           className="to-start"
-          title="Up to where this message starts — again for the one before"
+          title={t('Up to where this message starts — again for the one before')}
           style={{
             position: 'absolute',
             right: 2,
@@ -956,7 +1061,7 @@ export default function MessageStream({
           data-to-bottom={away ? '1' : '0'}
           onClick={toBottom}
           className="to-bottom"
-          title="Back to the newest message"
+          title={t('Back to the newest message')}
           style={{
             position: 'absolute',
             right: 0,

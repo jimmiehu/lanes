@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { t } from '@shared/i18n'
 
 /**
  * Where a note lives, changed from the head that states it.
@@ -39,7 +40,7 @@ export default function MoveNote({
   }, [q, folders])
 
   const at = Math.min(sel, Math.max(0, rows.length - 1))
-  const label = (f: string): string => f || 'the vault root'
+  const label = (f: string): string => f || t('the vault root')
 
   return (
     <div
@@ -74,7 +75,7 @@ export default function MoveNote({
               color: 'var(--faint)'
             }}
           >
-            MOVE TO
+            {t('MOVE TO')}
           </div>
           <div
             style={{
@@ -103,7 +104,7 @@ export default function MoveNote({
               if (e.key === 'ArrowUp') setSel((n) => Math.max(0, n - 1))
               if (e.key === 'Enter' && rows[at]) onMove(rows[at].folder)
             }}
-            placeholder="A folder, or a new one"
+            placeholder={t('A folder, or a new one')}
             spellCheck={false}
             style={{
               width: '100%',
@@ -145,18 +146,18 @@ export default function MoveNote({
                   textOverflow: 'ellipsis'
                 }}
               >
-                {r.isNew ? `Make “${r.folder}”` : label(r.folder)}
+                {r.isNew ? t('Make “{folder}”', { folder: r.folder }) : label(r.folder)}
               </div>
               {r.folder === from && !r.isNew ? (
                 <div style={{ font: '400 9px var(--mono)', color: 'var(--faint)', flex: 'none' }}>
-                  HERE NOW
+                  {t('HERE NOW')}
                 </div>
               ) : null}
             </div>
           ))}
           {!rows.length ? (
             <div style={{ padding: '8px 8px 10px', font: '400 11px var(--sans)', color: 'var(--mute)' }}>
-              No folder by that name. Type one to make it.
+              {t('No folder by that name. Type one to make it.')}
             </div>
           ) : null}
         </div>

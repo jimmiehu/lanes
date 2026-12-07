@@ -21,9 +21,8 @@
   const busy = () => /\bStop\b/.test(pane().innerText)
   const rowsBy = (role) => [...pane().querySelectorAll(`[data-msg-role="${role}"]`)]
   const actionIn = (row, label) =>
-    [...row.querySelectorAll('.msg-action')].find(
-      (d) => d.textContent.trim().toLowerCase() === label
-    )
+    // The row is signs now, each named by `data-act` (ActIcon.tsx).
+    row.querySelector(`.msg-action[data-act="${label}"]`)
   const ticks = () => [...document.querySelectorAll('[data-path-tick]')]
   const seams = () => [...pane().querySelectorAll('[data-seam-n]')]
   const scroller = () => pane().querySelector('[data-find-scope]')

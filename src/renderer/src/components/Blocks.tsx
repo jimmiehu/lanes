@@ -1,8 +1,10 @@
-import { useState, type CSSProperties } from 'react'
+import { useContext, useState, type CSSProperties } from 'react'
 import type { MessageBlock, ToolBlock } from '@shared/types'
-import Runs from './Runs'
+import { isArtifactPath } from '@shared/artifacts'
+import Runs, { ArtifactOpenContext } from './Runs'
 import Doc from './Doc'
 import CopyChip from './CopyChip'
+import { t, tn } from '@shared/i18n'
 
 /* Every value here is lifted from the prototype markup and is deliberate. */
 
@@ -61,7 +63,40 @@ function RuleView({ label, text }: { label: string; text: string }): React.JSX.E
   )
 }
 
-function QuoteView({ label, text }: { label: string; text: string }): React.JSX.Element {
+function QuoteView({
+  label,
+  text,
+  artifact,
+  page
+}: {
+  label: string
+  text: string
+  artifact?: { path: string; selector: string }
+  page?: { path: string }
+}): React.JSX.Element {
+  // Words a page handed over: the page's, by its file, and drawn as written —
+  // plain text, so nothing in them becomes a link or a mark.
+  if (page) {
+    return (
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 4,
+          background: 'var(--div2)',
+          borderRadius: 6,
+          boxShadow: 'inset 2px 0 0 var(--edge)',
+          padding: '7px 10px',
+          margin: '2px 0'
+        }}
+      >
+        <div data-quote-page={page.path} title={page.path} style={{ ...S.monoLabel, color: 'var(--ink3)' }}>
+          {t('FROM PAGE')} · {page.path}
+        </div>
+        <div style={{ font: '400 11px/1.6 var(--sans)', color: 'var(--ink2)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{text}</div>
+      </div>
+    )
+  }
   return (
     <div
       style={{
@@ -75,7 +110,18 @@ function QuoteView({ label, text }: { label: string; text: string }): React.JSX.
         margin: '2px 0'
       }}
     >
-      <div style={{ ...S.monoLabel, color: 'var(--ink3)' }}>FROM NOTE · {label}</div>
+      {/* A comment on an artifact names the page and the place on it it is about. */}
+      <div data-quote-artifact={artifact?.path} style={{ ...S.monoLabel, color: 'var(--ink3)' }}>
+        {artifact ? `${t('ON ARTIFACT')} · ${label}` : `${t('FROM NOTE')} · ${label}`}
+      </div>
+      {artifact ? (
+        <div
+          title={`${artifact.path} · ${artifact.selector}`}
+          style={{ font: '400 9.5px var(--mono)', color: 'var(--mute)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+        >
+          {artifact.path} · {artifact.selector}
+        </div>
+      ) : null}
       <div style={{ font: '400 11px/1.6 var(--sans)', color: 'var(--ink2)', textWrap: 'pretty' }}>
         <Runs text={text} />
       </div>
@@ -143,8 +189,23 @@ function TableView({ head, rows }: { head: string[]; rows: string[][] }): React.
   )
 }
 
+/** The tools whose row names the file they wrote — the row a page Claude wrote offers to open. */
+const WROTE = new Set(['Write', 'Edit', 'MultiEdit'])
+
 function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const artifact = useContext(ArtifactOpenContext)
+  const [gone, setGone] = useState(false)
+  /*
+   * A PAGE CLAUDE WROTE, offered where it says so. The row's path is the
+   * vault's own (main writes it relative to the vault), so one written outside
+   * it — an absolute path, or one that climbs out — is not offered.
+   */
+  const page =
+    artifact && WROTE.has(block.name) && !block.running && !block.isError && isArtifactPath(block.cmd) &&
+    !block.cmd.startsWith('/') && !block.cmd.startsWith('..')
+      ? block.cmd
+      : null
   return (
     <div style={S.toolWrap}>
       {/*
@@ -156,7 +217,7 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
         the tail was already not being shown.
       */}
       <div className="copy-host" style={{ position: 'relative', minWidth: 0 }}>
-        <CopyChip text={block.cmd} title="Copy this command" />
+        <CopyChip text={block.cmd} title={t('Copy this command')} />
       <div
         onClick={() => setOpen((v) => !v)}
         className="tool-row"
@@ -192,6 +253,33 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
         {block.running ? (
           <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>···</div>
         ) : null}
+        {page ? (
+          <div
+            data-tool-open={page}
+            onClick={(e) => {
+              // The row's own click opens its output; this opens the page.
+              e.stopPropagation()
+              void artifact?.(page).then((ok) => {
+                if (ok) return
+                setGone(true)
+                setTimeout(() => setGone(false), 1800)
+              })
+            }}
+            title={t('Open {page} on the right', { page })}
+            style={{
+              flex: 'none',
+              font: '500 9px var(--mono)',
+              letterSpacing: '.08em',
+              color: gone ? 'var(--mute)' : 'var(--ink)',
+              cursor: 'pointer',
+              textDecoration: 'underline',
+              textDecorationColor: 'var(--rule)',
+              textUnderlineOffset: 2
+            }}
+          >
+            {gone ? t('not there') : t('open')}
+          </div>
+        ) : null}
       </div>
       </div>
       {open ? (
@@ -199,7 +287,7 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
           <div className="copy-host" style={{ position: 'relative', minWidth: 0 }}>
             {/* Only where there is something to take: `running…` and `no
                 output` are this app's words, not the tool's. */}
-            {block.out ? <CopyChip text={block.out} title="Copy this output" /> : null}
+            {block.out ? <CopyChip text={block.out} title={t('Copy this output')} /> : null}
             <div
               style={{
                 background: 'var(--code)',
@@ -211,7 +299,7 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
                 overflowX: 'auto'
               }}
             >
-              {block.out || (block.running ? 'running…' : 'no output')}
+              {block.out || (block.running ? t('running…') : t('no output'))}
             </div>
           </div>
           {block.children.map((ch, i) => (
@@ -299,7 +387,7 @@ function ToolGroupView({ tools }: { tools: ToolBlock[] }): React.JSX.Element {
             whiteSpace: 'nowrap'
           }}
         >
-          {tools.length} STEPS{running ? ' · RUNNING' : ''}
+          {tn(tools.length, '{n} STEP', '{n} STEPS')}{running ? ` · ${t('RUNNING')}` : ''}
         </div>
         <div
           style={{
@@ -326,7 +414,7 @@ function ToolGroupView({ tools }: { tools: ToolBlock[] }): React.JSX.Element {
               whiteSpace: 'nowrap'
             }}
           >
-            {failed} FAILED
+            {t('{n} FAILED', { n: failed })}
           </div>
         ) : null}
       </div>
@@ -385,12 +473,12 @@ function CodeView({
           onClick={() => setOpen((v) => !v)}
           style={{ font: '400 9px var(--mono)', color: 'var(--mute)', cursor: 'pointer' }}
         >
-          {open ? 'hide script' : 'show script'}
+          {open ? t('hide script') : t('show script')}
         </div>
       </div>
       {open ? (
         <div className="copy-host" style={{ position: 'relative', minWidth: 0 }}>
-          <CopyChip text={cmd} title="Copy this script" />
+          <CopyChip text={cmd} title={t('Copy this script')} />
           <div
             style={{
               padding: '7px 9px',
@@ -422,7 +510,7 @@ function CodeView({
           className="copy-host"
           style={{ position: 'relative', minWidth: 0, borderTop: '1px solid var(--div2)' }}
         >
-          <CopyChip text={out} title="Copy this output" />
+          <CopyChip text={out} title={t('Copy this output')} />
           <div
             style={{
               padding: '6px 9px',
@@ -460,7 +548,7 @@ function ImageView({
       <img
         src={src}
         alt={name}
-        title={`${name} — click to see it full size`}
+        title={t('{name} — click to see it full size', { name })}
         onClick={() => setBig(true)}
         style={{
           display: 'block',
@@ -527,7 +615,7 @@ export function BlockView({
     case 'rule':
       return <RuleView label={block.label} text={block.text} />
     case 'quote':
-      return <QuoteView label={block.label} text={block.text} />
+      return <QuoteView label={block.label} text={block.text} artifact={block.artifact} page={block.page} />
     case 'table':
       return <TableView head={block.head} rows={block.rows} />
     case 'tool':

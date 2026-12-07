@@ -13,6 +13,8 @@
  * a lie about why your message did not send.
  */
 
+import { k, locale } from './i18n.ts'
+
 export type LimitScope = 'session' | 'weekly' | 'credit'
 
 export interface LimitNotice {
@@ -146,12 +148,12 @@ export function countdown(ms: number): string {
 
 /** "21:30", in the reader's own clock. */
 export function clockAt(ms: number): string {
-  return new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  return new Date(ms).toLocaleTimeString(locale() ?? [], { hour: '2-digit', minute: '2-digit' })
 }
 
-/** What the ceiling is called, in the app's own voice. */
+/** What the ceiling is called, in the app's own voice. A key: shown as `t(LIMIT_LABEL[scope])`. */
 export const LIMIT_LABEL: Record<LimitScope, string> = {
-  session: 'USAGE LIMIT',
-  weekly: 'WEEKLY LIMIT',
-  credit: 'CREDIT LIMIT'
+  session: k('USAGE LIMIT'),
+  weekly: k('WEEKLY LIMIT'),
+  credit: k('CREDIT LIMIT')
 }

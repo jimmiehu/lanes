@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Caret, HeadButton } from './PaneHeader'
+import { Caret, HeadButton, PhoneButton } from './PaneHeader'
+import { t } from '@shared/i18n'
 
 /**
  * The title bar that appears once the real head has scrolled out of the
@@ -24,6 +25,10 @@ export function useScrolledPastHead(
   const raf = useRef<number | null>(null)
 
   useEffect(() => {
+    // Asked again from the start for what is shown now: what the last one
+    // said is not this one's answer, and a tab with nothing to scroll past
+    // never answers at all.
+    setPast(false)
     // The elements are found after commit, never during render.
     const start = (): void => {
       const root = scroller()
@@ -87,6 +92,7 @@ export default function CompactBar({
   onForward,
   padX,
   lead,
+  phone,
   children
 }: {
   kindLabel: string
@@ -98,6 +104,8 @@ export default function CompactBar({
   onToggleDetails: () => void
   starred: boolean
   onToggleStar: () => void
+  /** A thread's Continue on phone, where the head has it (PaneHeader's `phone`). */
+  phone?: { on: boolean; onClick: () => void } | null
   /** The tab's trail, the head's two buttons — shown when there is somewhere to go. */
   canBack?: boolean
   canForward?: boolean
@@ -143,7 +151,7 @@ export default function CompactBar({
             as they are at rest. */}
         <div
           onClick={onToggleDetails}
-          title="Details"
+          title={t('Details')}
           style={{
             flex: '0 1 auto',
             minWidth: 0,
@@ -204,16 +212,17 @@ export default function CompactBar({
         {/* Where the head has them, so the hand does not have to learn a second
             place: the trail, then the star. */}
         {canBack && onBack ? (
-          <HeadButton title="Back · ⌘[" onClick={onBack}>
+          <HeadButton title={t('Back · ⌘[')} onClick={onBack}>
             <Caret dir="back" />
           </HeadButton>
         ) : null}
         {canForward && onForward ? (
-          <HeadButton title="Forward · ⌘]" onClick={onForward}>
+          <HeadButton title={t('Forward · ⌘]')} onClick={onForward}>
             <Caret dir="forward" />
           </HeadButton>
         ) : null}
-        <HeadButton title={starred ? 'Unstar' : 'Star — keep it in the rail'} onClick={onToggleStar}>
+        {phone ? <PhoneButton {...phone} where="bar" /> : null}
+        <HeadButton title={starred ? t('Unstar') : t('Star — keep it in the rail')} onClick={onToggleStar}>
           <svg
             width="12"
             height="12"

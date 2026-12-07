@@ -2,7 +2,9 @@ import { shell, type WebContents } from 'electron'
 import { existsSync } from 'node:fs'
 import { isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { fileAddress } from '../shared/blocks'
+import { isArtifactPath } from '../shared/artifacts'
 import { VAULT } from './config'
+import { artifactPath } from './notes'
 
 /**
  * ONE DOOR OUT. Everything the app opens beyond its own window goes through
@@ -18,8 +20,9 @@ import { VAULT } from './config'
  *
  *  - `https:`, `http:` and `mailto:` go to the system;
  *  - `file:`, with any number of slashes, is a place on this Mac. A note in the
- *    vault opens as a note, in the window that asked; anything else is shown in
- *    the Finder if it is there, and never opened;
+ *    vault opens as a note, and an `.html` in it as an artifact, in the window
+ *    that asked; anything else is shown in the Finder if it is there, and
+ *    never opened;
  *  - anything else is refused, and said, and nothing opens. A scheme somebody
  *    really uses joins the list by name, not by default.
  */
@@ -27,6 +30,8 @@ export type Outside =
   | { kind: 'external'; url: string }
   /** Vault-relative. */
   | { kind: 'note'; path: string }
+  /** Vault-relative: an `.html` or `.htm` in the vault, drawn on the right. */
+  | { kind: 'artifact'; path: string }
   /** Absolute. */
   | { kind: 'reveal'; path: string }
   | { kind: 'refuse'; reason: string }
@@ -62,6 +67,7 @@ export function decideOutside(url: string, vault: string): Outside {
   const rel = relative(vault, full)
   const inside = rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel)
   if (inside && local.note) return { kind: 'note', path: rel }
+  if (inside && isArtifactPath(rel)) return { kind: 'artifact', path: rel }
   return { kind: 'reveal', path: full }
 }
 
@@ -106,6 +112,20 @@ export async function openOutside(
     from.send('lanes:openNote', d.path)
     return { ok: true }
   }
+  // An artifact is opened only where main would serve it: a page in a hidden
+  // folder, or one whose link leads out of the vault, is shown like any other
+  // file rather than handed to a window that would find nothing there.
+  if (d.kind === 'artifact' && artifactPath(d.path) !== null) {
+    if (!from || from.isDestroyed()) return { ok: false, reason: 'no window to open it in' }
+    from.send('lanes:openArtifact', d.path)
+    return { ok: true }
+  }
+  if (d.kind === 'artifact') {
+    const full = join(VAULT, d.path)
+    if (!existsSync(full)) return { ok: false, reason: 'not there' }
+    shell.showItemInFolder(full)
+    return { ok: true }
+  }
   if (d.kind === 'reveal') {
     // On a path that is not there, the Finder opens a window on nothing.
     if (!existsSync(d.path)) return { ok: false, reason: 'not there' }
@@ -114,4 +134,20 @@ export async function openOutside(
   }
   console.warn(`lanes: not opened (${d.reason}): ${url.slice(0, 200)}`)
   return { ok: false, reason: d.reason }
+}
+
+/**
+ * The one settings pane Lanes opens: Accessibility → Read & Speak (Spoken
+ * Content before macOS 26, whose anchor this still is), where a
+ * Mac's larger voices are downloaded — what Settings → Interface → Read aloud
+ * points to when the Mac has only its small ones. The address is main's own
+ * and the window names nothing, so the rule above — no `x-apple…:` address
+ * from a link is ever opened — still holds.
+ */
+export const SPOKEN_CONTENT = 'x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent'
+
+export async function openSpokenContent(): Promise<boolean> {
+  if (process.platform !== 'darwin') return false
+  await shell.openExternal(SPOKEN_CONTENT)
+  return true
 }

@@ -1,11 +1,13 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { apiErrorIn } from '../shared/apiError'
+import { phoneRefusal, phoneUrlOf, type Phone } from '../shared/elsewhere'
+import { PAGES_PROMPT } from '../shared/artifacts'
 import { parseBlocks } from '../shared/blocks'
-import { quoteWire } from '../shared/quote'
+import { pageLabel, quoteWire } from '../shared/quote'
 import { readUsage } from '../shared/usage'
 import { windowFor } from '../shared/contextWindow'
 import type { Hold } from '../shared/update'
@@ -13,6 +15,7 @@ import { MODELS, sessionsDir, VAULT, VERBS } from './config'
 import { learnWindow, windows } from './windows'
 import { resolveClaude } from './which'
 import { devEnv } from './dev'
+import { t } from '../shared/i18n.ts'
 const Q = (m: string): void => { if (devEnv('LANES_DEBUG_QUEUE')) console.log("[q]", m) }
 
 import type {
@@ -22,6 +25,7 @@ import type {
   Message,
   MessageBlock,
   PermissionRequest,
+  Quote,
   SafetyId,
   StartOptions,
   StreamEvent,
@@ -80,6 +84,68 @@ export function knownFlags(
  * takes, is never read off the answer.
  */
 type Asked = PermissionRequest & { id: string }
+
+/** What the CLI said to a control request: its `response`, or its `error`. */
+type ControlAnswer = { ok: true; response: unknown } | { ok: false; error: string }
+
+/** How long the CLI gets to attach a session to claude.ai, and to let one go. */
+const PHONE_ON_MS = 45_000
+const PHONE_OFF_MS = 10_000
+
+/** How often a thread on the phone looks for a question asked there, between turns. */
+const PHONE_LOOK_MS = 1000
+
+/** How much of a transcript's end is read for the question a phone turn answers. */
+const TAIL_BYTES = 256 * 1024
+
+/**
+ * The question the turn just begun from the phone is answering: the newest
+ * line in the transcript a person typed, if it is newer than `after`. The CLI
+ * writes it there before the model is called, and nowhere Lanes hears it on
+ * the way — stdout carries the answer, not what was asked — so it is read off
+ * the transcript's end. Only for the moment until the turn ends and the thread
+ * is read again whole; anything doubtful is left for that.
+ */
+function lastAsked(file: string, after: number): { text: string; at: number } | null {
+  let fd: number | null = null
+  try {
+    fd = openSync(file, 'r')
+    const size = fstatSync(fd).size
+    const from = Math.max(0, size - TAIL_BYTES)
+    const buf = Buffer.alloc(size - from)
+    readSync(fd, buf, 0, buf.length, from)
+    const lines = buf.toString('utf8').split('\n')
+    for (let i = lines.length - 1; i >= (from ? 1 : 0); i -= 1) {
+      const line = lines[i].trim()
+      if (!line) continue
+      let o: Record<string, any>
+      try {
+        o = JSON.parse(line)
+      } catch {
+        continue
+      }
+      // Walked back only as far as the last turn's end: what is older is shown.
+      const at = Date.parse(String(o.timestamp ?? ''))
+      if (Number.isFinite(at) && at <= after) return null
+      if (o.type !== 'user' || o.isSidechain || o.isMeta || !Number.isFinite(at)) continue
+      const c = o.message?.content
+      const blocks: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []
+      // The turn's own tool results are user lines too; the question is before them.
+      if (blocks.some((b) => b?.type === 'tool_result')) continue
+      const text = blocks
+        .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+        .map((b) => b.text)
+        .join('\n')
+        .trim()
+      if (text) return { text, at }
+    }
+  } catch {
+    // no transcript yet, or not one to read
+  } finally {
+    if (fd !== null) closeSync(fd)
+  }
+  return null
+}
 
 /**
  * Anything shaped like a credential, masked before a tool call reaches the
@@ -191,7 +257,7 @@ export class CliSession extends EventEmitter {
   private busy = false
   private queue: {
     text: string
-    quote?: { label: string; text: string }
+    quote?: Quote
     images?: Attachment[]
     /** The continuation of a yes, waiting behind a turn: the mode it was given. */
     grant?: SafetyId
@@ -219,12 +285,58 @@ export class CliSession extends EventEmitter {
   private live: { flags: string; granted: boolean } = { flags: '', granted: false }
   /** The refusal main last asked the reader about and has had no answer to. */
   private asked: Asked | null = null
+  /**
+   * CONTINUE ON PHONE (shared/elsewhere.ts, Phone). Whether this thread is
+   * meant to be open to the phone: kept across a respawn — a model changed,
+   * a Stop, a yes to a Guarded question — so the process that follows is
+   * opened to it again, and the phone carries on.
+   */
+  private wantPhone = false
+  /** Where that stands, as the window was last told. Null is off. */
+  private phoneNow: Phone | null = null
+  /** Control requests written to the process and not yet answered, by id. */
+  private asking = new Map<string, { child: ChildProcessWithoutNullStreams; settle: (a: ControlAnswer) => void }>()
+  /** The turn running is one Lanes did not begin: it came from the phone. */
+  private fromPhone = false
+  /** When the last turn ended, so a question from the phone is told from one already shown. */
+  private lastResultAt = 0
+  /** The look for a question from the phone, while the thread is open to it, and what it last saw. */
+  private phoneLook: NodeJS.Timeout | null = null
+  private phoneSeen = ''
 
   constructor(opts: StartOptions) {
     super()
     this.opts = opts
     this.isNew = opts.fresh ?? !opts.sessionId
     this.sessionId = opts.sessionId ?? randomUUID()
+  }
+
+  /**
+   * The pid of this thread's live process, while it has one. What tells Lanes'
+   * own process apart from another one holding the same session (elsewhere.ts).
+   */
+  get pid(): number | undefined {
+    return this.child?.pid
+  }
+
+  /** Open to the phone, or on the way to it: main keeps such a process when its tab closes. */
+  get onPhone(): boolean {
+    return this.wantPhone
+  }
+
+  /** Where the thread stands with the phone, for a window that asks. */
+  get phone(): Phone | null {
+    return this.phoneNow ? { ...this.phoneNow } : null
+  }
+
+  /** The Guarded question this thread waits on, for the phone's list (src/main/link.ts). */
+  get question(): PermissionRequest | null {
+    return this.asked ? { ...this.asked } : null
+  }
+
+  /** A turn is running, or a yes is on its way to its continuation. */
+  get working(): boolean {
+    return this.busy || this.granted !== null
   }
 
   /** The safety and effort this thread runs on — what a value that is none falls back to. */
@@ -271,7 +383,12 @@ export class CliSession extends EventEmitter {
       this.sessionId,
       '--model', model.cliId,
       '--effort', EFFORT_FLAG[this.opts.effort],
-      '--permission-mode', PERMISSION_MODE[grant ?? this.opts.safety]
+      '--permission-mode', PERMISSION_MODE[grant ?? this.opts.safety],
+      // What a page is here and how one is opened (src/shared/artifacts.ts):
+      // the same words for every process, so it is no flag a change respawns
+      // for — and, from the phone, that the person is on the go
+      // (src/shared/link.ts), which is: processFlags carries it.
+      '--append-system-prompt', this.opts.onTheGo ? `${PAGES_PROMPT}\n\n${this.opts.onTheGo}` : PAGES_PROMPT
     ]
     // One comma-separated argument, which is the form the flag documents and
     // the one that cannot swallow the flags after it.
@@ -310,6 +427,11 @@ export class CliSession extends EventEmitter {
     })
     this.child = child
     this.live = { flags: this.processFlags(this.opts), granted: grant !== null }
+    // Everything said before this process is in the transcript already.
+    this.lastResultAt = Date.now()
+    // A write to a process that has just gone is an EPIPE on stdin, and an
+    // unheard 'error' would take main down with it. Its exit says the rest.
+    child.stdin.on('error', () => {})
 
     // Without this, a missing binary is an unhandled 'error' event, which takes
     // the whole main process down rather than showing anyone what went wrong.
@@ -325,13 +447,16 @@ export class CliSession extends EventEmitter {
       this.buf = ''
       this.busy = false
       this.queue = []
+      this.lostPhone(child)
       this.emitEvent({
         type: 'error',
         sessionId: this.sessionId,
         message:
           err.code === 'ENOENT'
-            ? `Could not find the \`claude\` command. Lanes looked on your login shell's PATH and in the usual install directories. If it lives somewhere else, set LANES_CLAUDE to its full path.`
-            : `Could not start claude: ${err.message}`
+            ? t(
+                "Could not find the `claude` command. Lanes looked on your login shell's PATH and in the usual install directories. If it lives somewhere else, set LANES_CLAUDE to its full path."
+              )
+            : t('Could not start claude: {why}', { why: err.message })
       })
       this.emitEvent({ type: 'exit', sessionId: this.sessionId, code: null })
     })
@@ -378,8 +503,181 @@ export class CliSession extends EventEmitter {
       // expecting an answer that never came, so it does not get sent blind.
       this.busy = false
       this.queue = []
+      this.lostPhone(child)
       this.emitEvent({ type: 'exit', sessionId: this.sessionId, code })
     })
+
+    // A thread meant to be open to the phone is opened again on every process
+    // it gets, so a respawn does not leave the phone talking to nobody.
+    if (this.wantPhone) void this.attachPhone()
+  }
+
+  /* ---------- continue on phone ---------- */
+
+  /**
+   * Opens this thread to the phone: the process is started if it has none —
+   * the phone needs one up to talk to, and a thread that was only read has
+   * none — and asked to turn Remote Control on. Answered at once with where
+   * it stands (`starting`); the rest comes as `phone` events.
+   */
+  phoneOn(): Phone | null {
+    this.wantPhone = true
+    this.lookForPhone()
+    if (!this.child) this.spawn()
+    else if (this.phoneNow?.state !== 'on' && this.phoneNow?.state !== 'starting') void this.attachPhone()
+    return this.phone
+  }
+
+  /** Back to Lanes alone: Remote Control off, and the process kept for the next send. */
+  async phoneOff(): Promise<void> {
+    const was = this.phoneNow?.state
+    this.wantPhone = false
+    this.setPhone(null)
+    if (this.child && (was === 'on' || was === 'starting')) {
+      await this.control({ subtype: 'remote_control', enabled: false }, PHONE_OFF_MS)
+    }
+  }
+
+  /**
+   * A turn from the phone says nothing on stdout until the model has spoken,
+   * which can be a long think away — but its question is in the transcript as
+   * soon as it was asked. So between turns, once a second, the transcript's
+   * size is looked at, and a change that brought a new question begins the
+   * turn here (phoneTurn) the moment it began there. A stat, and a read of
+   * the end only when it moved.
+   */
+  private lookForPhone(): void {
+    if (this.phoneLook) return
+    const file = join(sessionsDir(), `${this.sessionId}.jsonl`)
+    this.phoneLook = setInterval(() => {
+      if (!this.wantPhone) {
+        if (this.phoneLook) clearInterval(this.phoneLook)
+        this.phoneLook = null
+        return
+      }
+      if (this.busy || !this.child || this.phoneNow?.state !== 'on') return
+      let stamp = ''
+      try {
+        const st = statSync(file)
+        stamp = `${st.mtimeMs}:${st.size}`
+      } catch {
+        return
+      }
+      if (stamp === this.phoneSeen) return
+      this.phoneSeen = stamp
+      const asked = lastAsked(file, this.lastResultAt)
+      if (asked) this.phoneTurn(asked)
+    }, PHONE_LOOK_MS)
+  }
+
+  private setPhone(next: Phone | null): void {
+    this.phoneNow = next
+    this.emitEvent({ type: 'phone', sessionId: this.sessionId, phone: next ? { ...next } : null })
+  }
+
+  /** The window is told when a turn starts or ends in a thread on the phone: the rail rings it. */
+  private notePhoneBusy(): void {
+    const now = this.phoneNow
+    if (!now || now.state !== 'on' || now.busy === this.busy) return
+    this.setPhone({ ...now, busy: this.busy })
+  }
+
+  private async attachPhone(): Promise<void> {
+    const child = this.child
+    if (!child) return
+    this.setPhone({ id: this.sessionId, state: 'starting', url: this.phoneNow?.url ?? null, error: null, busy: this.busy })
+    const res = await this.control({ subtype: 'remote_control', enabled: true }, PHONE_ON_MS)
+    // Replaced in the meantime: the process that follows asks for itself.
+    if (this.child !== child) return
+    if (!this.wantPhone) {
+      // Turned off while it was being turned on. It came on regardless, so off it goes.
+      if (res.ok) void this.control({ subtype: 'remote_control', enabled: false }, PHONE_OFF_MS)
+      return
+    }
+    if (res.ok) {
+      this.setPhone({ id: this.sessionId, state: 'on', url: phoneUrlOf(res.response), error: null, busy: this.busy })
+      return
+    }
+    this.wantPhone = false
+    this.setPhone({
+      id: this.sessionId,
+      state: 'failed',
+      url: null,
+      error: phoneRefusal(res.error, t('Claude Code did not answer, so your phone cannot reach this thread.')),
+      busy: false
+    })
+  }
+
+  /**
+   * The process went without being asked to. Its control requests have no
+   * answer coming, and a phone it was open to cannot reach it now: said, and
+   * left off — turning it on again is the reader's call, not a loop's.
+   */
+  private lostPhone(child: ChildProcessWithoutNullStreams): void {
+    for (const [, ask] of this.asking) if (ask.child === child) ask.settle({ ok: false, error: '' })
+    this.fromPhone = false
+    if (!this.wantPhone) return
+    this.wantPhone = false
+    this.setPhone({
+      id: this.sessionId,
+      state: 'failed',
+      url: null,
+      error: t('Claude Code stopped, so your phone cannot reach this thread now. Turn it on again to go on there.'),
+      busy: false
+    })
+  }
+
+  /**
+   * One control request to the live process, and its answer. None comes from
+   * a process that goes first, or within `ms`: that is the empty error, which
+   * the caller says in its own words.
+   */
+  private control(request: Record<string, unknown>, ms: number): Promise<ControlAnswer> {
+    const child = this.child
+    if (!child) return Promise.resolve({ ok: false, error: '' })
+    const id = `lanes-${randomUUID()}`
+    return new Promise((resolve) => {
+      const settle = (a: ControlAnswer): void => {
+        if (!this.asking.delete(id)) return
+        clearTimeout(timer)
+        resolve(a)
+      }
+      const timer = setTimeout(() => settle({ ok: false, error: '' }), ms)
+      this.asking.set(id, { child, settle })
+      child.stdin.write(JSON.stringify({ type: 'control_request', request_id: id, request }) + '\n')
+    })
+  }
+
+  /**
+   * A turn Lanes did not begin, in a thread open to the phone: one typed
+   * there. It is shown as any turn is — the question first, read off the
+   * transcript's end, then the answer as it streams — and the thread is read
+   * again whole when it ends (`reread`).
+   */
+  private phoneTurn(seen?: { text: string; at: number } | null): void {
+    if (this.busy || !this.wantPhone) return
+    this.busy = true
+    this.fromPhone = true
+    this.startedAt = Date.now()
+    this.verb = VERBS[Math.floor(Math.random() * VERBS.length)]
+    this.draft = null
+    this.toolsById.clear()
+    this.parents.clear()
+    const asked = seen ?? lastAsked(join(sessionsDir(), `${this.sessionId}.jsonl`), this.lastResultAt)
+    if (asked) {
+      this.emitEvent({
+        type: 'message',
+        sessionId: this.sessionId,
+        message: { ...this.youMessage(asked.text, undefined, asked.at), id: `u-phone-${asked.at}` }
+      })
+    }
+    this.emitEvent({
+      type: 'started',
+      sessionId: this.sessionId,
+      verb: t('Answering your phone'),
+      at: this.startedAt
+    })
+    this.notePhoneBusy()
   }
 
   /**
@@ -393,7 +691,8 @@ export class CliSession extends EventEmitter {
       o.customModel?.id ?? null,
       o.effort,
       o.safety,
-      (o.deny ?? []).slice().sort()
+      (o.deny ?? []).slice().sort(),
+      o.onTheGo ?? null
     ])
   }
 
@@ -418,7 +717,9 @@ export class CliSession extends EventEmitter {
     // streaming yet. A change made mid-turn waits for `begin`.
     if (this.child && !this.busy && this.live.flags !== this.processFlags(this.opts)) {
       Q('configure -> kill (flags changed)')
+      const old = this.child
       this.kill()
+      this.keepForPhone(old)
     }
   }
 
@@ -434,14 +735,14 @@ export class CliSession extends EventEmitter {
    * The queued message is shown immediately, in the order it was typed, and
    * flushed when the current turn lands. It is not re-emitted on flush.
    */
-  send(text: string, quote?: { label: string; text: string }, images?: Attachment[]): void {
+  send(text: string, quote?: Quote, images?: Attachment[]): void {
     this.submit(text, quote, images, null)
   }
 
   /** `send`, for this class: a yes's continuation carries its grant through the queue. */
   private submit(
     text: string,
-    quote: { label: string; text: string } | undefined,
+    quote: Quote | undefined,
     images: Attachment[] | undefined,
     grant: SafetyId | null
   ): void {
@@ -460,7 +761,7 @@ export class CliSession extends EventEmitter {
 
   private youMessage(
     text: string,
-    quote: { label: string; text: string } | undefined,
+    quote: Quote | undefined,
     at = Date.now(),
     images?: Attachment[]
   ): Message {
@@ -470,7 +771,14 @@ export class CliSession extends EventEmitter {
     ;(images ?? []).forEach((a, i) =>
       blocks.push({ kind: 'image', id: `img-${at}-${i}`, mediaType: a.mediaType, data: a.data, name: a.name })
     )
-    if (quote) blocks.push({ kind: 'quote', label: quote.label, text: quote.text })
+    if (quote?.page) {
+      // Named by its file, as `unquote` names it read back: the page's own label never went on the wire.
+      blocks.push({ kind: 'quote', label: pageLabel(quote.page.path), text: quote.text, page: { path: quote.page.path } })
+    } else if (quote) {
+      // The artifact's page and place go with the block; a comment's id is the window's, and stays there.
+      const artifact = quote.artifact ? { path: quote.artifact.path, selector: quote.artifact.selector } : undefined
+      blocks.push({ kind: 'quote', label: quote.label, text: quote.text, ...(artifact ? { artifact } : {}) })
+    }
     return { id: `u-${at}`, role: 'you', text, blocks, source: text, meta: null, timestamp: at }
   }
 
@@ -483,7 +791,7 @@ export class CliSession extends EventEmitter {
 
   private begin(
     text: string,
-    quote: { label: string; text: string } | undefined,
+    quote: Quote | undefined,
     emitYou: boolean,
     images?: Attachment[],
     grant: SafetyId | null = null
@@ -501,9 +809,12 @@ export class CliSession extends EventEmitter {
       this.child.kill()
       this.child = null
       this.buf = ''
+      this.dropAsks()
     }
     this.spawn(grant)
     this.busy = true
+    this.fromPhone = false
+    this.notePhoneBusy()
     this.startedAt = Date.now()
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)]
     this.draft = null
@@ -520,7 +831,7 @@ export class CliSession extends EventEmitter {
     this.emitEvent({
       type: 'started',
       sessionId: this.sessionId,
-      verb: this.verb.ing,
+      verb: t(this.verb.ing),
       at: this.startedAt
     })
 
@@ -558,11 +869,12 @@ export class CliSession extends EventEmitter {
    * id, and starting it while the old process still holds that session leaves
    * the new one with nothing to say.
    */
-  private async restart(): Promise<void> {
+  private async restart(keep = false): Promise<void> {
     const child = this.child
     if (!child) return
     this.child = null
     this.buf = ''
+    this.dropAsks()
     await new Promise<void>((resolve) => {
       let settled = false
       const done = (): void => {
@@ -578,6 +890,8 @@ export class CliSession extends EventEmitter {
       child.once('exit', done)
       child.stdin.end()
     })
+    // `keep`: nothing is about to send, and a thread on the phone needs a process up.
+    if (keep && this.wantPhone && !this.child) this.spawn()
   }
 
   /**
@@ -598,7 +912,7 @@ export class CliSession extends EventEmitter {
       this.emitEvent({
         type: 'error',
         sessionId: this.sessionId,
-        message: 'That question is no longer open, so nothing was approved.'
+        message: t('That question is no longer open, so nothing was approved.')
       })
       // The pane shows a turn starting on a yes. None is, so say it is over —
       // unless one is running, which will say so itself when it lands.
@@ -630,10 +944,11 @@ export class CliSession extends EventEmitter {
    */
   interrupt(): void {
     const running = Boolean(this.child)
+    const old = this.child
     // Settles the turn, the queue and any grant with it — see kill().
     this.kill()
     if (this.draft) {
-      this.draft.meta = 'Stopped'
+      this.draft.meta = t('Stopped')
       this.push()
       this.draft = null
     }
@@ -644,9 +959,11 @@ export class CliSession extends EventEmitter {
         type: 'done',
         sessionId: this.sessionId,
         durationMs: Date.now() - this.startedAt,
-        meta: 'Stopped'
+        meta: t('Stopped')
       })
     }
+    // Stop ends the turn, not the phone: the thread is opened to it again.
+    this.keepForPhone(old)
   }
 
   /**
@@ -663,8 +980,35 @@ export class CliSession extends EventEmitter {
     this.child = null
     this.buf = ''
     this.busy = false
+    this.fromPhone = false
     this.queue = []
     this.granted = null
+    this.dropAsks()
+    this.notePhoneBusy()
+  }
+
+  /** Control requests to a process that is going: no answer is coming. */
+  private dropAsks(): void {
+    for (const [, ask] of [...this.asking]) ask.settle({ ok: false, error: '' })
+  }
+
+  /**
+   * After a process was ended under a thread that is on the phone — a Stop, a
+   * model changed — the next one is started as soon as the old one has gone,
+   * and opened to the phone again (spawn). Not before: a second process
+   * resuming a session the first still holds has nothing to say.
+   */
+  private keepForPhone(old: ChildProcessWithoutNullStreams | null): void {
+    if (!this.wantPhone || !old) return
+    let went = false
+    const go = (): void => {
+      if (went) return
+      went = true
+      clearTimeout(timer)
+      if (this.wantPhone && !this.child) this.spawn()
+    }
+    const timer = setTimeout(go, 1500)
+    old.once('exit', go)
   }
 
   /* ---------- stream handling ---------- */
@@ -696,7 +1040,21 @@ export class CliSession extends EventEmitter {
   }
 
   private handle(ev: Record<string, any>): void {
+    // A turn Lanes did not begin is one from the phone (phoneTurn).
+    if ((ev.type === 'assistant' || ev.type === 'user') && !this.busy && this.wantPhone) this.phoneTurn()
     switch (ev.type) {
+      case 'control_response': {
+        const r = ev.response ?? {}
+        const ask = this.asking.get(String(r.request_id))
+        if (!ask) break
+        ask.settle(
+          r.subtype === 'success'
+            ? { ok: true, response: r.response ?? null }
+            : { ok: false, error: typeof r.error === 'string' ? r.error : '' }
+        )
+        break
+      }
+
       case 'assistant': {
         // A turn that failed before the model spoke comes back as an
         // assistant line too. It is a fault, and goes where faults go — where
@@ -793,7 +1151,7 @@ export class CliSession extends EventEmitter {
       case 'result': {
         this.readWindow(ev.modelUsage)
         const secs = Math.max(1, Math.round((ev.duration_ms ?? Date.now() - this.startedAt) / 1000))
-        const meta = `${this.verb.past} for ${secs}s`
+        const meta = t('{verb} for {secs}s', { verb: t(this.verb.past), secs })
         if (this.draft) {
           this.draft.meta = meta
           this.push()
@@ -801,15 +1159,21 @@ export class CliSession extends EventEmitter {
         this.draft = null
         // A grant lasts exactly one continuation. The permission mode is a
         // process-level flag, so dropping it means the process goes too.
-        if (this.live.granted) void this.restart()
+        if (this.live.granted) void this.restart(true)
         this.emitEvent({
           type: 'done',
           sessionId: this.sessionId,
           durationMs: ev.duration_ms ?? 0,
           meta
         })
+        this.lastResultAt = Date.now()
+        // A turn from the phone was asked there: the transcript has it, and
+        // the thread is read again from there now it is over.
+        if (this.fromPhone) this.emitEvent({ type: 'reread', sessionId: this.sessionId })
+        this.fromPhone = false
         this.busy = false
         this.flush()
+        this.notePhoneBusy()
         break
       }
 

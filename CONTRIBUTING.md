@@ -1,6 +1,6 @@
 # Contributing
 
-Lanes is early — 0.1.0, source-only — and has one maintainer. Issues are
+Lanes is early — 0.2.0, source-only — and has one maintainer. Issues are
 welcome. Pull requests are welcome after an issue has said what the change is
 for and it has been agreed that it belongs: the app has a fairly fixed idea
 of what it is and isn't (see the README), and a PR that arrives without that
@@ -70,8 +70,13 @@ node checks/run.mjs --self-test   # proves the runner's and the app's refusals
 A driven check brings the app to the front and holds it there, since a
 person's app is the front one; with the screen locked, where macOS will not
 bring an app forward, the page's focus emulation (development runs only)
-makes it the focused page all the same. Driven runs take a lock and go one at
-a time. The app's output for each is in
+makes it the focused page all the same. A check that needs a press only a
+person could make — an artifact's page hands over a draft only after one —
+logs `lanes-check:press <x> <y>` from the window's page, and main presses
+there through the debugger, in driven runs only; `lanes-check:key <letter>`
+types a letter wherever the focus is (`alt+4` types ⌥4), and `lanes-check:wheel <x> <y>` turns
+the wheel there, the same way. Driven runs take a lock and
+go one at a time. The app's output for each is in
 `/private/tmp/lanes-check-logs/<name>.log`.
 
 ### The world a check runs in
@@ -125,6 +130,15 @@ driven check needs, so that step does not fail the build.
 - **Development switches stay development-only.** Every `LANES_*` variable
   but `LANES_CLAUDE` is read through `devEnv` in `src/main/dev.ts`;
   `checks/dev-gates.mjs` holds it.
+- **Every word the window shows has its German.** Write the English where it
+  is used, through `t('…')` from `src/shared/i18n.ts` — `tn(n, one, other)`
+  for a count, `k('…')` for a table translated where it is shown, `tx` for a
+  sentence with a code span or a link in it — and put its German in
+  `src/shared/i18n-de.ts`, in the du form. What Lanes sends to Claude stays
+  English whatever the window speaks: prompts, quote headers, the comment
+  walk-through, a thread's naming. `checks/i18n.mjs` fails on a word without
+  its German, a German nothing uses any more, and a `{placeholder}` the two do
+  not share.
 
 ## Writing
 

@@ -43,8 +43,11 @@ export type Tok =
 
 /** READ's pattern, character for character. See `parseRuns` in shared/blocks.ts. */
 const PATTERN =
-  /(\{==.+?==\})|(\{>>.*?<<\})|(==(?=[^\s=])(?:\{==.+?==\}|\{>>.*?<<\}|`[^`]+`|[^=])+?(?<=[^\s={])==)|(\[\[[^\]]+\]\])|(\*\*[^*]+\*\*)|(`[^`]+`)|(\[[^\]]+\]\([^)\s]+\))|(\*[^*\s][^*]*\*)|(\/?(?:[\w.-]+\/)+[\w.-]+\.md)/g
+  /(\{==.+?==\})|(\{>>.*?<<\})|(==(?=[^\s=])(?:\{==.+?==\}|\{>>.*?<<\}|`[^`]+`|[^=])+?(?<=[^\s={])==)|(\[\[[^\]]+\]\])|(\*\*[^*]+\*\*)|(`[^`]+`)|(\[[^\]]+\]\((?:<[^<>\n]+>|(?:[^()\s]|\([^()\s]*\))+)\))|(\*[^*\s][^*]*\*)|(\/?(?:[\w.-]+\/)+[\w.-]+\.md)/g
 const VAULT_PATH = /^\/?(?:[\w.-]+\/)+[\w.-]+\.md$/
+/** READ's `linkHref`: `<…>` around an address is the link's, not the path's. */
+const linkHref = (raw: string): string =>
+  raw.length > 1 && raw.startsWith('<') && raw.endsWith('>') ? raw.slice(1, -1) : raw
 
 /**
  * `parseRuns`, with offsets. Same scan, same alternation order, same recursion:
@@ -97,7 +100,7 @@ export function inlineTokens(s: string, base = 0): Tok[] {
         k: 'link',
         from,
         to,
-        href: tok.slice(split + 2, -1),
+        href: linkHref(tok.slice(split + 2, -1)),
         textTo: from + split,
         inner: inlineTokens(tok.slice(1, split), from + 1)
       })

@@ -14,3 +14,6 @@ build/.sign-identity
 
 # Personal Claude Code settings (a build/refresh.sh hook, say); never in the tree.
 .claude/settings.local.json*
+
+# Your own Apple team id for the iPhone app (see ios/Signing.xcconfig).
+ios/Signing.local.xcconfig

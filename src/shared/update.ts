@@ -52,6 +52,16 @@ export interface UpdateState {
  */
 export type Hold = 'reply' | 'question'
 
+/**
+ * What Settings' Check for updates found, in follow.sh's own words (its
+ * `check`): one line to show. `ok` is false when it could not find out — not
+ * following a branch, or the upstream out of reach.
+ */
+export interface UpdateCheck {
+  ok: boolean
+  said: string
+}
+
 /** How many notes are shown when it cannot be told which are new. */
 export const FEW = 5
 
@@ -93,3 +103,57 @@ export function readyUpdate(
 
 /** A subject as the rail says it: without the `Lanes: ` every commit here starts with. */
 export const said = (subject: string): string => subject.replace(/^Lanes:\s*/, '')
+
+/**
+ * WHAT THE LAST QUIT WITH AN UPDATE DID, said at the next launch.
+ *
+ * Starting an install, main leaves a note in the follow home (install.json):
+ * the commit the app was (`from`, as `__BUILD__` says it), the commit it is
+ * putting in (`to`), what that brings, and when. The next launch reads it once
+ * and asks this: is the app now the commit it was putting in — it went in — or
+ * still the one it was — it did not, and swap.sh's log (`lanes-update.log`)
+ * says why, in its last `not updated: …` line since the note was left. Any
+ * other app, or a note that is not one, says nothing.
+ */
+export interface UpdateLanded {
+  /** It went in: this app is the update. */
+  ok: boolean
+  /** The update's commit, short. */
+  short: string
+  /** What it brought, newest first, as it was offered. */
+  notes: UpdateNote[]
+  /** When it did not go in: why, as swap.sh's log says it; null when it says nothing. */
+  why: string | null
+}
+
+/** A line of swap.sh's log: its local time, and what it said. */
+const LOG_LINE = /^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}) {2}(.*)$/
+
+export function landedUpdate(raw: unknown, own: string, log: string): UpdateLanded | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const r = raw as Record<string, unknown>
+  if (!str(r.to) || !FULL.test(r.to) || !str(r.from) || typeof r.at !== 'number') return null
+  const mine = own.replace(/\+$/, '')
+  if (!SHORT.test(mine)) return null
+  const notes = (Array.isArray(r.notes) ? r.notes : [])
+    .filter((n: unknown): n is UpdateNote => {
+      const o = n as Record<string, unknown> | null
+      return Boolean(o) && typeof o === 'object' && str(o!.commit) && FULL.test(o!.commit) && str(o!.subject)
+    })
+    .map((n) => ({ commit: n.commit, subject: n.subject, body: str(n.body) ? n.body : '' }))
+  const short = r.to.slice(0, 7)
+  if (r.to.startsWith(mine)) return { ok: true, short, notes, why: null }
+  if (r.from.replace(/\+$/, '') !== mine) return null
+  // The log's times are this Mac's own clock, to the second: a second's grace.
+  const since = r.at - 1000
+  let why: string | null = null
+  for (const line of log.split('\n')) {
+    const m = LOG_LINE.exec(line)
+    if (!m) continue
+    const at = Date.parse(`${m[1]}T${m[2]}`)
+    if (Number.isNaN(at) || at < since) continue
+    const said = /^not updated: (.+)$/.exec(m[3])
+    if (said) why = said[1].trim()
+  }
+  return { ok: false, short, notes, why }
+}

@@ -1,16 +1,21 @@
 import { shell } from 'electron'
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { mkdir, open, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path'
 import { VAULT } from './config'
 import { devEnv } from './dev'
 import { fold, parseQuery, PHRASE, rank } from '../shared/find'
 import { inEndingsOf } from '../shared/lineEnds'
 import { firstWords, UNTITLED } from '../shared/noteTitle'
+import { k, t } from '../shared/i18n.ts'
 import { findComments } from '../shared/comments'
 import { laneOfPath } from '../shared/lanes.ts'
+import { ASSET_TYPES, extensionOf, isArtifactPath, mediaKind, titleOfHtml } from '../shared/artifacts'
+import { graphFrom, type VaultGraph } from '../shared/graph'
+import { fromPhone } from '../shared/link'
 import type {
+  ArtifactEntry,
   CommentHit,
   Note,
   NoteEntry,
@@ -53,7 +58,7 @@ export function isReadOnly(rel: string, folders: readonly string[] = readOnly): 
 }
 
 /** What a refusal says. The renderer shows the note as read only already; this is for a log. */
-const READ_ONLY = 'the folder is read only'
+const READ_ONLY = k('the folder is read only')
 
 const SKIP_DIRS = new Set(['.git', '.obsidian', '.claude', 'node_modules', '.trash'])
 
@@ -70,6 +75,8 @@ interface IndexEntry {
   find: string
   /** mtime, for the notes browser's RECENT sort. */
   edited: number
+  /** Started on the iPhone, as its header says (`source: iPhone`): the rail marks it. */
+  phone?: boolean
 }
 
 
@@ -157,7 +164,12 @@ function invalidate(): void {
   generation++
 }
 
-async function walk(dir: string, out: string[]): Promise<void> {
+/**
+ * Every note under `dir`, into `out` — and, given `pages`, every artifact
+ * (`.html`, `.htm`) into that: one walk for both, so the sweep that watches
+ * the notes watches the artifacts for nothing.
+ */
+async function walk(dir: string, out: string[], pages?: string[]): Promise<void> {
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -167,9 +179,87 @@ async function walk(dir: string, out: string[]): Promise<void> {
   for (const e of entries) {
     if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue
     const full = join(dir, e.name)
-    if (e.isDirectory()) await walk(full, out)
+    if (e.isDirectory()) await walk(full, out, pages)
     else if (extname(e.name) === '.md') out.push(full)
+    else if (pages && isArtifactPath(e.name)) pages.push(full)
   }
+}
+
+/* ---------- the vault's artifacts ---------- */
+
+/**
+ * Every artifact the last walk found, with its title — ⌘K's ARTIFACTS. Null
+ * until the first walk. Capped: a vault with a website exported into it would
+ * otherwise be thousands of rows of somebody else's pages.
+ */
+let pageList: ArtifactEntry[] | null = null
+let pageSig = ''
+/** Set when a walk finds the artifacts changed, until the sweep asks (`artifactsMoved`). */
+let pagesMoved = false
+/** Titles already read, by path, with the mtime they were read at. */
+const pageTitles = new Map<string, { edited: number; title: string }>()
+const PAGE_CAP = 2000
+/** A page's title is in its head: this much of the file is read for it, never the whole. */
+const PAGE_HEAD = 32_768
+
+async function headOfFile(full: string): Promise<string> {
+  const fh = await open(full, 'r')
+  try {
+    const buf = Buffer.alloc(PAGE_HEAD)
+    const { bytesRead } = await fh.read(buf, 0, PAGE_HEAD, 0)
+    return buf.subarray(0, bytesRead).toString('utf8')
+  } finally {
+    await fh.close()
+  }
+}
+
+/** A walk's artifacts, taken: listed with their titles, and whether that is a change. */
+async function takePages(fulls: string[]): Promise<boolean> {
+  const list: ArtifactEntry[] = []
+  for (const full of fulls.slice(0, PAGE_CAP)) {
+    const rel = relative(VAULT, full)
+    let edited: number
+    try {
+      edited = (await stat(full)).mtimeMs
+    } catch {
+      continue
+    }
+    let known = pageTitles.get(rel)
+    if (!known || known.edited !== edited) {
+      let head = ''
+      try {
+        head = await headOfFile(full)
+      } catch {
+        /* unreadable: called by its name */
+      }
+      known = { edited, title: titleOfHtml(head) ?? basename(rel) }
+      pageTitles.set(rel, known)
+    }
+    list.push({ path: rel, title: known.title, folder: dirname(rel), edited })
+  }
+  const sig = signatureOf(list)
+  const changed = pageList !== null && sig !== pageSig
+  pageSig = sig
+  pageList = list
+  if (changed) pagesMoved = true
+  return changed
+}
+
+/** Every artifact in the vault, newest walk's. */
+export async function listArtifacts(): Promise<ArtifactEntry[]> {
+  if (!pageList) {
+    const pages: string[] = []
+    await walk(VAULT, [], pages)
+    await takePages(pages)
+  }
+  return pageList ?? []
+}
+
+/** Whether the artifacts moved since this was last asked — the sweep's question, off its own walk. */
+export function artifactsMoved(): boolean {
+  const moved = pagesMoved
+  pagesMoved = false
+  return moved
 }
 
 /**
@@ -178,7 +268,7 @@ async function walk(dir: string, out: string[]): Promise<void> {
  * the index it is a key no rebuild makes and a signature the sweep can never
  * match. Those are dropped for, as before.
  */
-function walked(rel: string): boolean {
+export function walked(rel: string): boolean {
   return !rel.split('/').some((s) => s.startsWith('.') || SKIP_DIRS.has(s))
 }
 
@@ -236,6 +326,119 @@ export function notePath(path: string): string | null {
   return rel
 }
 
+/**
+ * Where a vault path really is, as a vault path — through every symlink on the
+ * way — or null when it is not there, or is somewhere outside the vault. Both
+ * ends are made real: the vault itself may sit behind a link (`/tmp` is
+ * `/private/tmp`), and comparing a real path with an unreal one would call
+ * every file outside.
+ */
+let realVault: { of: string; real: string | null } = { of: '', real: null }
+function realRel(rel: string): string | null {
+  // The vault's own real path, once for each vault: it is no question about
+  // the file being asked about, and need not be asked again for every one.
+  if (realVault.of !== VAULT) {
+    let real: string | null = null
+    try {
+      real = realpathSync(VAULT)
+    } catch {
+      real = null
+    }
+    realVault = { of: VAULT, real }
+  }
+  const root = realVault.real
+  if (!root) return null
+  try {
+    const r = relative(root, realpathSync(join(VAULT, rel)))
+    return r && r !== '..' && !r.startsWith('../') && !isAbsolute(r) ? r : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * An ARTIFACT's path: `vaultPath`, an `.html` or `.htm` file outside hidden and
+ * skipped folders — the same places the note walk never goes, `.claude/` and
+ * `.lanes/` among them — and inside the vault once every symlink is followed,
+ * where it is the same again. The scheme serves only what this allows, the
+ * frame may navigate only to what it allows, and the window opens nothing
+ * else as an artifact.
+ */
+export function artifactPath(path: string): string | null {
+  const rel = vaultPath(path)
+  if (rel === null || !isArtifactPath(rel) || !walked(rel)) return null
+  const real = realRel(rel)
+  return real !== null && isArtifactPath(real) && walked(real) ? rel : null
+}
+
+/**
+ * A file an artifact's page loads beside it — a stylesheet, a script, an
+ * image, a font, data: `vaultPath`, an extension on the list (`ASSET_TYPES`),
+ * outside hidden and skipped folders, and inside the vault after `realpath`,
+ * where it must still be a file of a kind on the list outside those folders.
+ * So a link named `data.json` that points at `.claude/settings.json` is not
+ * served, and nor is anything that is not there.
+ */
+export function assetPath(path: string): string | null {
+  const rel = vaultPath(path)
+  if (rel === null || !(extensionOf(rel) in ASSET_TYPES) || !walked(rel)) return null
+  const real = realRel(rel)
+  return real !== null && extensionOf(real) in ASSET_TYPES && walked(real) ? rel : null
+}
+
+/**
+ * The file a note's `![[photo.jpg]]` or `![[voice.m4a]]` shows, through the asset
+ * guard: as written from the vault's top, else beside the note (`from`), in the
+ * `attachments/` folder beside it, or in the vault's own `attachments/`. Null for
+ * anything that is no picture or sound, or is not there.
+ */
+export function mediaPath(target: string, from?: string | null): string | null {
+  const name = target.trim().replace(/^\/+/, '')
+  if (!name || mediaKind(name) === null) return null
+  const fromRel = from ? vaultPath(from) : null
+  const dir = fromRel ? dirname(fromRel) : '.'
+  const tries = [name]
+  if (dir !== '.' && dir !== '') tries.push(`${dir}/${name}`, `${dir}/attachments/${name}`)
+  tries.push(`attachments/${name}`)
+  for (const p of tries) {
+    const rel = assetPath(p)
+    if (rel !== null && existsSync(join(VAULT, rel))) return rel
+  }
+  return null
+}
+
+/**
+ * A photo or a recording from the phone, kept in `attachments/` in `folder` (the
+ * folder of the note it belongs to): its vault path. Never over a file already
+ * there; a name that is taken gets a number.
+ */
+export async function saveAttachment(
+  folder: string,
+  name: string,
+  bytes: Uint8Array
+): Promise<{ ok: boolean; path?: string; reason?: string }> {
+  const under = folder.replace(/^\/+/, '')
+  const dir = under && under !== '.' ? `${under}/attachments` : 'attachments'
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  for (let n = 1; n < 30; n++) {
+    const rel = vaultPath(`${dir}/${n === 1 ? stem : `${stem} ${n}`}${ext}`)
+    if (rel === null || !walked(rel)) return { ok: false, reason: t('outside vault') }
+    if (isReadOnly(rel)) return { ok: false, reason: t(READ_ONLY) }
+    const full = join(VAULT, rel)
+    try {
+      await mkdir(dirname(full), { recursive: true })
+      await writeFile(full, bytes, { flag: 'wx' })
+      return { ok: true, path: rel }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue
+      return { ok: false, reason: String(err) }
+    }
+  }
+  return { ok: false, reason: 'taken' }
+}
+
 /** `[[path/to/note|alias]]` and `[[bare-name]]` are both in heavy use. */
 export function linkTargets(body: string): string[] {
   const out: string[] = []
@@ -275,7 +478,7 @@ function titleOf(raw: string, rel: string): string {
    * So it is known by its first line of writing, as a notes app names a note,
    * and "Untitled" only while there is nothing in it at all.
    */
-  if (UNTITLED.test(rel)) return firstWords(body) || 'Untitled'
+  if (UNTITLED.test(rel)) return firstWords(body) || t('Untitled')
   return basename(rel, '.md').replace(/[-_]/g, ' ')
 }
 
@@ -384,6 +587,7 @@ async function build(): Promise<NoteIndex> {
     contentPaths.push(rel)
     at += chunk.length
     const entry: IndexEntry = { path: rel, title, slug, edited, find: fold(`${title}\n${rel}`) }
+    if (fromPhone(body)) entry.phone = true
     entries.push(entry)
     byRel.set(rel, entry)
     // First writer wins, so a shallower path keeps an ambiguous bare name.
@@ -511,7 +715,9 @@ export async function listNotes(): Promise<NoteEntry[]> {
     path: e.path,
     title: e.title,
     folder: dirname(e.path),
-    edited: e.edited
+    edited: e.edited,
+    // Only when it is: one flag on a few notes, not a field on every one.
+    ...(e.phone ? { phone: true } : {})
   }))
 }
 
@@ -780,10 +986,18 @@ function signatureOf(pairs: { path: string; edited: number }[]): string {
  */
 export async function notesChanged(): Promise<boolean> {
   if (devEnv('LANES_DEBUG_NOTES')) console.log('[n] notesChanged index=', Boolean(index))
-  if (!index) return false
+  if (!index) {
+    // No notes to compare yet, but the artifacts are swept all the same.
+    const pages: string[] = []
+    await walk(VAULT, [], pages)
+    await takePages(pages)
+    return false
+  }
   const was = index.sig
   const files: string[] = []
-  await walk(VAULT, files)
+  const pages: string[] = []
+  await walk(VAULT, files, pages)
+  await takePages(pages)
   const pairs: { path: string; edited: number }[] = []
   for (const full of files) {
     try {
@@ -1075,6 +1289,8 @@ function apply(idx: NoteIndex, got: Gathered): void {
     entry.title = titleOf(raw, rel)
     entry.find = fold(`${entry.title}\n${rel}`)
     entry.edited = edited
+    if (fromPhone(raw)) entry.phone = true
+    else delete entry.phone
   }
   // A rewritten note's tasks are taken again whole: lines move when text does,
   // and each one carries the note's title, which may have just changed.
@@ -1265,6 +1481,21 @@ export async function noteLinks(rel: string): Promise<NoteLinks> {
   }
 }
 
+/**
+ * The vault as a graph: every note, and every `[[link]]` between two of them —
+ * read off the same index `noteLinks` reads, so the graph and the details
+ * panel are two views of one map and cannot disagree. `threads` is each
+ * thread's notes (threadIndex.ts's `threadNotes`), joined to the notes here.
+ */
+export async function vaultGraph(threads?: ReadonlyMap<string, readonly string[]>): Promise<VaultGraph> {
+  const idx = await noteIndex()
+  return graphFrom(
+    idx.entries.map((e) => ({ path: e.path, title: e.title, folder: dirname(e.path), edited: e.edited })),
+    idx.outlinks,
+    threads
+  )
+}
+
 export async function readNote(path: string): Promise<Note | null> {
   const rel = vaultPath(path)
   if (rel === null) return null
@@ -1428,14 +1659,14 @@ const relocate = serial(async (
   // and into one are both refused: either way a note there changes.
   const rel = notePath(path)
   const to = notePath(target)
-  if (rel === null || to === null) return { ok: false, reason: 'outside vault' }
-  if (isReadOnly(rel) || isReadOnly(to)) return { ok: false, reason: READ_ONLY }
+  if (rel === null || to === null) return { ok: false, reason: t('outside vault') }
+  if (isReadOnly(rel) || isReadOnly(to)) return { ok: false, reason: t(READ_ONLY) }
   const from = join(VAULT, rel)
   const dest = join(VAULT, to)
   if (from === dest) return { ok: true, path: rel, relinked: 0 }
   try {
     await stat(dest)
-    return { ok: false, reason: 'a note is already there' }
+    return { ok: false, reason: t('a note is already there') }
   } catch {
     /* the good case: nothing in the way */
   }
@@ -1523,13 +1754,13 @@ export async function renameNote(
   opts: { freeName?: boolean } = {}
 ): Promise<{ ok: boolean; path?: string; reason?: string; relinked?: number; relinkedPaths?: string[]; edited?: number }> {
   const title = name.trim()
-  if (!title) return { ok: false, reason: 'no name' }
+  if (!title) return { ok: false, reason: t('no name') }
   const slug = slugOf(title)
-  if (!slug) return { ok: false, reason: 'no name' }
+  if (!slug) return { ok: false, reason: t('no name') }
   // Guarded before the free name is looked for: that looks on disk, beside
   // wherever the path says the note is.
   const rel = notePath(path)
-  if (rel === null) return { ok: false, reason: 'outside vault' }
+  if (rel === null) return { ok: false, reason: t('outside vault') }
   const dir = dirname(rel)
   const at = (s: string): string => (dir === '.' ? `${s}.md` : `${dir}/${s}.md`)
   let to = at(slug)
@@ -1571,15 +1802,15 @@ export async function moveNote(
  */
 export const trashNote = serial(async (path: string): Promise<{ ok: boolean; reason?: string }> => {
   const rel = notePath(path)
-  if (rel === null) return { ok: false, reason: 'outside vault' }
-  if (isReadOnly(rel)) return { ok: false, reason: READ_ONLY }
+  if (rel === null) return { ok: false, reason: t('outside vault') }
+  if (isReadOnly(rel)) return { ok: false, reason: t(READ_ONLY) }
   const full = join(VAULT, rel)
   // A note is a file. A folder handed over here would go to the Trash with
   // every note in it, and nothing in the app throws a folder away.
   try {
-    if (!(await stat(full)).isFile()) return { ok: false, reason: 'not a note' }
+    if (!(await stat(full)).isFile()) return { ok: false, reason: t('not a note') }
   } catch {
-    return { ok: false, reason: 'no such note' }
+    return { ok: false, reason: t('no such note') }
   }
   try {
     await shell.trashItem(full)
@@ -1604,13 +1835,13 @@ export const createNote = serial(async (
   into: string
 ): Promise<{ ok: boolean; path?: string; reason?: string }> => {
   const typed = name.trim()
-  if (!typed) return { ok: false, reason: 'no name' }
+  if (!typed) return { ok: false, reason: t('no name') }
   const cut = typed.lastIndexOf('/')
   const title = (cut === -1 ? typed : typed.slice(cut + 1)).trim()
   const folder = cut === -1 ? into : typed.slice(0, cut)
-  if (!title) return { ok: false, reason: 'no name' }
+  if (!title) return { ok: false, reason: t('no name') }
   const slug = slugOf(title)
-  if (!slug) return { ok: false, reason: 'no name' }
+  if (!slug) return { ok: false, reason: t('no name') }
   // As the walk spells it, before the read-only test and not after: the graft
   // below keys the index by it, the renderer opens the path handed back, and
   // `./inbox/x` is in a read-only `inbox` all the same. See vaultPath. A folder
@@ -1618,12 +1849,12 @@ export const createNote = serial(async (
   // `garden`, as it always has; it is the path's other ways out that are refused.
   const under = folder.replace(/^\/+/, '')
   const rel = vaultPath(under && under !== '.' ? `${under}/${slug}.md` : `${slug}.md`)
-  if (rel === null) return { ok: false, reason: 'outside vault' }
-  if (isReadOnly(rel)) return { ok: false, reason: READ_ONLY }
+  if (rel === null) return { ok: false, reason: t('outside vault') }
+  if (isReadOnly(rel)) return { ok: false, reason: t(READ_ONLY) }
   const full = join(VAULT, rel)
   try {
     await stat(full)
-    return { ok: false, reason: 'a note with that name is already there' }
+    return { ok: false, reason: t('a note with that name is already there') }
   } catch {
     /* the good case: nothing there */
   }
@@ -1675,8 +1906,8 @@ export const createUntitled = serial(async (
   // the one guard every path here gets — a `..` that climbs out into a sibling
   // folder whose name merely starts the same way is refused with the rest.
   const probe = vaultPath(folder ? `${folder}/untitled.md` : 'untitled.md')
-  if (probe === null) return { ok: false, reason: 'outside vault' }
-  if (isReadOnly(probe)) return { ok: false, reason: READ_ONLY }
+  if (probe === null) return { ok: false, reason: t('outside vault') }
+  if (isReadOnly(probe)) return { ok: false, reason: t(READ_ONLY) }
   const at = (name: string): string => join(dirname(probe), name)
   try {
     await mkdir(dirname(join(VAULT, probe)), { recursive: true })
@@ -1699,7 +1930,7 @@ export const createUntitled = serial(async (
     await graft(rel)
     return { ok: true, path: rel }
   }
-  return { ok: false, reason: 'no free untitled name' }
+  return { ok: false, reason: t('no free untitled name') }
 })
 
 /**
@@ -1898,8 +2129,8 @@ export function writeNote(
 ): Promise<{ ok: boolean; reason?: string; edited?: number; path?: string; merged?: string }> {
   // The read-only test on the path as the walk spells it: `./inbox/x` is in `inbox`.
   const rel = notePath(path)
-  if (rel === null) return Promise.resolve({ ok: false, reason: 'outside vault' })
-  if (isReadOnly(rel)) return Promise.resolve({ ok: false, reason: READ_ONLY })
+  if (rel === null) return Promise.resolve({ ok: false, reason: t('outside vault') })
+  if (isReadOnly(rel)) return Promise.resolve({ ok: false, reason: t(READ_ONLY) })
   const seq = ++writeSeq
   newestWrite.set(rel, seq)
   const run = writeQueued(rel, body, seq, base)
@@ -1928,8 +2159,8 @@ export function writeNoteSync(
   pending = false
 ): { ok: boolean; reason?: string; path?: string } {
   let rel = notePath(path)
-  if (rel === null) return { ok: false, reason: 'outside vault' }
-  if (isReadOnly(rel)) return { ok: false, reason: READ_ONLY }
+  if (rel === null) return { ok: false, reason: t('outside vault') }
+  if (isReadOnly(rel)) return { ok: false, reason: t(READ_ONLY) }
   // Moved while its words were on their way, the reply not in yet: they go
   // where the note went, rather than making the old file again.
   if (!existsSync(join(VAULT, rel)) && movedAway.has(rel)) {

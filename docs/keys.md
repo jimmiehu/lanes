@@ -56,12 +56,20 @@ again: the answer to "what does `↵` do" would be "wherever you left the
 mouse". Hover is disarmed whenever the query, the filter or the sort changes,
 and armed by a real pointer movement.
 
-**⌘K** opens the palette over every thread, every note, every open task and
-every open comment: `ALL` / `THREADS` / `NOTES` / `TASKS` / `COMMENTS` /
-`WAITING`, sorted by `RECENT` / `A–Z` / `FOLDER` — and `PROMPTS`, the ones you
+**⌥⌘M** on an artifact: a comment on the words selected on its page, or, with
+none, comment mode, where the next click on the page picks what to comment on
+— with the caret in the page or outside it. esc leaves comment mode. In the
+comment's field, ↵ writes it and ⇧↵ sends it to a thread at once. See
+[Artifacts](artifacts.md#comments).
+
+**⌘K** opens the palette over every thread, every note, every artifact, every
+open task and every open comment: `ALL` / `THREADS` / `NOTES` / `ARTIFACTS` /
+`TASKS` / `COMMENTS` / `WAITING`, sorted by `RECENT` / `A–Z` / `FOLDER` — and `PROMPTS`, the ones you
 keep and the vault's skills, which a leading `/` asks for too (see
 [Prompts](prompts.md)). `↵` opens and `⌘↵` opens a tab of its own; the footer
 names the destination, which depends on the row's KIND rather than on focus.
+Asked for by name — `graph`, `map`, `links` — it offers [the graph](graph.md)
+too, one row badged GRAPH, which opens on the right.
 
 It indexes **tasks**, not just objects: an open `- [ ]` line inside any note is
 findable by its own words and lands you in the note that holds it. And
@@ -175,10 +183,24 @@ note always goes to the setting — it has no name to carry a folder in.
 **Right-click** a thread for *Open*, *Open in a new tab*, *Rename…*, *Star this
 thread* and, when you have lanes, the lanes to move it to; a note for *Open*,
 *Open in a new tab*, *New thread on this note*, *Rename…*, *Move to…*, *Star*,
-*Show in Finder* (the same item its tab has), *Export as PDF…* and *Move to
-Trash*. There is one open row, not two: panes are role-assigned, so there is no
-pane left to choose, and two rows doing the same thing would be the menu lying
-about what it can do.
+*Show in Finder* (the same item its tab has), *Export as PDF…*, *Copy link to
+this note*, *Copy as a [[link]]* and *Move to Trash*. There is one open row, not
+two: panes are role-assigned, so there is no pane left to choose, and two rows
+doing the same thing would be the menu lying about what it can do. A note has
+this menu wherever it shows: a rail row, the details panel, the graph, and a
+link to it in a thread or a note, in READ or WRITE.
+
+**Copy link to this note** copies the note's file, whole — the vault's folder
+and the note's path in it, `/Users/you/Notes/projects/garden-plan.md` — which
+goes anywhere a path does: a thread, a terminal, the Finder's *Go to Folder*,
+another note, where an absolute path is a link to the note it names. **Copy as a
+[[link]]** copies the link the editor's `[[` would write: the bare name when the
+vault resolves it to this note, the path when a name two folders share would
+land on the other one, and the title after a bar when it is not the name —
+`[[garden-plan|Garden plan]]`. The row says *Copied*, then the menu goes. A
+page's tab offers *Copy link to this page*, and a path's menu (see
+[A path written in backticks](threads.md#a-path-written-in-backticks)) *Copy
+path*, for where it was found.
 
 **Drag** a thread or a note onto either pane and it opens where its kind
 belongs, in a tab of its own. A tab is not dragged between panes: a strip holds
@@ -223,8 +245,10 @@ gets to give.
 
 ## Copying
 
-Four things can be copied, and they all say the same word — `copy`, then
-`copied` — because they are all the same verb:
+Four things can be copied, and they all do it the same way — `copy`, then
+`copied` — because they are all the same verb. A note's and a message's are
+signs (two sheets, then a tick), like the rest of their rows; a block's says the
+words:
 
 | | |
 |---|---|
@@ -276,18 +300,26 @@ the editor with the body you can see.
 | Key | Does |
 |---|---|
 | `⌘K` | Palette — threads, notes, tasks and comments, and the offer to MAKE a thread or a note; after a `/`, the prompts you keep and the vault's skills — `↵` runs one, `⇧↵` opens it unsent |
-| `⌘T` | New tab in the pane you are in — a thread in the thread pane, a blank tab in the note pane |
+| `⌘T` | New tab in the pane you are in — a thread in the thread pane, a blank tab in the note pane. With the caret in an artifact's page, the page's pane |
 | `⌘N` | New note — untitled, at once, with the caret in its title |
 | `⌘E` | WRITE or READ, for the note pane's note, whichever pane has focus |
 | `⌥1` | Show or hide the browser — matched on `code`, since ⌥1 arrives as `¡` |
 | `⌥2` | Show or hide the second pane — the same errand one place over |
+| `⌥3` | [The artifact in front and the whole window](artifacts.md#opening-one): the rail, the thread pane and the status line go and its head folds; the tab row stays, and the window stays the pane's as you switch tabs or open pages. Again (or `⌥1`, `⌥2`, `⌥⇥`, `⌘\`, ⤡, opening a thread) gives the window back as it was. With no artifact in front, home or the nearest one comes forward to take it |
+| `⌥4` | [Home](artifacts.md#home): the artifact made home, on the right — in front already, back to its top, and its page told |
+| `⌥5` | Show or put away [the graph](graph.md), on the right (it was `⌥3`) |
+| `⌥6` | [The Pages bar](artifacts.md#the-pages-bar), out from the right edge, or put back: the pages you keep, with snapshots, in your order. Also with the caret in a page. In it: `↑` `↓` select, `↵` or a digit opens, `⌥↑` `⌥↓` move the selected page, `esc` puts it back |
+| `⌘O` | Open a page: the palette on the vault's pages, [the starred](artifacts.md#bookmarks) first. Also with the caret in a page |
+| `⌥⌘1`–`⌥⌘9` | The Nth [page starred](artifacts.md#bookmarks), in the order the Pages bar gives them, in front on the right. Also with the caret in a page |
+| click `⇧`-click `↵` `⌘↵` `esc` | In [the graph](graph.md#a-click-picks-a-double-click-opens): pick a note · the shortest way to another · open the pick in place (or double-click) · in a tab of its own (or `⌘`-click) · let go of the way, then the note |
 | `⌘\` | Show or hide the second pane, as `⌥2` does |
 | swipe ⇢ ⇠ | Two fingers: the browser rail in and out |
 | `⌥⇥` `⇧⌥⇥` | The other pane — focus, in a split; which pane is on screen, without one |
 | `⌘W` | Close tab — on an empty note pane, the split (a menu accelerator, so never a keydown) |
 | `⇧⌘W` | Close the window |
+| `⌘R` | Load the artifact in front again, as its ↻ does; with none in front, the window (a menu accelerator). `⇧⌘R` always loads the window |
 | `⇧⌘T` | Reopen the tab you just closed |
-| `⌘[` `⌘]` | Back and forward, per tab |
+| `⌘[` `⌘]` | Back and forward, per tab — with the caret in a page too |
 | `⌘1`–`⌘9` | Nth tab of this pane — the chord every browser and editor uses, so nobody has to be told |
 | `⌃⇥` `⌃⇧⇥` | Next · previous tab in this pane |
 | `⌥↑` `⌥↓` | Step the browser — in a note's editor, move the line instead |
@@ -297,6 +329,8 @@ the editor with the body you can see.
 | `⌘A` | Select this pane — in a note's editor, the body you can see |
 | `⌘Z` `⇧⌘Z` | Undo · redo — in a note's editor, its own history over the whole note; elsewhere, the note's saved changes |
 | `⌘,` | Settings |
+| `⌥⌘R` | [Read aloud](notes.md#reading-a-note-aloud): pause, or go on; with nothing being read, the note in the pane that has the focus — the selected words, if any — or the thread's latest reply (a menu accelerator, so anywhere) |
+| `⌥⌘.` | Stop reading aloud |
 | `⌘+` `⌘−` `⌘0` | Text size |
 | `⌘B` `⌘I` | In WRITE: bold · italic — the selection, or the word the caret is in; between words, a pair to type into; again to take it off |
 | `⌘↵` | In WRITE: make the line a task, tick it, untick it |

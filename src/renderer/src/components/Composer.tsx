@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { tokens } from '@shared/contextWindow'
-import type { Attachment, ContextUsage, EffortId, ModelDef, SafetyId } from '@shared/types'
+import { k, t } from '@shared/i18n'
+import type { Attachment, ContextUsage, EffortId, ModelDef, Quote, SafetyId } from '@shared/types'
 
 const EFFORTS: { id: EffortId; label: string; title: string }[] = [
-  { id: 'low', label: 'LOW', title: 'Low — quick answers, minimal tool use' },
-  { id: 'mid', label: 'MID', title: 'Mid — the default' },
-  { id: 'high', label: 'HIGH', title: 'High — longer reasoning, more tool calls' },
-  { id: 'xhigh', label: 'XHIGH', title: 'Extra high — deep reasoning, many tool calls' },
-  { id: 'max', label: 'MAX', title: 'Max — no ceiling on reasoning or tool use' }
+  { id: 'low', label: 'LOW', title: k('Low — quick answers, minimal tool use') },
+  { id: 'mid', label: 'MID', title: k('Mid — the default') },
+  { id: 'high', label: 'HIGH', title: k('High — longer reasoning, more tool calls') },
+  { id: 'xhigh', label: 'XHIGH', title: k('Extra high — deep reasoning, many tool calls') },
+  { id: 'max', label: 'MAX', title: k('Max — no ceiling on reasoning or tool use') }
 ]
 
 /** One line, and enough that the box stops being an input and becomes a page. */
@@ -43,7 +44,7 @@ interface Props {
   effort: EffortId
   onEffort: (id: EffortId) => void
   safety: SafetyId
-  quote: { label: string; text: string } | null
+  quote: Quote | null
   onClearQuote: () => void
   /** Persisted composer height; dragged from the top edge. */
   height: number
@@ -150,7 +151,7 @@ export default function Composer({
     return () => document.removeEventListener('mousedown', close)
   }, [menu])
 
-  const safetyLabel = safety === 'autonomous' ? 'AUTONOMOUS' : safety === 'guarded' ? 'GUARDED' : ''
+  const safetyLabel = safety === 'autonomous' ? t('AUTONOMOUS') : safety === 'guarded' ? t('GUARDED') : ''
 
   /**
    * Every way a drag ends, including the ones that are not a pointerup:
@@ -227,7 +228,7 @@ export default function Composer({
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
         onLostPointerCapture={endDrag}
-        title="Drag to resize"
+        title={t('Drag to resize')}
         className="composer-grip"
         style={{
           position: 'absolute',
@@ -249,7 +250,7 @@ export default function Composer({
       {refNote ? (
         <div
           onClick={onReference}
-          title={`Put a link to ${refNote.path} in this message`}
+          title={t('Put a link to {path} in this message', { path: refNote.path })}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -281,8 +282,60 @@ export default function Composer({
         </div>
       ) : null}
 
-      {quote ? (
+      {quote?.page ? (
+        /*
+         * Words a page handed over: marked as the page's, named by the label it
+         * gave them and by its file, and shown whole — every word that ↵ would
+         * send, in the order it would send them, before anything goes.
+         */
         <div
+          data-quote-chip="page"
+          data-quote-page={quote.page.path}
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 5,
+            padding: '6px 9px 8px',
+            borderRadius: 6,
+            background: 'var(--div2)',
+            boxShadow: 'inset 2px 0 0 var(--ink)'
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+            <div style={{ font: '500 8px var(--mono)', letterSpacing: '.16em', color: 'var(--ink3)', flex: 'none' }}>{t('FROM PAGE')}</div>
+            <div
+              title={quote.page.path}
+              style={{ font: '400 10.5px var(--sans)', color: 'var(--ink2)', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+            >
+              {quote.label}
+              <span style={{ font: '400 9.5px var(--mono)', color: 'var(--mute)' }}> · {quote.page.path}</span>
+            </div>
+            <div style={{ flex: 1 }} />
+            <div
+              onClick={onClearQuote}
+              title={t('Drop the page’s words')}
+              style={{ font: '400 10px var(--mono)', color: 'var(--mute)', cursor: 'pointer', flex: 'none' }}
+            >
+              ✕
+            </div>
+          </div>
+          <div
+            data-quote-text="1"
+            style={{
+              font: '400 10.5px/1.55 var(--sans)',
+              color: 'var(--ink2)',
+              whiteSpace: 'pre-wrap',
+              overflowWrap: 'anywhere',
+              maxHeight: 168,
+              overflowY: 'auto'
+            }}
+          >
+            {quote.text}
+          </div>
+        </div>
+      ) : quote ? (
+        <div
+          data-quote-chip={quote.artifact ? 'artifact' : 'note'}
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -301,7 +354,7 @@ export default function Composer({
               flex: 'none'
             }}
           >
-            QUOTING
+            {quote.artifact ? t('ON ARTIFACT') : t('QUOTING')}
           </div>
           <div
             style={{
@@ -317,7 +370,7 @@ export default function Composer({
           </div>
           <div
             onClick={onClearQuote}
-            title="Drop the quote"
+            title={t('Drop the quote')}
             style={{
               font: '400 10px var(--mono)',
               color: 'var(--mute)',
@@ -343,7 +396,7 @@ export default function Composer({
           {images.map((a, i) => (
             <div
               key={`${a.name}-${i}`}
-              title={`${a.name} — click to remove`}
+              title={t('{name} — click to remove', { name: a.name })}
               onClick={() => onImages(images.filter((_, k) => k !== i))}
               style={{
                 position: 'relative',
@@ -426,7 +479,7 @@ export default function Composer({
         />
         <div
           onClick={() => picker.current?.click()}
-          title="Attach an image — or paste one, or drop one here"
+          title={t('Attach an image — or paste one, or drop one here')}
           className="hoverable"
           style={{
             width: 22,
@@ -475,7 +528,7 @@ export default function Composer({
               onSend()
             }
           }}
-          placeholder={pending ? 'Claude is working — Enter queues your next message' : 'Reply'}
+          placeholder={pending ? t('Claude is working — Enter queues your next message') : t('Reply')}
           rows={1}
           style={{
             flex: 1,
@@ -501,7 +554,7 @@ export default function Composer({
             whiteSpace: 'nowrap'
           }}
         >
-          {pending ? 'Stop' : 'Send ↵'}
+          {pending ? t('Stop') : t('Send ↵')}
         </div>
       </div>
 
@@ -521,20 +574,19 @@ export default function Composer({
           }}
         >
           <ChipRow
-            label="MODEL"
-            options={models.map((m) => ({ id: m.id, label: m.name, note: m.note }))}
+            label={k('MODEL')}
+            options={models.map((m) => ({ id: m.id, label: m.name, note: m.note ? t(m.note) : undefined }))}
             value={model}
             onPick={(id) => onModel(id)}
           />
           <ChipRow
-            label="EFFORT"
-            options={EFFORTS.map((e) => ({ id: e.id, label: e.label, note: e.title }))}
+            label={k('EFFORT')}
+            options={EFFORTS.map((e) => ({ id: e.id, label: e.label, note: t(e.title) }))}
             value={effort}
             onPick={(id) => onEffort(id as EffortId)}
           />
           <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--mute)' }}>
-            Model and effort are per thread. Safety is set for every thread in
-            Settings.
+            {t('Model and effort are per thread. Safety is set for every thread in Settings.')}
           </div>
         </div>
       ) : null}
@@ -555,7 +607,7 @@ export default function Composer({
         // mousedown would close the panel a beat before its click reopened it,
         // and the toggle would never toggle off.
         onMouseDown={(e) => e.stopPropagation()}
-        title="Model, effort and context for this thread"
+        title={t('Model, effort and context for this thread')}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -631,7 +683,7 @@ function ChipRow({
           color: 'var(--mute)'
         }}
       >
-        {label}
+        {t(label)}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
         {options.map((o) => {

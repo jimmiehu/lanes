@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react'
+import { t } from '@shared/i18n'
 
 /**
  * COPY THIS BLOCK.
@@ -27,8 +28,8 @@ import { useRef, useState } from 'react'
  */
 export default function CopyChip({
   text,
-  title = 'Copy this block',
-  label = 'copy'
+  title = t('Copy this block'),
+  label = t('copy')
 }: {
   /** The source, not the rendering — what you would want to paste. */
   text: string
@@ -62,7 +63,7 @@ export default function CopyChip({
       onDoubleClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => e.stopPropagation()}
     >
-      {copied ? 'copied' : label}
+      {copied ? t('copied') : label}
     </button>
   )
 }

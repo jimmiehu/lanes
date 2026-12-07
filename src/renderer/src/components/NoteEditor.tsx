@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef } from 'react'
+import React, { useContext, useEffect, useLayoutEffect, useRef } from 'react'
 import { EditorSelection, EditorState, StateEffect, Transaction } from '@codemirror/state'
 import { EditorView } from '@codemirror/view'
 import {
@@ -21,8 +21,10 @@ import {
 import type { CommentTarget } from '@shared/comments'
 import { titleLineOf } from '@shared/mdLive'
 import { lf, lineChanges } from '../lib/lineDiff'
-import type { Follow } from './Runs'
+import { ArtifactOpenContext, FileMenuContext, WikiMenuContext, type Follow } from './Runs'
 import { fileAddress } from '@shared/blocks'
+import { isArtifactPath } from '@shared/artifacts'
+import { anchored, menuAt, openWritten } from '../lib/openFile'
 
 /**
  * THE WRITING SURFACE — one document, always editable, the markdown drawn live.
@@ -189,6 +191,15 @@ export default function NoteEditor(p: {
   const view = useRef<EditorView | null>(null)
   const latest = useRef(p)
   latest.current = p
+  // How a link to an artifact is followed, held the same way: the editor's
+  // keymap is made once, and reaches the present through this.
+  const openArtifact = useRef(useContext(ArtifactOpenContext))
+  openArtifact.current = useContext(ArtifactOpenContext)
+  // And the menus a right-click on a link opens, the ones READ's links open.
+  const wikiMenu = useRef(useContext(WikiMenuContext))
+  wikiMenu.current = useContext(WikiMenuContext)
+  const fileMenu = useRef(useContext(FileMenuContext))
+  fileMenu.current = useContext(FileMenuContext)
   /** The body the pane last heard from us, or last handed us from outside. */
   const known = useRef(p.body)
   /** What the pane was last HANDED — where a dropped draft goes back to. */
@@ -256,19 +267,60 @@ export default function NoteEditor(p: {
       liveMarkdown({
         exitTop: () => latest.current.onExitTop(),
         follow: (target, newTab) => void latest.current.onWiki(target, newTab),
-        href: (href) => {
-          // A path is a note to open or a file to show, as it is in READ; only
-          // the web's own addresses go to the browser, by main's window-open
-          // handler. See `fileAddress`.
+        href: (href, e) => {
+          // A path is a note to open or a file to open where it is, as it is
+          // in READ; only the web's own addresses go to the browser, by main's
+          // window-open handler. See `fileAddress` and `openWritten`.
           const local = fileAddress(href)
-          if (local?.note) void latest.current.onWiki(local.path, true, { address: true })
-          else if (local) void window.lanes.reveal(local.path)
-          else window.open(href, '_blank')
+          if (!local) {
+            window.open(href, '_blank')
+            return
+          }
+          const note = latest.current.path
+          const file = async (): Promise<void> => {
+            const how = await openWritten(local.path, note)
+            if (how === 'several' && fileMenu.current) fileMenu.current(menuAt(e), local.path, note, true)
+          }
+          void (async () => {
+            if (local.note) {
+              const went = await latest.current.onWiki(local.path, true, { address: true })
+              if (went === false && anchored(local.path)) await file()
+              return
+            }
+            if (isArtifactPath(local.path) && openArtifact.current && (await openArtifact.current(local.path))) return
+            await file()
+          })()
         },
         // Not the note being written in: a link from a note to itself is never
         // the one you were reaching for, and it sat among the ones you were.
         notes: async (q) => (await window.lanes.searchNotes(q)).filter((n) => n.path !== latest.current.path),
         resolve: (target) => window.lanes.resolveLink(target),
+        menu: (e, link) => {
+          // As READ draws the same link (Runs' NoteLink, HrefLink): a note's
+          // menu for a wikilink or a link to a note, a file's for a link to
+          // any other file, and none for the web's addresses.
+          if ('wiki' in link) {
+            if (!wikiMenu.current || !link.wiki) return false
+            wikiMenu.current(e, link.wiki)
+            return true
+          }
+          const local = fileAddress(link.href)
+          const note = latest.current.path
+          if (local?.note && anchored(local.path) && fileMenu.current) {
+            // Outside the vault, maybe: a note's menu when a note answers to
+            // it, a file's when none does — as READ's NoteLink decides.
+            e.preventDefault()
+            e.stopPropagation()
+            const at = menuAt(e)
+            void window.lanes.resolveLink(local.path).then((path) => {
+              if (path && wikiMenu.current) wikiMenu.current(at, local.path)
+              else fileMenu.current?.(at, local.path, note, true)
+            })
+          } else if (local?.note && wikiMenu.current) wikiMenu.current(e, local.path)
+          else if (local && !local.note && fileMenu.current) fileMenu.current(e, local.path, note, true)
+          else return false
+          return true
+        },
         escape: () => latest.current.onEscape()
       }),
       EditorView.updateListener.of((u) => {

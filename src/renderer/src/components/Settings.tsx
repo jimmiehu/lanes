@@ -17,9 +17,17 @@ import type {
 import { promptProblem } from '@shared/prompts'
 import { laneLabel, slug } from '@shared/lanes'
 import { describe, nextSlot, readTime } from '@shared/schedule'
+import { ReadAloudSettings } from './ReadAloud'
+import { PhoneSettings } from './PhoneSettings'
+import { speedOf } from '@shared/speech'
+import { k, LANGUAGES, lang, locale, t, tn, type Lang, type LanguageId } from '@shared/i18n'
+import { langName } from '../lib/format'
+import { tx } from '../lib/i18n'
 
 interface Props {
   state: AppState
+  /** The language the Mac asks for, of the ones Lanes speaks — what `system` comes to. */
+  systemLang: Lang
   models: ModelDef[]
   lanes: LaneDef[]
   /** The folder this window works in, as main resolved it at launch. */
@@ -40,76 +48,83 @@ interface Props {
   onClose: () => void
 }
 
-type TabId = 'threads' | 'models' | 'safety' | 'skills' | 'prompts' | 'interface'
+type TabId = 'threads' | 'models' | 'safety' | 'skills' | 'prompts' | 'interface' | 'phone'
 
 const TABS: { id: TabId; label: string }[] = [
-  { id: 'threads', label: 'Notes & lanes' },
-  { id: 'models', label: 'Models' },
-  { id: 'safety', label: 'Safety' },
-  { id: 'skills', label: 'Skills' },
-  { id: 'prompts', label: 'Prompts' },
-  { id: 'interface', label: 'Interface' }
+  { id: 'threads', label: k('Notes & lanes') },
+  { id: 'models', label: k('Models') },
+  { id: 'safety', label: k('Safety') },
+  { id: 'skills', label: k('Skills') },
+  { id: 'prompts', label: k('Prompts') },
+  { id: 'interface', label: k('Interface') },
+  { id: 'phone', label: k('iPhone') }
 ]
 
 const EFFORTS: { id: EffortId; label: string; title: string }[] = [
-  { id: 'low', label: 'LOW', title: 'Answer fast, think little' },
-  { id: 'mid', label: 'MID', title: 'The default' },
-  { id: 'high', label: 'HIGH', title: 'Think before answering' },
-  { id: 'xhigh', label: 'XHIGH', title: 'Think hard' },
-  { id: 'max', label: 'MAX', title: 'Everything it has' }
+  { id: 'low', label: 'LOW', title: k('Answer fast, think little') },
+  { id: 'mid', label: 'MID', title: k('The default') },
+  { id: 'high', label: 'HIGH', title: k('Think before answering') },
+  { id: 'xhigh', label: 'XHIGH', title: k('Think hard') },
+  { id: 'max', label: 'MAX', title: k('Everything it has') }
 ]
 
 const SAFETY: { id: SafetyId; label: string; note: string }[] = [
   {
     id: 'guarded',
-    label: 'Guarded',
-    note: 'Nothing runs without a yes. Every write, command and external call asks first.'
+    label: k('Guarded'),
+    note: k('Nothing runs without a yes. Every write, command and external call asks first.')
   },
   {
     id: 'standard',
-    label: 'Standard',
-    note: 'Reads and edits run freely; writes to load-bearing files and shell commands ask.'
+    label: k('Standard'),
+    note: k('Reads and edits run freely; writes to load-bearing files and shell commands ask.')
   },
   {
     id: 'autonomous',
-    label: 'Autonomous',
-    note: 'Runs the whole plan, then reports. Fastest, and the one that can surprise you.'
+    label: k('Autonomous'),
+    note: k('Runs the whole plan, then reports. Fastest, and the one that can surprise you.')
   }
 ]
 
 const THREAD_TOGGLES: { key: keyof Flags; label: string; note: string }[] = [
   {
     key: 'wrapFlip',
-    label: 'Wrap when stepping the vault',
-    note: '⌥↓ on the last row returns to the first instead of stopping.'
+    label: k('Wrap when stepping the vault'),
+    note: k('⌥↓ on the last row returns to the first instead of stopping.')
   }
 ]
 
-const SAFETY_TOGGLES: { key: keyof Flags; label: string; note: string }[] = [
+const SAFETY_TOGGLES: { key: keyof Flags; label: string; note: string; mark?: string }[] = [
   {
     key: 'allowShell',
-    label: 'Allow shell commands',
-    note: 'Off restricts Claude to reads and edits inside the vault.'
+    label: k('Allow shell commands'),
+    note: k('Off restricts Claude to reads and edits inside the vault.')
+  },
+  {
+    key: 'artifactsWeb',
+    label: k('Let artifacts load from the web'),
+    note: k("An artifact's own page may load fonts, scripts and data from the web. Lanes itself still sends nothing."),
+    mark: 'artifacts-web'
   },
   {
     key: 'redactSecrets',
-    label: 'Redact secrets in transcripts',
-    note: 'Tokens and keys are masked before a tool call reaches the screen.'
+    label: k('Redact secrets in transcripts'),
+    note: k('Tokens and keys are masked before a tool call reaches the screen.')
   },
   {
     key: 'logTools',
-    label: 'Keep tool call history',
-    note: 'Collapsed Bash and Read calls stay in the thread for audit.'
+    label: k('Keep tool call history'),
+    note: k('Collapsed Bash and Read calls stay in the thread for audit.')
   }
 ]
 
 const UI_TOGGLES: { key: keyof Flags; label: string; note: string }[] = [
-  { key: 'showCtx', label: 'Show the context meter', note: 'The CTX bar in each chat header.' },
-  { key: 'showHints', label: 'Show keyboard hints', note: 'The shortcut line along the bottom.' },
+  { key: 'showCtx', label: k('Show the context meter'), note: k('The CTX bar in each chat header.') },
+  { key: 'showHints', label: k('Show keyboard hints'), note: k('The shortcut line along the bottom.') },
   {
     key: 'paneLift',
-    label: 'Lift the selected pane',
-    note: 'In the split, the pane taking your keys casts a shadow and the other seats into the desk. Off marks it with a thin ring instead.'
+    label: k('Lift the selected pane'),
+    note: k('In the split, the pane taking your keys casts a shadow and the other seats into the desk. Off marks it with a thin ring instead.')
   }
 ]
 
@@ -168,11 +183,11 @@ function ToggleRow({
     >
       <Toggle on={on} />
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}>
-        <div style={{ font: '500 12px var(--sans)' }}>{label}</div>
+        <div style={{ font: '500 12px var(--sans)' }}>{t(label)}</div>
         <div
           style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 420 }}
         >
-          {note}
+          {t(note)}
         </div>
       </div>
     </div>
@@ -266,6 +281,20 @@ function Ask({
   )
 }
 
+/** The themes, named — AUTO is AUTO in both languages, and says so on its own. */
+const THEME_NAMES: Partial<Record<ThemeId, string>> = { light: k('LIGHT'), dark: k('DARK'), auto: k('AUTO') }
+
+/** A safety mode's name, in the window's language. */
+function safetyName(id: SafetyId): string {
+  const mode = SAFETY.find((x) => x.id === id)
+  return mode ? t(mode.label) : id
+}
+
+/** Keep, on the question Autonomous asks: the safety it would replace, named. */
+function keepSafety(id: SafetyId | undefined): string {
+  return id ? t('Keep {mode}', { mode: safetyName(id) }) : t('Keep it')
+}
+
 /** The question Autonomous asks before it is chosen — app-wide, or for one prompt. */
 function AutonomousAsk({
   scope,
@@ -282,13 +311,13 @@ function AutonomousAsk({
   return (
     <Ask
       mark="autonomous"
-      label="Allow Autonomous?"
-      yesLabel="Allow Autonomous"
+      label={t('Allow Autonomous?')}
+      yesLabel={t('Allow Autonomous')}
       keepLabel={keepLabel}
       onYes={onYes}
       onKeep={onKeep}
     >
-      <b>Autonomous:</b> Claude runs any command and edits any file in this folder without asking. {scope}
+      <b>{t('Autonomous:')}</b> {t('Claude runs any command and edits any file in this folder without asking.')} {scope}
     </Ask>
   )
 }
@@ -330,7 +359,7 @@ function LaneName({
   return (
     <input
       data-lane-name="1"
-      aria-label={`Name of ${lane.name}`}
+      aria-label={t('Name of {lane}', { lane: lane.name })}
       value={draft}
       spellCheck={false}
       onChange={(e) => setDraft(e.target.value)}
@@ -382,9 +411,9 @@ function LanesSection({
     const n = name.trim()
     if (!n || !folder) return
     const same = nameTaken(n)
-    if (same) return setSays(`There is a lane called ${same.name} already.`)
+    if (same) return setSays(t('There is a lane called {lane} already.', { lane: same.name }))
     const on = lanes.find((l) => folderOf(l.folder) === folderOf(folder))
-    if (on) return setSays(`${on.name} is on ${on.folder} already.`)
+    if (on) return setSays(t('{lane} is on {folder} already.', { lane: on.name, folder: on.folder }))
     onLanes([...lanes, { id: newLaneId(n, lanes), name: n, folder }])
     setName('')
     setFolder('')
@@ -393,7 +422,7 @@ function LanesSection({
   const rename = (id: LaneId, n: string): boolean => {
     const same = nameTaken(n, id)
     if (same) {
-      setSays(`There is a lane called ${same.name} already.`)
+      setSays(t('There is a lane called {lane} already.', { lane: same.name }))
       return false
     }
     setSays(null)
@@ -454,10 +483,11 @@ function LanesSection({
 
   return (
     <div data-lanes-editor="1" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-      <Heading>Lanes</Heading>
+      <Heading>{t('Lanes')}</Heading>
       <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
-        A lane is a folder of the vault with a name. A thread is filed in the lane whose notes it
-        worked on, and the rail shows the lanes in this order.
+        {t(
+          'A lane is a folder of the vault with a name. A thread is filed in the lane whose notes it worked on, and the rail shows the lanes in this order.'
+        )}
       </div>
       {lanes.map((l, i) => (
         <div key={l.id} style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -482,9 +512,9 @@ function LanesSection({
             <div
               data-lane-up="1"
               role="button"
-              aria-label={`Move ${l.name} up`}
+              aria-label={t('Move {lane} up', { lane: l.name })}
               aria-disabled={i === 0}
-              title="Up"
+              title={t('Up')}
               className={i === 0 ? undefined : 'hoverable'}
               onClick={() => move(i, -1)}
               style={{ ...small, ...(i === 0 ? off : null) }}
@@ -494,9 +524,9 @@ function LanesSection({
             <div
               data-lane-down="1"
               role="button"
-              aria-label={`Move ${l.name} down`}
+              aria-label={t('Move {lane} down', { lane: l.name })}
               aria-disabled={i === lanes.length - 1}
-              title="Down"
+              title={t('Down')}
               className={i === lanes.length - 1 ? undefined : 'hoverable'}
               onClick={() => move(i, 1)}
               style={{ ...small, ...(i === lanes.length - 1 ? off : null) }}
@@ -506,8 +536,8 @@ function LanesSection({
             <div
               data-lane-x="1"
               role="button"
-              aria-label={`Delete ${l.name}`}
-              title="Delete this lane"
+              aria-label={t('Delete {lane}', { lane: l.name })}
+              title={t('Delete this lane')}
               className="hoverable"
               onClick={() => ask(l.id)}
               style={small}
@@ -518,20 +548,23 @@ function LanesSection({
           {asking && asked && asking.id === l.id ? (
             <Ask
               mark="lane"
-              label={`Delete the lane ${asked.name}?`}
-              yesLabel="Delete lane"
-              keepLabel="Keep"
+              label={t('Delete the lane {lane}?', { lane: asked.name })}
+              yesLabel={t('Delete lane')}
+              keepLabel={t('Keep')}
               onYes={() => remove(asked.id)}
               onKeep={() => setAsking(null)}
             >
               <b>
                 {asking.threads === 0
-                  ? `No thread is filed in ${asked.name}.`
-                  : asking.threads === 1
-                    ? `1 thread is filed in ${asked.name}; it becomes unassigned.`
-                    : `${asking.threads} threads are filed in ${asked.name}; they become unassigned.`}
+                  ? t('No thread is filed in {lane}.', { lane: asked.name })
+                  : tn(
+                      asking.threads,
+                      '1 thread is filed in {lane}; it becomes unassigned.',
+                      '{n} threads are filed in {lane}; they become unassigned.',
+                      { lane: asked.name }
+                    )}
               </b>{' '}
-              The folder and its notes stay as they are.
+              {t('The folder and its notes stay as they are.')}
             </Ask>
           ) : null}
         </div>
@@ -542,11 +575,11 @@ function LanesSection({
           style={{ display: 'flex', alignItems: 'center', gap: 9, flexWrap: 'wrap', maxWidth: 520 }}
         >
           <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', flex: '1 1 260px' }}>
-            One lane per top-level folder:{' '}
+            {t('One lane per top-level folder:')}{' '}
             <span style={{ font: '400 10.5px var(--mono)', color: 'var(--ink)' }}>{suggested.join(' · ')}</span>
           </div>
           <div data-lane-suggest-use="1" className="hoverable" onClick={useSuggested} style={button}>
-            Use these
+            {t('Use these')}
           </div>
         </div>
       ) : null}
@@ -558,7 +591,7 @@ function LanesSection({
           onKeyDown={(e) => {
             if (e.key === 'Enter') add()
           }}
-          placeholder="Name"
+          placeholder={t('Name')}
           spellCheck={false}
           style={{ ...field, width: 150, flex: 'none', font: '400 12px var(--sans)' }}
         />
@@ -568,7 +601,7 @@ function LanesSection({
           onChange={(e) => setFolder(e.target.value)}
           style={{ ...field, flex: 1, minWidth: 0, color: folder ? 'var(--ink)' : 'var(--mute)' }}
         >
-          <option value="">{folders.length ? 'Folder…' : 'No folders in the vault yet'}</option>
+          <option value="">{folders.length ? t('Folder…') : t('No folders in the vault yet')}</option>
           {folders.map((f) => (
             <option key={f} value={f}>
               {f}
@@ -583,7 +616,7 @@ function LanesSection({
           onClick={add}
           style={{ ...button, ...(name.trim() && folder ? null : off) }}
         >
-          Add lane
+          {t('Add lane')}
         </div>
       </div>
       {says ? <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink)' }}>{says}</div> : null}
@@ -680,6 +713,7 @@ const button: React.CSSProperties = {
 
 export default function Settings({
   state,
+  systemLang,
   models,
   lanes,
   vault,
@@ -694,6 +728,24 @@ export default function Settings({
   onClose
 }: Props): React.JSX.Element {
   const [tab, setTab] = useState<TabId>('threads')
+  /**
+   * The home artifact, as the vault has it now: its title, or `gone` for a
+   * path that is no artifact any more — asked whenever the path changes and
+   * whenever Settings opens, never trusted from the state file.
+   */
+  const [home, setHome] = useState<{ path: string; title: string | null } | null>(null)
+  useEffect(() => {
+    const path = state.homeArtifact
+    if (!path) {
+      setHome(null)
+      return
+    }
+    let live = true
+    void window.lanes.artifactInfo(path).then((a) => live && setHome({ path, title: a?.title ?? null }))
+    return () => {
+      live = false
+    }
+  }, [state.homeArtifact])
   /**
    * The add form. `cliId` and `label` are two fields because they were one, and
    * one field could not be both: it was uppercased for the row AND handed to
@@ -710,6 +762,8 @@ export default function Settings({
   const [askAuto, setAskAuto] = useState(false)
   /** Change… pressed while a turn runs, and its question open. */
   const [askVault, setAskVault] = useState(false)
+  /** Set up… pressed while a turn runs: its question, open. */
+  const [askSetup, setAskSetup] = useState(false)
   /** Why the folder was not changed, when there is a reason worth saying. */
   const [vaultSays, setVaultSays] = useState<string | null>(null)
 
@@ -748,7 +802,7 @@ export default function Settings({
     const cliId = newModel.cliId.trim()
     if (!cliId || checking) return
     if ([...models, ...state.customModels].some((m) => m.cliId === cliId)) {
-      setModelSays({ ok: false, text: `${cliId} is already on the list.` })
+      setModelSays({ ok: false, text: t('{model} is already on the list.', { model: cliId }) })
       return
     }
     setChecking(true)
@@ -756,7 +810,7 @@ export default function Settings({
     const res = await window.lanes.modelCheck(cliId)
     setChecking(false)
     if (!res.ok) {
-      setModelSays({ ok: false, text: res.reason ?? 'The CLI would not accept that model.' })
+      setModelSays({ ok: false, text: res.reason ?? t('The CLI would not accept that model.') })
       return
     }
     const label = newModel.label.trim() || cliId
@@ -778,7 +832,7 @@ export default function Settings({
       ]
     })
     setNewModel({ cliId: '', label: '', window: '' })
-    setModelSays({ ok: true, text: `${label.toUpperCase()} added, and offered in the composer.` })
+    setModelSays({ ok: true, text: t('{model} added, and offered in the composer.', { model: label.toUpperCase() }) })
   }
 
   /**
@@ -794,8 +848,8 @@ export default function Settings({
       if (r.ok || !r.reason || r.reason === 'cancelled' || r.reason === 'unchanged') return
       setVaultSays(
         r.reason === 'LANES_VAULT'
-          ? 'This run’s folder is set by LANES_VAULT, a development switch, so it is not changed from here.'
-          : `The folder was not changed: ${r.reason}.`
+          ? t('This run’s folder is set by LANES_VAULT, a development switch, so it is not changed from here.')
+          : t('The folder was not changed: {reason}.', { reason: r.reason })
       )
     })
   }
@@ -804,11 +858,29 @@ export default function Settings({
    * stops it; pressed again, it closes its question rather than answering it.
    */
   const changeVault = (): void => {
+    setAskSetup(false)
     if (turnRunning || askVault) {
       setAskVault((a) => !a)
       return
     }
     chooseVault()
+  }
+  /**
+   * Setup again on this folder: its own window, which writes only what it
+   * shows it will and reloads this one when finished. A running turn is asked
+   * about first, since that reload stops it.
+   */
+  const setUp = (): void => {
+    setAskSetup(false)
+    void window.lanes.setUpAgain()
+  }
+  const setUpAgain = (): void => {
+    setAskVault(false)
+    if (turnRunning || askSetup) {
+      setAskSetup((a) => !a)
+      return
+    }
+    setUp()
   }
 
   const on = state.skillsOff ? skills.filter((s) => !state.skillsOff.includes(s.id)).length : 0
@@ -859,11 +931,11 @@ export default function Settings({
               color: 'var(--ink3)'
             }}
           >
-            SETTINGS
+            {t('SETTINGS')}
           </div>
           <div style={{ flex: 1 }} />
           <div className="hoverable" onClick={onClose} style={button}>
-            Done
+            {t('Done')}
           </div>
         </div>
 
@@ -880,13 +952,13 @@ export default function Settings({
               gap: 2
             }}
           >
-            {TABS.map((t) => (
+            {TABS.map((it) => (
               <div
-                key={t.id}
+                key={it.id}
                 className="hoverable"
-                data-settings-tab={t.id}
+                data-settings-tab={it.id}
                 onClick={() => {
-                  setTab(t.id)
+                  setTab(it.id)
                   setAskAuto(false)
                   setAskVault(false)
                 }}
@@ -897,7 +969,7 @@ export default function Settings({
                   padding: '7px 9px',
                   borderRadius: 6,
                   cursor: 'pointer',
-                  background: tab === t.id ? 'var(--sel)' : 'transparent'
+                  background: tab === it.id ? 'var(--sel)' : 'transparent'
                 }}
               >
                 <div
@@ -905,34 +977,39 @@ export default function Settings({
                     width: 3,
                     height: 11,
                     borderRadius: 2,
-                    background: tab === t.id ? 'var(--ink)' : 'transparent',
+                    background: tab === it.id ? 'var(--ink)' : 'transparent',
                     flex: 'none'
                   }}
                 />
                 <div
                   style={{
-                    font: `${tab === t.id ? 600 : 500} 11.5px var(--sans)`,
-                    color: tab === t.id ? 'var(--ink)' : 'var(--ink3)',
+                    font: `${tab === it.id ? 600 : 500} 11.5px var(--sans)`,
+                    color: tab === it.id ? 'var(--ink)' : 'var(--ink3)',
                     whiteSpace: 'nowrap'
                   }}
                 >
-                  {t.label}
+                  {t(it.label)}
                 </div>
               </div>
             ))}
             <div style={{ flex: 1 }} />
-            {/* Which build this is. "Am I actually running the change?" was the
-                wrong answer three times before this existed. */}
-            <div
-              title="The commit this build came from. A trailing + means it was built with uncommitted changes."
-              style={{
-                font: '400 9px var(--mono)',
-                color: 'var(--mute)',
-                padding: '0 12px 4px',
-                whiteSpace: 'nowrap'
-              }}
-            >
-              build {__BUILD__}
+            {/* Which Lanes this is: the version a release carries, and the build
+                under it. "Am I actually running the change?" was the wrong
+                answer three times before the build was here. */}
+            <div data-version-line="rail" style={{ padding: '0 12px 4px', display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div
+                data-version
+                style={{ font: '500 10px var(--mono)', color: 'var(--ink3)', whiteSpace: 'nowrap' }}
+              >
+                Lanes {__VERSION__}
+              </div>
+              <div
+                data-build
+                title={t('The commit this build came from. A trailing + means it was built with uncommitted changes.')}
+                style={{ font: '400 9px var(--mono)', color: 'var(--mute)', whiteSpace: 'nowrap' }}
+              >
+                build {__BUILD__}
+              </div>
             </div>
           </div>
 
@@ -954,7 +1031,7 @@ export default function Settings({
                     in. Changing it is a relaunch, so it asks first while a turn
                     is running: the relaunch would stop it. */}
                 <div data-vault-row="1" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <Heading>Vault</Heading>
+                  <Heading>{t('Vault')}</Heading>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                     <div
                       data-vault-path="1"
@@ -973,27 +1050,44 @@ export default function Settings({
                         userSelect: 'text'
                       }}
                     >
-                      {vault || 'none chosen'}
+                      {vault || t('none chosen')}
                     </div>
                     <div data-vault-change="1" className="hoverable" onClick={changeVault} style={button}>
-                      Change…
+                      {t('Change…')}
+                    </div>
+                    <div data-vault-setup="1" className="hoverable" onClick={setUpAgain} style={button} title={t('Set Up This Folder…')}>
+                      {t('Set up…')}
                     </div>
                   </div>
+                  {askSetup ? (
+                    <Ask
+                      mark="setup"
+                      label={t('Set up this folder while a turn is running?')}
+                      yesLabel={t('Set up and stop it')}
+                      keepLabel={t('Keep working')}
+                      onYes={setUp}
+                      onKeep={() => setAskSetup(false)}
+                    >
+                      <b>{t('A turn is running.')}</b> {t('Finishing setup reloads the window, which stops it where it is.')}
+                    </Ask>
+                  ) : null}
                   {askVault ? (
                     <Ask
                       mark="vault"
-                      label="Switch folders while a turn is running?"
-                      yesLabel="Switch and stop it"
-                      keepLabel="Keep working"
+                      label={t('Switch folders while a turn is running?')}
+                      yesLabel={t('Switch and stop it')}
+                      keepLabel={t('Keep working')}
                       onYes={chooseVault}
                       onKeep={() => setAskVault(false)}
                     >
-                      <b>A turn is running.</b> Switching folders relaunches Lanes, which stops it where it is.
+                      <b>{t('A turn is running.')}</b> {t('Switching folders relaunches Lanes, which stops it where it is.')}
                     </Ask>
                   ) : null}
                   <div style={{ font: '400 10.5px/1.5 var(--sans)', color: vaultSays ? 'var(--ink)' : 'var(--ink3)', maxWidth: 440 }}>
                     {vaultSays ??
-                      'The folder of notes Lanes works in: every note is read from it and every thread runs in it. Another one relaunches Lanes on it.'}
+                      t(
+                        'The folder of notes Lanes works in: every note is read from it and every thread runs in it. Another one relaunches Lanes on it. Set up… walks through its folders, skills and look again, and changes nothing until you say.'
+                      )}
                   </div>
                 </div>
 
@@ -1011,16 +1105,17 @@ export default function Settings({
                     something else fills. Main holds the rule; a note in one is
                     read only the moment it is named, with nothing to relaunch. */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <Heading>Read-only folders</Heading>
+                  <Heading>{t('Read-only folders')}</Heading>
                   <FolderLines
                     mark="readonly-folders"
                     value={state.readOnlyFolders ?? []}
                     onSave={(next) => patch({ readOnlyFolders: next })}
-                    placeholder="none"
+                    placeholder={t('none')}
                   />
                   <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 420 }}>
-                    One folder of the vault per line. Its notes open read only: no edits, renames,
-                    moves or trash from here, and no new note lands in it.
+                    {t(
+                      'One folder of the vault per line. Its notes open read only: no edits, renames, moves or trash from here, and no new note lands in it.'
+                    )}
                   </div>
                 </div>
 
@@ -1028,25 +1123,26 @@ export default function Settings({
                     place, set once: a note made in a hurry is exactly the one
                     you later have to go looking for. */}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <Heading>New notes go to</Heading>
+                  <Heading>{t('New notes go to')}</Heading>
                   <input
                     data-new-note-folder="1"
                     value={state.newNoteFolder ?? ''}
                     onChange={(e) => patch({ newNoteFolder: e.target.value })}
-                    placeholder="vault root"
+                    placeholder={t('vault root')}
                     spellCheck={false}
                     style={{ ...field, width: 260 }}
                   />
                   <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 420 }}>
-                    A folder in the vault, made if it is not there yet. Empty means the vault
-                    root, and typing <span style={{ font: '400 10px var(--mono)' }}>folder/name</span>{' '}
-                    when you name a note still overrides it.
+                    {tx(
+                      'A folder in the vault, made if it is not there yet. Empty means the vault root, and typing {path} when you name a note still overrides it.',
+                      { path: <span style={{ font: '400 10px var(--mono)' }}>{t('folder/name')}</span> }
+                    )}
                   </div>
                 </div>
                 <div style={{ height: 1, background: 'var(--div)' }} />
                 {lanes.length ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                    <Heading>Notes shown per lane</Heading>
+                    <Heading>{t('Notes shown per lane')}</Heading>
                     <div
                       style={{
                         font: '400 11px/1.5 var(--sans)',
@@ -1054,8 +1150,9 @@ export default function Settings({
                         maxWidth: 440
                       }}
                     >
-                      How many notes each lane shows before the “more notes” link. The rest stay one
-                      click away, and the note you are on is always shown whatever this says.
+                      {t(
+                        'How many notes each lane shows before the “more notes” link. The rest stay one click away, and the note you are on is always shown whatever this says.'
+                      )}
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingTop: 3 }}>
                       <div
@@ -1094,11 +1191,11 @@ export default function Settings({
 
             {tab === 'models' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <Heading>Models</Heading>
+                <Heading>{t('Models')}</Heading>
                 <div style={{ font: '400 11px/1.6 var(--sans)', color: 'var(--ink3)' }}>
-                  The dot picks which models the composer offers. The row picks
-                  which one a new thread starts on. A thread already set to a
-                  model keeps it offered even when it is put away here.
+                  {t(
+                    'The dot picks which models the composer offers. The row picks which one a new thread starts on. A thread already set to a model keeps it offered even when it is put away here.'
+                  )}
                 </div>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {allModels.map((m) => {
@@ -1129,8 +1226,8 @@ export default function Settings({
                           data-model-shown={shown ? '1' : '0'}
                           title={
                             shown
-                              ? 'Offered in the composer — click to put it away'
-                              : 'Put away — click to offer it again'
+                              ? t('Offered in the composer — click to put it away')
+                              : t('Put away — click to offer it again')
                           }
                           onClick={(e) => {
                             e.stopPropagation()
@@ -1177,7 +1274,7 @@ export default function Settings({
                             textOverflow: 'ellipsis'
                           }}
                         >
-                          {m.note}
+                          {t(m.note)}
                         </div>
                         <div style={{ flex: 1, minWidth: 4 }} />
                         <div
@@ -1192,7 +1289,7 @@ export default function Settings({
                         {m.isCustom ? (
                           <div
                             className="hoverable"
-                            title="Remove this model"
+                            title={t('Remove this model')}
                             onClick={(e) => {
                               e.stopPropagation()
                               patch({
@@ -1225,15 +1322,17 @@ export default function Settings({
                   })}
                 </div>
 
-                <Heading>Add a model</Heading>
+                <Heading>{t('Add a model')}</Heading>
                 <div style={{ font: '400 11px/1.6 var(--sans)', color: 'var(--ink3)' }}>
-                  The <b style={{ fontWeight: 600 }}>id</b> is what goes to{' '}
-                  <span style={{ font: '400 10.5px var(--mono)' }}>--model</span>, so it has to be
-                  one the CLI knows: an alias like{' '}
-                  <span style={{ font: '400 10.5px var(--mono)' }}>opus</span>, or a full id like{' '}
-                  <span style={{ font: '400 10.5px var(--mono)' }}>claude-opus-4-5</span>. It is
-                  checked against the CLI before it is added, so a name it cannot serve is refused
-                  here rather than at the moment you press send.
+                  {tx(
+                    'The {id} is what goes to {flag}, so it has to be one the CLI knows: an alias like {alias}, or a full id like {full}. It is checked against the CLI before it is added, so a name it cannot serve is refused here rather than at the moment you press send.',
+                    {
+                      id: <b style={{ fontWeight: 600 }}>id</b>,
+                      flag: <span style={{ font: '400 10.5px var(--mono)' }}>--model</span>,
+                      alias: <span style={{ font: '400 10.5px var(--mono)' }}>opus</span>,
+                      full: <span style={{ font: '400 10.5px var(--mono)' }}>claude-opus-4-5</span>
+                    }
+                  )}
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <input
@@ -1255,7 +1354,7 @@ export default function Settings({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') void addModel()
                     }}
-                    placeholder="Label (optional)"
+                    placeholder={t('Label (optional)')}
                     style={{ ...field, width: 150, flex: 'none' }}
                   />
                   <input
@@ -1276,7 +1375,7 @@ export default function Settings({
                       pointerEvents: checking ? 'none' : undefined
                     }}
                   >
-                    {checking ? 'Checking…' : 'Add'}
+                    {checking ? t('Checking…') : t('Add')}
                   </div>
                 </div>
                 {modelSays ? (
@@ -1296,7 +1395,7 @@ export default function Settings({
                 ) : null}
 
                 <div style={{ height: 1, background: 'var(--div)' }} />
-                <Heading>Default effort</Heading>
+                <Heading>{t('Default effort')}</Heading>
                 <div style={{ display: 'flex', alignItems: 'center' }}>
                   {EFFORTS.map((ef, i) => {
                     const active = state.defaultEffort === ef.id
@@ -1304,7 +1403,7 @@ export default function Settings({
                       <div
                         key={ef.id}
                         onClick={() => patch({ defaultEffort: ef.id })}
-                        title={ef.title}
+                        title={t(ef.title)}
                         style={{
                           height: 26,
                           padding: '0 10px',
@@ -1331,7 +1430,7 @@ export default function Settings({
 
             {tab === 'safety' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <Heading>Safety mode</Heading>
+                <Heading>{t('Safety mode')}</Heading>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {SAFETY.map((m) => {
                     const active = state.safety === m.id
@@ -1367,7 +1466,7 @@ export default function Settings({
                           <div
                             style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}
                           >
-                            <div style={{ font: '600 11.5px var(--sans)' }}>{m.label}</div>
+                            <div style={{ font: '600 11.5px var(--sans)' }}>{t(m.label)}</div>
                             <div
                               style={{
                                 font: '400 10.5px/1.5 var(--sans)',
@@ -1375,14 +1474,16 @@ export default function Settings({
                                 maxWidth: 430
                               }}
                             >
-                              {m.note}
+                              {t(m.note)}
                             </div>
                           </div>
                         </div>
                         {m.id === 'autonomous' && askAuto ? (
                           <AutonomousAsk
-                            scope="Every chat, and any prompt run by hand that sets none of its own. A scheduled run never inherits it."
-                            keepLabel={`Keep ${SAFETY.find((x) => x.id === state.safety)?.label ?? 'it'}`}
+                            scope={t(
+                              'Every chat, and any prompt run by hand that sets none of its own. A scheduled run never inherits it.'
+                            )}
+                            keepLabel={keepSafety(state.safety)}
                             onYes={() => {
                               setAskAuto(false)
                               patch({ safety: 'autonomous' })
@@ -1401,6 +1502,7 @@ export default function Settings({
                     label={t.label}
                     note={t.note}
                     onClick={() => setFlag(t.key)}
+                    mark={t.mark}
                   />
                 ))}
               </div>
@@ -1409,9 +1511,9 @@ export default function Settings({
             {tab === 'skills' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'baseline', gap: 9 }}>
-                  <Heading>Skills</Heading>
+                  <Heading>{t('Skills')}</Heading>
                   <div style={{ font: '400 10px var(--mono)', color: 'var(--mute)' }}>
-                    {skills.length ? `${on} of ${skills.length} on` : ''}
+                    {skills.length ? t('{on} of {all} on', { on, all: skills.length }) : ''}
                   </div>
                 </div>
                 {skills.length === 0 ? (
@@ -1424,9 +1526,9 @@ export default function Settings({
                       color: 'var(--ink3)'
                     }}
                   >
-                    No skills in this vault yet. They live in{' '}
-                    <span style={{ font: '400 10.5px var(--mono)' }}>.claude/skills/</span>, one
-                    folder each, and appear here as soon as one does.
+                    {tx('No skills in this vault yet. They live in {folder}, one folder each, and appear here as soon as one does.', {
+                      folder: <span style={{ font: '400 10.5px var(--mono)' }}>.claude/skills/</span>
+                    })}
                   </div>
                 ) : null}
                 {skills.map((sk) => {
@@ -1451,13 +1553,13 @@ export default function Settings({
                           <input
                             value={draft.name}
                             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                            placeholder="Skill name"
+                            placeholder={t('Skill name')}
                             style={{ ...field, width: '100%', font: '600 11.5px var(--sans)' }}
                           />
                           <textarea
                             value={draft.description}
                             onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                            placeholder="What it does, and when it fires"
+                            placeholder={t('What it does, and when it fires')}
                             style={{
                               ...field,
                               width: '100%',
@@ -1484,18 +1586,18 @@ export default function Settings({
                                 padding: '5px 11px'
                               }}
                             >
-                              Save
+                              {t('Save')}
                             </div>
                             <div
                               className="hoverable"
                               onClick={() => setEditing(null)}
                               style={{ ...button, font: '500 10.5px var(--sans)', padding: '5px 11px' }}
                             >
-                              Cancel
+                              {t('Cancel')}
                             </div>
                             <div style={{ flex: 1 }} />
                             <div style={{ font: '400 9.5px var(--mono)', color: 'var(--mute)' }}>
-                              writes {sk.id}/SKILL.md
+                              {t('writes {file}', { file: `${sk.id}/SKILL.md` })}
                             </div>
                           </div>
                         </>
@@ -1510,7 +1612,7 @@ export default function Settings({
                                     : [...state.skillsOff, sk.id]
                                 })
                               }
-                              title={isOff ? 'Turn this skill on' : 'Turn this skill off'}
+                              title={isOff ? t('Turn this skill on') : t('Turn this skill off')}
                               style={{ cursor: 'pointer', flex: 'none' }}
                             >
                               <Toggle on={!isOff} />
@@ -1537,7 +1639,7 @@ export default function Settings({
                                   flex: 'none'
                                 }}
                               >
-                                {lane ? laneLabel(lane) : 'ALL'}
+                                {lane ? laneLabel(lane) : t('ALL')}
                               </div>
                             ) : null}
                             <div style={{ flex: 1, minWidth: 4 }} />
@@ -1549,7 +1651,7 @@ export default function Settings({
                               }}
                               style={{ ...button, font: '500 10px var(--sans)', padding: '4px 9px' }}
                             >
-                              Edit
+                              {t('Edit')}
                             </div>
                             <div
                               onClick={() => setConfirmDelete(sk.id)}
@@ -1561,7 +1663,7 @@ export default function Settings({
                                 borderColor: 'color-mix(in srgb, var(--ink) 40%, transparent)'
                               }}
                             >
-                              Delete
+                              {t('Delete')}
                             </div>
                           </div>
                           <div
@@ -1577,7 +1679,7 @@ export default function Settings({
                               overflow: 'hidden'
                             }}
                           >
-                            {sk.description || 'No description in its frontmatter.'}
+                            {sk.description || t('No description in its frontmatter.')}
                           </div>
                           {confirmDelete === sk.id ? (
                             <div
@@ -1594,8 +1696,10 @@ export default function Settings({
                               <div
                                 style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink)' }}
                               >
-                                Move <b>{sk.id}</b> to the vault’s trash? Nothing is erased — it
-                                goes to <span style={{ font: '400 10px var(--mono)' }}>.trash/skills/</span>.
+                                {tx('Move {skill} to the vault’s trash? Nothing is erased — it goes to {folder}.', {
+                                  skill: <b>{sk.id}</b>,
+                                  folder: <span style={{ font: '400 10px var(--mono)' }}>.trash/skills/</span>
+                                })}
                               </div>
                               <div style={{ flex: 1 }} />
                               <div
@@ -1612,14 +1716,14 @@ export default function Settings({
                                   borderColor: 'var(--ink)'
                                 }}
                               >
-                                Move to trash
+                                {t('Move to trash')}
                               </div>
                               <div
                                 className="hoverable"
                                 onClick={() => setConfirmDelete(null)}
                                 style={{ ...button, font: '500 10px var(--sans)', padding: '4px 9px' }}
                               >
-                                Keep
+                                {t('Keep')}
                               </div>
                             </div>
                           ) : null}
@@ -1642,43 +1746,112 @@ export default function Settings({
               />
             ) : null}
 
+            {tab === 'phone' ? (
+              <PhoneSettings
+                link={state.phoneLink ?? { on: false, port: 7861, rule: '', notesInto: '' }}
+                onLink={(phoneLink) => patch({ phoneLink })}
+              />
+            ) : null}
             {tab === 'interface' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <Heading>Theme</Heading>
+                <Heading>{t('Language')}</Heading>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                    {/* SYSTEM first, and the default: the Mac's own language,
+                        when it is one Lanes speaks. Each language is named in
+                        itself, so it can be found by someone who cannot read
+                        the one the window is in. */}
+                    {LANGUAGES.map((l, i, all) => {
+                      const on = (state.language ?? 'system') === l.id
+                      return (
+                        <div
+                          key={l.id}
+                          data-language={l.id}
+                          data-on={on ? '1' : '0'}
+                          onClick={() => patch({ language: l.id as LanguageId })}
+                          title={l.id === 'system' ? t('Follow the Mac’s language — now {lang}', { lang: langName(systemLang) }) : undefined}
+                          style={{
+                            height: 26,
+                            padding: '0 12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
+                            borderRightWidth: i === all.length - 1 ? 1 : 0,
+                            borderRadius: i === 0 ? '6px 0 0 6px' : i === all.length - 1 ? '0 6px 6px 0' : 0,
+                            background: on ? 'var(--ink)' : 'transparent',
+                            color: on ? 'var(--onInk)' : 'var(--ink3)',
+                            cursor: 'pointer',
+                            font: '500 9.5px var(--mono)',
+                            letterSpacing: '.05em'
+                          }}
+                        >
+                          {(l.id === 'system' ? t('System') : l.name).toUpperCase()}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
+                    {t(
+                      'The language of menus, settings and everything else Lanes says. System follows the Mac: German or English, whichever comes first in its languages, and English when it lists neither. Claude answers in the language you write in.'
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
+                <Heading>{t('Read aloud')}</Heading>
+                <ReadAloudSettings
+                  voices={state.speechVoices ?? {}}
+                  rate={speedOf(state.speechRate)}
+                  onVoice={(l, uri) => {
+                    const next = { ...(state.speechVoices ?? {}) }
+                    if (uri) next[l] = uri
+                    else delete next[l]
+                    patch({ speechVoices: next })
+                  }}
+                  onRate={(rate) => patch({ speechRate: rate })}
+                  engine={state.speechEngine === 'elevenlabs' ? 'elevenlabs' : 'mac'}
+                  eleven={{ voices: state.elevenVoices ?? {}, model: state.elevenModel ?? 'eleven_multilingual_v2' }}
+                  onEngine={(engine) => patch({ speechEngine: engine })}
+                  onElevenVoices={(next) => patch({ elevenVoices: next })}
+                  onElevenModel={(model) => patch({ elevenModel: model })}
+                />
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
+                <Heading>{t('Theme')}</Heading>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                   {/* Three segments, because the preference has three states.
                       AUTO is the default, so a two-segment control would show
                       nothing selected on a fresh install and silently strand
                       anyone who touched it — auto would be unreachable here. */}
-                  {(['light', 'dark', 'auto'] as ThemeId[]).map((t, i, all) => (
+                  {(['light', 'dark', 'auto'] as ThemeId[]).map((th, i, all) => (
                     <div
-                      key={t}
-                      onClick={() => patch({ theme: t })}
+                      key={th}
+                      onClick={() => patch({ theme: th })}
                       title={
-                        t === 'auto' ? 'Follow the system, and keep following it' : undefined
+                        th === 'auto' ? t('Follow the system, and keep following it') : undefined
                       }
                       style={{
                         height: 26,
                         padding: '0 12px',
                         display: 'flex',
                         alignItems: 'center',
-                        border: `1px solid ${state.theme === t ? 'var(--ink)' : 'var(--edge)'}`,
+                        border: `1px solid ${state.theme === th ? 'var(--ink)' : 'var(--edge)'}`,
                         borderRightWidth: i === all.length - 1 ? 1 : 0,
                         borderRadius:
                           i === 0 ? '6px 0 0 6px' : i === all.length - 1 ? '0 6px 6px 0' : 0,
-                        background: state.theme === t ? 'var(--ink)' : 'transparent',
-                        color: state.theme === t ? 'var(--onInk)' : 'var(--ink3)',
+                        background: state.theme === th ? 'var(--ink)' : 'transparent',
+                        color: state.theme === th ? 'var(--onInk)' : 'var(--ink3)',
                         cursor: 'pointer',
                         font: '500 9.5px var(--mono)',
                         letterSpacing: '.05em'
                       }}
                     >
-                      {t.toUpperCase()}
+                      {THEME_NAMES[th] ? t(THEME_NAMES[th]) : th.toUpperCase()}
                     </div>
                   ))}
                 </div>
 
-                <Heading>Text size</Heading>
+                <Heading>{t('Text size')}</Heading>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
@@ -1708,7 +1881,7 @@ export default function Settings({
                               letterSpacing: '.05em'
                             }}
                           >
-                            {TEXT_LABELS[i].toUpperCase()}
+                            {t(TEXT_LABELS[i]).toUpperCase()}
                           </div>
                         )
                       })}
@@ -1729,11 +1902,56 @@ export default function Settings({
                       color: 'var(--ink3)'
                     }}
                   >
-                    Sample message text — this is what a reply looks like.
+                    {t('Sample message text — this is what a reply looks like.')}
                   </div>
                   <div style={{ font: '400 10px/1.5 var(--sans)', color: 'var(--mute)' }}>
-                    Message and note text only. Labels, chips and meta stay where they
-                    are, so making the reading text bigger does not reflow the controls.
+                    {t(
+                      'Message and note text only. Labels, chips and meta stay where they are, so making the reading text bigger does not reflow the controls.'
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
+                {/* The page the top bar's house (⌥4) brings back. Made home from
+                    an artifact tab's menu; cleared here, where it is also said
+                    when the page is no longer in the vault. */}
+                <div data-home-row="1" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                  <Heading>{t('Home')}</Heading>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div
+                      data-home-path="1"
+                      data-home-gone={home && home.title === null ? '1' : undefined}
+                      title={state.homeArtifact ?? undefined}
+                      style={{
+                        ...field,
+                        flex: 1,
+                        minWidth: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        background: 'var(--card)',
+                        color: state.homeArtifact ? 'var(--ink)' : 'var(--mute)',
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        userSelect: 'text'
+                      }}
+                    >
+                      {state.homeArtifact
+                        ? home?.path === state.homeArtifact && home.title === null
+                          ? t('{path} — not in the vault', { path: state.homeArtifact })
+                          : state.homeArtifact
+                        : t('none')}
+                    </div>
+                    {state.homeArtifact ? (
+                      <div data-home-clear="1" className="hoverable" onClick={() => patch({ homeArtifact: null })} style={button}>
+                        {t('Clear')}
+                      </div>
+                    ) : null}
+                  </div>
+                  <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
+                    {t(
+                      'The artifact the house in the top bar brings back, ⌥4: opened on the right, or, in front already, taken back to its overview. Make one home from its tab’s menu.'
+                    )}
                   </div>
                 </div>
 
@@ -1778,11 +1996,11 @@ function Choice<T extends string>({
   /** A choice that has to be made — no DEFAULT to leave it at. */
   noDefault?: boolean
 }): React.JSX.Element {
-  const all: [T | null, string][] = noDefault ? items : [[null, 'DEFAULT'], ...items]
+  const all: [T | null, string][] = noDefault ? items : [[null, t('DEFAULT')], ...items]
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
       <div style={{ width: 52, flex: 'none', font: '400 10.5px var(--sans)', color: 'var(--mute)' }}>
-        {name}
+        {t(name)}
       </div>
       <div data-prompt-choice={name.toLowerCase()} style={{ display: 'flex', flexWrap: 'wrap', rowGap: 4 }}>
         {all.map(([id, label], i) => {
@@ -1792,7 +2010,7 @@ function Choice<T extends string>({
               key={id ?? 'default'}
               data-choice={id ?? 'default'}
               data-choice-on={on ? '1' : '0'}
-              title={id === null && defaultIs ? `The app's own, when it runs — now ${defaultIs}` : undefined}
+              title={id === null && defaultIs ? t("The app's own, when it runs — now {now}", { now: defaultIs }) : undefined}
               onClick={() => set(id)}
               style={{
                 height: 21,
@@ -1828,10 +2046,10 @@ function slotLabel(ms: number, now: number): string {
     x.setDate(x.getDate() + n)
     return x.toDateString()
   }
-  if (d.toDateString() === off(0)) return `today ${hm}`
-  if (d.toDateString() === off(1)) return `tomorrow ${hm}`
-  if (d.toDateString() === off(-1)) return `yesterday ${hm}`
-  return `${d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${hm}`
+  if (d.toDateString() === off(0)) return t('today {time}', { time: hm })
+  if (d.toDateString() === off(1)) return t('tomorrow {time}', { time: hm })
+  if (d.toDateString() === off(-1)) return t('yesterday {time}', { time: hm })
+  return `${d.toLocaleDateString(locale(), { weekday: 'short', day: 'numeric', month: 'short' })} ${hm}`
 }
 
 /** `48s`, `2m 14s`, `1h 3m`. */
@@ -1847,27 +2065,27 @@ function took(ms: number): string {
 function ranWords(r: PromptRun): string {
   switch (r.outcome) {
     case 'running':
-      return 'running now'
+      return t('running now')
     case 'done':
-      return r.finishedAt ? `done in ${took(r.finishedAt - r.at)}` : 'done'
+      return r.finishedAt ? t('done in {time}', { time: took(r.finishedAt - r.at) }) : t('done')
     case 'asked':
-      return `stopped — ${r.note ?? 'it wants a yes'}`
+      return t('stopped — {why}', { why: r.note ?? t('it wants a yes') })
     case 'limit':
-      return `hit the usage limit${r.note ? ` — ${r.note}` : ''}`
+      return r.note ? t('hit the usage limit — {why}', { why: r.note }) : t('hit the usage limit')
     default:
-      return `failed${r.note ? ` — ${r.note}` : ''}`
+      return r.note ? t('failed — {why}', { why: r.note }) : t('failed')
   }
 }
 
-const WEEK: [number, string][] = [
-  [1, 'M'],
-  [2, 'T'],
-  [3, 'W'],
-  [4, 'T'],
-  [5, 'F'],
-  [6, 'S'],
-  [0, 'S']
-]
+/**
+ * The week, Monday first, each day by its letter in the language the window
+ * speaks: M T W T F S S, or M D M D F S S. 4 January 2026 was a Sunday.
+ */
+const WEEK = (): [number, string][] =>
+  [1, 2, 3, 4, 5, 6, 0].map((day) => [
+    day,
+    new Date(2026, 0, 4 + day).toLocaleDateString(lang() === 'de' ? 'de-DE' : 'en-GB', { weekday: 'narrow' })
+  ])
 
 type PromptDraft = Omit<SavedPrompt, 'id'>
 
@@ -1910,7 +2128,7 @@ function PromptsSection({
   // the prompt — the way a thread's moved lane is.
   const laneName = (id: LaneId | undefined): string => {
     const lane = lanes.find((l) => l.id === id)
-    return lane ? laneLabel(lane) : 'NO LANE'
+    return lane ? laneLabel(lane) : t('NO LANE')
   }
   const defaultModel = nameOf(state.defaultModel, state.defaultModel.toUpperCase())
 
@@ -2068,7 +2286,7 @@ function PromptsSection({
           setDraft((d) => ({ ...d, name }))
         }}
         onKeyDown={keepEsc}
-        placeholder="Name — what ⌘K finds it by, after a /"
+        placeholder={t('Name — what ⌘K finds it by, after a /')}
         style={{ ...field, width: '100%', font: '600 11.5px var(--sans)' }}
       />
       <textarea
@@ -2079,7 +2297,7 @@ function PromptsSection({
           setDraft((d) => ({ ...d, text }))
         }}
         onKeyDown={keepEsc}
-        placeholder="What it sends — the words, or a line like /morning"
+        placeholder={t('What it sends — the words, or a line like /morning')}
         style={{
           ...field,
           width: '100%',
@@ -2090,36 +2308,38 @@ function PromptsSection({
         }}
       />
       <Choice
-        name="Model"
+        name={k('Model')}
         items={models.map((m) => [m.id, m.name] as [string, string])}
         now={draft.model ?? null}
         set={(v) => setDraft((d) => ({ ...d, model: v ?? undefined }))}
         defaultIs={defaultModel}
       />
       <Choice
-        name="Effort"
+        name={k('Effort')}
         items={EFFORTS.map((x) => [x.id, x.label] as [EffortId, string])}
         now={draft.effort ?? null}
         set={(v) => setDraft((d) => ({ ...d, effort: v ?? undefined }))}
         defaultIs={state.defaultEffort.toUpperCase()}
       />
       <Choice
-        name="Safety"
+        name={k('Safety')}
         items={SAFETY.filter((x) => !draft.schedule?.on || x.id !== 'guarded').map(
-          (x) => [x.id, x.label.toUpperCase()] as [SafetyId, string]
+          (x) => [x.id, t(x.label).toUpperCase()] as [SafetyId, string]
         )}
         now={draft.safety ?? null}
         set={chooseSafety}
-        defaultIs={state.safety.toUpperCase()}
+        defaultIs={safetyName(state.safety).toUpperCase()}
         noDefault={Boolean(draft.schedule?.on)}
       />
       {askAuto ? (
         <AutonomousAsk
-          scope="Every run of this prompt — a scheduled one too, with nobody there."
+          scope={t('Every run of this prompt — a scheduled one too, with nobody there.')}
           keepLabel={
             draft.safety === 'autonomous'
-              ? 'Not now'
-              : `Keep ${draft.safety ? (SAFETY.find((x) => x.id === draft.safety)?.label ?? draft.safety) : 'Default'}`
+              ? t('Not now')
+              : draft.safety
+                ? t('Keep {mode}', { mode: safetyName(draft.safety) })
+                : t('Keep Default')
           }
           onYes={() => {
             setAskAuto(false)
@@ -2132,17 +2352,18 @@ function PromptsSection({
           data-autonomous-unconfirmed="1"
           style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 470 }}
         >
-          Set to Autonomous before it asked: on a schedule it runs Standard until Autonomous is chosen again and
-          allowed.
+          {t(
+            'Set to Autonomous before it asked: on a schedule it runs Standard until Autonomous is chosen again and allowed.'
+          )}
         </div>
       ) : null}
       {lanes.length ? (
         <Choice
-          name="Lane"
+          name={k('Lane')}
           items={lanes.map((l) => [l.id, laneLabel(l)] as [LaneId, string])}
           now={draft.lane ?? null}
           set={(v) => setDraft((d) => ({ ...d, lane: v ?? undefined }))}
-          defaultIs="none — the lane its words lead to"
+          defaultIs={t('none — the lane its words lead to')}
         />
       ) : null}
       <div
@@ -2155,16 +2376,16 @@ function PromptsSection({
           style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer' }}
         >
           <Toggle on={Boolean(draft.schedule?.on)} />
-          <div style={{ font: '500 11.5px var(--sans)' }}>Run it by itself</div>
+          <div style={{ font: '500 11.5px var(--sans)' }}>{t('Run it by itself')}</div>
         </div>
         {draft.schedule?.on ? (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ width: 52, flex: 'none', font: '400 10.5px var(--sans)', color: 'var(--mute)' }}>
-                Days
+                {t('Days')}
               </div>
               <div style={{ display: 'flex' }}>
-                {WEEK.map(([day, letter], i) => {
+                {WEEK().map(([day, letter], i, week) => {
                   const on = Boolean(draft.schedule?.days.includes(day))
                   return (
                     <div
@@ -2179,8 +2400,8 @@ function PromptsSection({
                         alignItems: 'center',
                         justifyContent: 'center',
                         border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
-                        borderRightWidth: i === WEEK.length - 1 ? 1 : 0,
-                        borderRadius: i === 0 ? '4px 0 0 4px' : i === WEEK.length - 1 ? '0 4px 4px 0' : 0,
+                        borderRightWidth: i === week.length - 1 ? 1 : 0,
+                        borderRadius: i === 0 ? '4px 0 0 4px' : i === week.length - 1 ? '0 4px 4px 0' : 0,
                         background: on ? 'var(--ink)' : 'transparent',
                         color: on ? 'var(--onInk)' : 'var(--ink3)',
                         cursor: 'pointer',
@@ -2195,7 +2416,7 @@ function PromptsSection({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <div style={{ width: 52, flex: 'none', font: '400 10.5px var(--sans)', color: 'var(--mute)' }}>
-                At
+                {t('At')}
               </div>
               <input
                 data-schedule-field="time"
@@ -2210,9 +2431,9 @@ function PromptsSection({
               />
             </div>
             <div style={{ font: '400 10.5px/1.55 var(--sans)', color: 'var(--ink3)', maxWidth: 470 }}>
-              While Lanes is running — closing the window does not stop it, quitting does. A time missed while
-              the Mac slept runs once when it wakes, the same day. Nobody is there to say yes: Standard stops at
-              the first thing outside the vault’s allow-list, and Autonomous runs it all.
+              {t(
+                'While Lanes is running — closing the window does not stop it, quitting does. A time missed while the Mac slept runs once when it wakes, the same day. Nobody is there to say yes: Standard stops at the first thing outside the vault’s allow-list, and Autonomous runs it all.'
+              )}
             </div>
           </>
         ) : null}
@@ -2228,7 +2449,7 @@ function PromptsSection({
           onClick={save}
           style={{ ...small, color: 'var(--onInk)', background: 'var(--ink)', borderColor: 'var(--ink)' }}
         >
-          Save
+          {t('Save')}
         </div>
         <div
           data-prompt-action="cancel"
@@ -2240,7 +2461,7 @@ function PromptsSection({
           }}
           style={small}
         >
-          Cancel
+          {t('Cancel')}
         </div>
       </div>
     </div>
@@ -2249,26 +2470,26 @@ function PromptsSection({
   return (
     <div data-prompts="1" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 9 }}>
-        <Heading>Prompts</Heading>
+        <Heading>{t('Prompts')}</Heading>
         <div style={{ font: '400 10px var(--mono)', color: 'var(--mute)' }}>
-          {prompts.length ? `${prompts.length} kept` : ''}
+          {prompts.length ? t('{n} kept', { n: prompts.length }) : ''}
         </div>
         <div style={{ flex: 1 }} />
         <div data-prompt-action="new" className="hoverable" onClick={() => start(null)} style={small}>
-          + New prompt
+          {t('+ New prompt')}
         </div>
       </div>
       <div style={{ font: '400 10.5px/1.6 var(--sans)', color: 'var(--ink3)', maxWidth: 470 }}>
-        The ones you send again and again. Each is a row in ⌘K — type{' '}
-        <span style={{ font: '400 10px var(--mono)' }}>/</span> and its name — and ↵ runs it in a new
-        thread, named for it and the day; ⇧↵ puts its words in the composer to change first. And one
-        can run by itself, on the days and at the time you give it, while Lanes is running.
+        {tx(
+          'The ones you send again and again. Each is a row in ⌘K — type {slash} and its name — and ↵ runs it in a new thread, named for it and the day; ⇧↵ puts its words in the composer to change first. And one can run by itself, on the days and at the time you give it, while Lanes is running.',
+          { slash: <span style={{ font: '400 10px var(--mono)' }}>/</span> }
+        )}
       </div>
       <ToggleRow
         mark="schedules-switch"
         on={state.flags.schedules}
-        label="Let prompts run by themselves"
-        note="Runs happen while Lanes is open, even with its window closed; quitting stops them."
+        label={k('Let prompts run by themselves')}
+        note={k('Runs happen while Lanes is open, even with its window closed; quitting stops them.')}
         onClick={() => patch({ flags: { ...state.flags, schedules: !state.flags.schedules } })}
       />
 
@@ -2278,10 +2499,10 @@ function PromptsSection({
           style={{ display: 'flex', alignItems: 'center', gap: 9, font: '400 10.5px var(--sans)', color: 'var(--ink3)' }}
         >
           <div>
-            Deleted <b style={{ color: 'var(--ink)' }}>{gone.prompt.name}</b>.
+            {tx('Deleted {name}.', { name: <b style={{ color: 'var(--ink)' }}>{gone.prompt.name}</b> })}
           </div>
           <div data-prompt-action="undo" className="hoverable" onClick={undo} style={small}>
-            Undo
+            {t('Undo')}
           </div>
         </div>
       ) : null}
@@ -2298,8 +2519,9 @@ function PromptsSection({
             color: 'var(--ink3)'
           }}
         >
-          No prompts yet. Keep one here and it is in ⌘K after a{' '}
-          <span style={{ font: '400 10.5px var(--mono)' }}>/</span>.
+          {tx('No prompts yet. Keep one here and it is in ⌘K after a {slash}.', {
+            slash: <span style={{ font: '400 10.5px var(--mono)' }}>/</span>
+          })}
         </div>
       ) : null}
 
@@ -2334,10 +2556,10 @@ function PromptsSection({
               </div>
               <div style={{ flex: 1, minWidth: 4 }} />
               <div data-prompt-action="run" className="hoverable" onClick={() => onRun(p.id)} style={small}>
-                Run now
+                {t('Run now')}
               </div>
               <div data-prompt-action="edit" className="hoverable" onClick={() => start(p)} style={small}>
-                Edit
+                {t('Edit')}
               </div>
               <div
                 data-prompt-action="delete"
@@ -2349,7 +2571,7 @@ function PromptsSection({
                   borderColor: 'color-mix(in srgb, var(--ink) 40%, transparent)'
                 }}
               >
-                Delete
+                {t('Delete')}
               </div>
             </div>
             <div
@@ -2367,9 +2589,15 @@ function PromptsSection({
               {p.text}
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-              <div style={chip}>{p.model ? nameOf(p.model, p.model) : `MODEL · ${defaultModel}`}</div>
-              <div style={chip}>{p.effort ? p.effort.toUpperCase() : `EFFORT · ${state.defaultEffort.toUpperCase()}`}</div>
-              <div style={chip}>{(p.safety ?? state.safety).toUpperCase()}{p.safety ? '' : ' · APP'}</div>
+              <div style={chip}>{p.model ? nameOf(p.model, p.model) : t('MODEL · {model}', { model: defaultModel })}</div>
+              <div style={chip}>
+                {p.effort ? p.effort.toUpperCase() : t('EFFORT · {effort}', { effort: state.defaultEffort.toUpperCase() })}
+              </div>
+              <div style={chip}>
+                {p.safety
+                  ? safetyName(p.safety).toUpperCase()
+                  : t('{mode} · APP', { mode: safetyName(state.safety).toUpperCase() })}
+              </div>
               {lanes.length ? <div style={chip}>{laneName(p.lane)}</div> : null}
             </div>
             {p.schedule ? (
@@ -2379,7 +2607,7 @@ function PromptsSection({
               >
                 <div
                   data-prompt-pause="1"
-                  title={p.schedule.on ? 'Pause it' : 'Let it run again'}
+                  title={p.schedule.on ? t('Pause it') : t('Let it run again')}
                   onClick={() => togglePause(p)}
                   style={{ cursor: 'pointer', flex: 'none' }}
                 >
@@ -2390,22 +2618,26 @@ function PromptsSection({
                 </div>
                 <div data-prompt-next="1" style={{ font: '400 10.5px var(--sans)', color: 'var(--ink3)' }}>
                   {(() => {
-                    if (!p.schedule.on) return 'paused'
-                    if (!state.flags.schedules) return 'held — the switch above is off'
+                    if (!p.schedule.on) return t('paused')
+                    if (!state.flags.schedules) return t('held — the switch above is off')
                     const next = nextSlot(p.schedule, Date.now())
-                    return next ? `next ${slotLabel(next, Date.now())}` : 'nothing ahead'
+                    return next ? t('next {when}', { when: slotLabel(next, Date.now()) }) : t('nothing ahead')
                   })()}
                 </div>
                 {state.runs[p.id] ? (
                   <div data-prompt-last="1" style={{ font: '400 10.5px var(--sans)', color: 'var(--ink3)' }}>
-                    · last {slotLabel(state.runs[p.id].at, Date.now())}, {ranWords(state.runs[p.id])} ·{' '}
+                    {t('· last {when}, {how}', {
+                      when: slotLabel(state.runs[p.id].at, Date.now()),
+                      how: ranWords(state.runs[p.id])
+                    })}{' '}
+                    ·{' '}
                     <span
                       data-prompt-open-run="1"
                       className="hoverable"
                       onClick={() => onOpen(state.runs[p.id].sessionId)}
                       style={{ color: 'var(--ink)', cursor: 'pointer', textDecoration: 'underline' }}
                     >
-                      open
+                      {t('open')}
                     </span>
                   </div>
                 ) : null}
@@ -2425,7 +2657,9 @@ function PromptsSection({
                 }}
               >
                 <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink)' }}>
-                  Delete <b>{p.name}</b>? It is kept nowhere else — Undo brings it back while you are here.
+                  {tx('Delete {name}? It is kept nowhere else — Undo brings it back while you are here.', {
+                    name: <b>{p.name}</b>
+                  })}
                 </div>
                 <div style={{ flex: 1 }} />
                 <div
@@ -2433,10 +2667,10 @@ function PromptsSection({
                   onClick={() => remove(p)}
                   style={{ ...small, color: 'var(--onInk)', background: 'var(--ink)', borderColor: 'var(--ink)' }}
                 >
-                  Delete
+                  {t('Delete')}
                 </div>
                 <div data-prompt-action="keep" className="hoverable" onClick={() => setConfirm(null)} style={small}>
-                  Keep
+                  {t('Keep')}
                 </div>
               </div>
             ) : null}

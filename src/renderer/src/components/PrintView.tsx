@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import Doc from './Doc'
 import type { Note } from '@shared/types'
+import { t } from '@shared/i18n'
 
 /**
  * THE NOTE, ON PAPER — the whole of what a hidden window shows while a PDF is
@@ -40,7 +41,7 @@ export default function PrintView({ path }: { path: string }): React.JSX.Element
     // nothing.
     document.documentElement.setAttribute('data-print-page', '1')
     void window.lanes.note(path).then(
-      (n) => (n ? setNote(n) : setFailed(`Could not read ${path}`)),
+      (n) => (n ? setNote(n) : setFailed(t('Could not read {path}', { path }))),
       (e) => setFailed(String(e))
     )
   }, [path])
@@ -113,7 +114,7 @@ export default function PrintView({ path }: { path: string }): React.JSX.Element
             paddingBottom: 9
           }}
         >
-          {note.path.includes('/') ? note.path.slice(0, note.path.lastIndexOf('/')) : 'VAULT'}
+          {note.path.includes('/') ? note.path.slice(0, note.path.lastIndexOf('/')) : t('VAULT')}
         </div>
         <div
           style={{

@@ -25,10 +25,23 @@ files:
 extraResources:
   - from: fixtures/sample-vault
     to: sample-vault
+  # Lanes UI, the pages' design system: copied into a folder's ui/ by setup
+  # when asked (src/main/setup.ts reads process.resourcesPath/lanes-ui).
+  - from: fixtures/lanes-ui
+    to: lanes-ui
   # What installs an update (src/main/update.ts): run from a copy outside the
   # bundle, since the bundle is what it replaces.
   - from: build/swap.sh
     to: swap.sh
+  # The phone link (src/main/link.ts): a program Lanes starts with its own
+  # Node when Settings → iPhone is on, so it is a plain file, outside the asar.
+  - from: link
+    to: link
+  # The rules a thread reads before it writes a phone version of a page:
+  # copied into the folder's .lanes/ at every launch (src/main/guides.ts), so
+  # each update brings the current ones to every thread.
+  - from: docs/mobile-pages.md
+    to: guides/mobile-pages.md
 
 # Use the Electron already in node_modules rather than fetching the same version
 # from GitHub. It makes the build offline-capable and removes the one step that

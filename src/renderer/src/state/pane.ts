@@ -1,23 +1,31 @@
-import type { Attachment, ContextUsage, Message, PermissionRequest, Seam } from '@shared/types'
+import type { Attachment, ContextUsage, Message, PermissionRequest, Quote, Seam } from '@shared/types'
+import { t } from '@shared/i18n'
 
 /**
- * A pane is a tab strip. Each tab holds either a chat or a note, and owns
- * everything that used to live on the pane itself — including its own history,
- * so switching tabs cannot disturb another tab's trail.
+ * A pane is a tab strip. Each tab holds a chat, a note, an artifact or the
+ * graph, and owns everything that used to live on the pane itself — including
+ * its own history, so switching tabs cannot disturb another tab's trail.
  *
  * PANES ARE ROLE-ASSIGNED. The left pane holds chats, the right pane holds
- * notes, always. Nothing has to be aimed, and the two kinds can never swap
+ * what they are about — notes, artifacts (the `.html` pages Claude writes),
+ * and the graph of the vault's notes — always. Nothing has to be aimed, and the kinds can never swap
  * places under you: "open" is unambiguous because the target follows the KIND
  * of the thing you opened, never the focus. `paneFor` is the whole rule, and
  * every open goes through it.
  */
 
-export type TabKind = 'chat' | 'note'
+export type TabKind = 'chat' | 'note' | 'artifact' | 'graph'
+
+/**
+ * The graph's tab id. There is one graph — the vault's — so it is one tab:
+ * opened again, it is gone to, never opened twice.
+ */
+export const GRAPH_ID = 'vault'
 
 export type PaneIndex = 0 | 1
 
 /** The one place the role assignment is written down. */
-export const paneFor = (kind: TabKind): PaneIndex => (kind === 'note' ? 1 : 0)
+export const paneFor = (kind: TabKind): PaneIndex => (kind === 'chat' ? 0 : 1)
 
 /** What a pane holds when it holds nothing — used for its empty state. */
 export const roleOf = (pane: PaneIndex): TabKind => (pane === 1 ? 'note' : 'chat')
@@ -44,7 +52,7 @@ export interface TabState {
    */
   key: string
   kind: TabKind
-  /** A session id for a chat, a vault-relative path for a note. */
+  /** A session id for a chat, a vault-relative path for a note or an artifact, `GRAPH_ID` for the graph. */
   id: string
   /** No transcript behind `id` yet — the first send creates the session. */
   fresh: boolean
@@ -66,8 +74,8 @@ export interface TabState {
   context: ContextUsage | null
   pending: { verb: string; started: number } | null
   composer: string
-  /** Excerpt waiting above the composer, shown as the QUOTING chip. */
-  quote: { label: string; text: string } | null
+  /** Excerpt waiting above the composer, shown as the QUOTING chip — or a comment on an artifact. */
+  quote: Quote | null
   /** Images waiting to go with the next message, shown as the tray. */
   images: Attachment[]
   error: string | null
@@ -131,7 +139,7 @@ export function emptyTab(): TabState {
      */
     id: crypto.randomUUID(),
     fresh: true,
-    title: 'New thread',
+    title: t('New thread'),
     provisional: true,
     started: Date.now(),
     messages: [],
@@ -161,7 +169,7 @@ export function emptyTab(): TabState {
  * you opened is the tab you end up reading.
  */
 export function blankNoteTab(): TabState {
-  return { ...emptyTab(), kind: 'note', id: '', title: 'New note', hydrated: true }
+  return { ...emptyTab(), kind: 'note', id: '', title: t('New note'), hydrated: true }
 }
 
 /** True for that tab: a note tab whose note has not been chosen yet. */

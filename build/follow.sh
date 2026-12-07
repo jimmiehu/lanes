@@ -5,6 +5,7 @@
 #   bash build/follow.sh off           stop following, and remove all that following made
 #   bash build/follow.sh status        what is followed, and what happened last
 #   bash build/follow.sh install       install the ready build now: Lanes quits (as ⌘Q has it) and reopens
+#   bash build/follow.sh check         fetch the branch's upstream (origin/main, say), and build it if it is newer
 #   bash build/follow.sh               one pass now, in the foreground, even of a commit that failed
 #
 # Each time the branch moves — a commit on it from any worktree, a merge into
@@ -34,6 +35,17 @@
 # changes. The signing identity is the checkout's, read once by `on`
 # (build/.sign-identity is per Mac and not committed), so the update is signed
 # as the app it replaces — which build/swap.sh insists on.
+#
+# CHECK FOR UPDATES is `check`, which Settings runs when you press it
+# (src/main/update.ts). The branch's upstream — origin/main, for a clone of
+# GitHub — is fetched into the clone, never into your checkout, and when it
+# leads on from the branch it is built and made ready as a pass would. From
+# then on a pass builds whichever of the two is newer, as long as one leads on
+# from the other; once they have parted, the branch's own. A pull that catches
+# the branch up builds nothing new, and a commit of your own on top is yours.
+# `check` says what it found in one line, for the app to show, and fails only
+# when it could not find out. It is the one thing here that reaches past this
+# Mac, and only when asked.
 #
 # WHAT IS READY is said in $LANES_FOLLOW_HOME/ready.json: the commit, the
 # branch, the bundle, and the branch's latest commits, newest first, from which
@@ -188,8 +200,23 @@ fetch() {
     rm -rf "$SRC"
     git clone --quiet --no-hardlinks --no-checkout "$REPO" "$SRC" >>"$LOG" 2>&1 || return 1
   fi
-  git -C "$SRC" fetch --quiet --force "$REPO" "+refs/heads/$BRANCH:refs/remotes/follow/$BRANCH" >>"$LOG" 2>&1 &&
-    git -C "$SRC" checkout --quiet --force --detach "refs/remotes/follow/$BRANCH" >>"$LOG" 2>&1
+  git -C "$SRC" fetch --quiet --force "$REPO" "+refs/heads/$BRANCH:refs/remotes/follow/$BRANCH" >>"$LOG" 2>&1 || return 1
+  # What `check` fetched from the branch's upstream, while it leads on from the
+  # branch: the newer of the two. Parted, the branch's own.
+  local pick="refs/remotes/follow/$BRANCH" up="refs/remotes/upstream/$BRANCH"
+  if git -C "$SRC" rev-parse -q --verify "$up" >/dev/null && git -C "$SRC" merge-base --is-ancestor "$pick" "$up" 2>/dev/null; then
+    pick="$up"
+  fi
+  git -C "$SRC" checkout --quiet --force --detach "$pick" >>"$LOG" 2>&1
+}
+
+# What `check` fetched, forgotten: another branch, or another repository, is followed now.
+forget_upstream() {
+  local r
+  [ -d "$SRC/.git" ] || return 0
+  git -C "$SRC" for-each-ref --format='%(refname)' refs/remotes/upstream 2>/dev/null | while IFS= read -r r; do
+    git -C "$SRC" update-ref -d "$r"
+  done
 }
 
 # `npm ci` in the clone, when its lock file is not the one last installed.
@@ -390,6 +417,53 @@ installed() {
   return 0
 }
 
+# Settings' Check for updates (see the top): the branch's upstream, read into
+# the clone, and built if it leads on from the branch.
+check() {
+  forget_git
+  config || fail "Not following a branch, so there is nothing to update. In your clone of Lanes, \`npm run follow -- on main\` turns it on."
+  tools
+  local remote merge url name out mine up n
+  remote="$(git -C "$REPO" config --get "branch.$BRANCH.remote" 2>/dev/null || true)"
+  merge="$(git -C "$REPO" config --get "branch.$BRANCH.merge" 2>/dev/null || true)"
+  if [ -z "$remote" ] || [ -z "$merge" ] || [ "$remote" = . ]; then
+    say "$BRANCH has no upstream to fetch from, so its updates are the commits made to it in $REPO."
+    return 0
+  fi
+  name="$remote/${merge#refs/heads/}"
+  url="$(git -C "$REPO" remote get-url "$remote" 2>/dev/null)" || fail "Could not reach $name: it has no address."
+  mkdir -p "$HOME_DIR" "$(dirname "$LOG")"
+  if [ ! -d "$SRC/.git" ]; then
+    rm -rf "$SRC"
+    git clone --quiet --no-hardlinks --no-checkout "$REPO" "$SRC" >>"$LOG" 2>&1 || fail "Could not read $BRANCH from $REPO — see $LOG"
+  fi
+  git -C "$SRC" fetch --quiet --force "$REPO" "+refs/heads/$BRANCH:refs/remotes/follow/$BRANCH" >>"$LOG" 2>&1 ||
+    fail "Could not read $BRANCH from $REPO — see $LOG"
+  # Never asks for a password: a check is not the place to sign in.
+  if ! out="$(GIT_TERMINAL_PROMPT=0 git -C "$SRC" fetch --quiet --force "$url" "+$merge:refs/remotes/upstream/$BRANCH" 2>&1)"; then
+    log "check: could not fetch $name from $url: $out"
+    fail "Could not reach $name ($url): $(printf '%s' "$out" | grep -v '^$' | tail -1)"
+  fi
+  mine="$(git -C "$SRC" rev-parse "refs/remotes/follow/$BRANCH")"
+  up="$(git -C "$SRC" rev-parse "refs/remotes/upstream/$BRANCH")"
+  log "check: $name is at $(git -C "$SRC" rev-parse --short "$up"), $BRANCH at $(git -C "$SRC" rev-parse --short "$mine")"
+  if git -C "$SRC" merge-base --is-ancestor "$up" "$mine"; then
+    say "Up to date: $name has nothing that $BRANCH does not."
+    return 0
+  fi
+  if ! git -C "$SRC" merge-base --is-ancestor "$mine" "$up"; then
+    say "$BRANCH and $name have parted, so nothing was built: bring them together in $REPO (git pull) and $BRANCH is built as it moves."
+    return 0
+  fi
+  n="$(git -C "$SRC" rev-list --count "$mine..$up")"
+  if [ "$up" = "$(ready_field commit)" ] && [ -d "$(ready_field app)" ]; then
+    say "$n new commit$([ "$n" = 1 ] || printf s) on $name, built already: Lanes says Update ready."
+    return 0
+  fi
+  start
+  say "Found $n new commit$([ "$n" = 1 ] || printf s) on $name, and building them now. Lanes says Update ready when the build is done."
+}
+
 on() {
   local here repo branch hook hooks_path sign npm_at
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -413,6 +487,7 @@ on() {
   # running — and `off` only knows the repository followed.
   if config && [ "$REPO" != "$repo" ]; then unhook "$REPO"; fi
   printf 'REPO=%q\nBRANCH=%q\nSIGN=%q\nNODE_DIR=%q\n' "$repo" "$branch" "$sign" "${npm_at:+$(dirname "$npm_at")}" >"$CONFIG"
+  forget_upstream
   rm -f "$HOME_DIR/failed"
   cp "$here/build/follow.sh" "$SELF.new" && chmod +x "$SELF.new" && mv -f "$SELF.new" "$SELF" || fail "follow: could not copy this script to $SELF."
   {
@@ -492,6 +567,7 @@ case "${1:-now}" in
   off) off ;;
   status) status ;;
   install) install ;;
+  check) check ;;
   installed) installed "${2:-}" "${3:-}" ;;
   hook) hook ;;
   pass) pass ;;
@@ -500,5 +576,5 @@ case "${1:-now}" in
     rm -f "$HOME_DIR/failed"
     pass
     ;;
-  *) fail "usage: bash build/follow.sh [on [branch] | off | status | install]" ;;
+  *) fail "usage: bash build/follow.sh [on [branch] | off | status | install | check]" ;;
 esac

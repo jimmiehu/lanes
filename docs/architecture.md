@@ -13,7 +13,8 @@ checked, and the switches that exist for development. Back to the
 |---|---|
 | `src/main/` | Everything with side effects — CLI child processes, session discovery, notes on disk, state |
 | `src/main/index.ts` | The app: the window, the IPC handlers, the sweep, and the rules every web contents is held to |
-| `src/main/vaultChooser.ts` | The folder Lanes works in: asked for at first launch (a folder, a copy of the sample, or Quit), and by Settings' *Change…*, which relaunches |
+| `src/main/vaultChooser.ts` | The folder Lanes works in: handed to setup at a first launch, asked for again when it has gone (a folder, a copy of the sample, or Quit), and by Settings' *Change…*, which relaunches |
+| `src/main/setup.ts` | The setup window — a first launch, or *Set Up This Folder…* again: what the folder holds, the plan its last screen shows, and that plan written, never over a file. Channels `lanes:setup:*`, answered only while its window is open |
 | `src/main/cli.ts` | The transport: one long-lived `claude` process per open session |
 | `src/main/which.ts` | Finding the `claude` binary from inside a double-clicked app, and `claude auth status` |
 | `src/main/config.ts` | The vault, where its sessions are, and the built-in models |
@@ -23,7 +24,9 @@ checked, and the switches that exist for development. Back to the
 | `src/main/threadIndex.ts` | The touched-notes index — the cache, the weighting, and the same edge read backwards as a note's chats |
 | `src/main/threadText.ts` | The text of every thread, for ⌘K |
 | `src/main/lanes.ts` | A thread's lane, voted from the notes it touched |
-| `src/main/notes.ts` | Vault note IO — the note index, wikilinks, the write queue, read-only folders, and `vaultPath` / `notePath`, the guards every note path passes |
+| `src/main/notes.ts` | Vault note IO — the note index, wikilinks, the write queue, read-only folders, and `vaultPath` / `notePath`, the guards every note path passes, with `artifactPath` / `assetPath` beside them; the walk that finds the notes keeps the vault's artifacts too |
+| `src/main/artifacts.ts` | Artifacts: the `lanes-artifact:` scheme an artifact's page and the files it loads are served under, what each page loaded, for its reload, its source opened as text, its comments, kept in `.lanes/comments/`, a page's acts, written down in `.lanes/actions/`, and what a page keeps, in `.lanes/artifact-state/` |
+| `src/main/ipc.ts` | Where every IPC channel is opened, answering a window's own page only |
 | `src/main/skills.ts` | The vault's own `.claude/skills/` — read, edited, and moved to the vault's `.trash/skills/` as real files |
 | `src/main/state.ts` | `lanes-state.json` in Application Support — the folder, tabs, stars, titles, lanes, prompts and their runs |
 | `src/main/scheduler.ts` | Prompts that run by themselves |
@@ -48,10 +51,31 @@ checked, and the switches that exist for development. Back to the
 | `src/renderer/src/lib/layout.ts` | How a pane spends its width: the reading measure |
 | `src/shared/` | Types and the markdown → block parser, used by both sides |
 | `src/shared/mdLive.ts` | READ's grammar with positions, so the editor draws what READ draws — shared, since main finds a note's comments by it too |
+| `src/shared/setup.ts` | What setup would write, decided from the answers and what the folder has: the plan its last screen lists and main writes, `CLAUDE.md`'s marked section, the starter folders in each language — pure, for main, the window and `checks/setup-plan.mjs` |
+| `src/shared/setupSkills.ts` `src/shared/setupTexts.ts` | The six starting skills (English, naming the folders made) and the notes setup writes (`Start here.md`, `about-me.md`, in the language picked) |
+| `src/renderer/src/components/Setup.tsx` | The setup window's screens; it holds every answer until the last one |
 | `src/shared/lanes.ts` | Which lane a path is in — the one rule, for main, the window and the skills list, and the one read-only folders are matched by |
+| `src/shared/speech.ts` | Read aloud: a note or a thread as the segments a voice says — the words the page shows, each with the place it is drawn — which language each is in, and which of the Mac's voices reads it — pure, for the window and `checks/read-aloud.mjs` |
+| `src/renderer/src/lib/reader.ts` `src/renderer/src/lib/readerMarks.ts` `src/renderer/src/components/ReadAloud.tsx` | Read aloud in the window: the one reading, through the window's speech synthesis (pause keeps the place) or ElevenLabs' audio played from main's bytes, the paragraph washed and followed, and the status bar as its player, with Settings' voices and speed |
+| `src/shared/eleven.ts` | Read aloud in an ElevenLabs voice, the pure half: what a line asks for (the words, the voice, the model, the neighbours), curl's config for it (the key a header, only `https` to `api.elevenlabs.io`), the voice list read, and an answer's status said in one word — for `src/main/voice.ts` and `checks/eleven.mjs` |
+| `src/main/voice.ts` | And main's half: the key kept with `safeStorage`, each request handed to `/usr/bin/curl` with its config on stdin, only while main's own state says ElevenLabs, and the audio cached in `Voice Cache` by words, voice and model |
+| `src/shared/link.ts` | The iPhone link, the pure half: whether an address is this Mac's tailnet one, the pairing link the QR code carries, what the phone may send (a turn, a new thread, a yes or no, a line to read, a voice note) read before anything is done, a thread and its messages as the phone is sent them, and the on-the-go words a turn from the phone is started with — for `src/main/link.ts`, `link/lanes-link.mjs` and `checks/link.mjs` |
+| `src/main/link.ts` | And main's half: the key kept with `safeStorage`, `link/lanes-link.mjs` started with Electron's Node while Settings → iPhone is on, each request it passes on answered with the window's own functions (threads, a send, a Guarded yes, notes, a line read aloud, a voice note), and every thread's events passed to the phones listening |
+| `link/lanes-link.mjs` | The program that listens: plain Node, on this Mac's Tailscale address alone, the phone's key asked of every request before it is read, at most 256 KB a request and 30 refusals a minute, events as server-sent events; it does nothing itself but pass each request to main over stdio |
+| `src/shared/qr.ts` | A QR code, drawn by Lanes itself (byte mode, level M, versions 1–10), for the pairing link in Settings → iPhone — `checks/qr.mjs` |
+| `src/renderer/src/components/PhoneSettings.tsx` | Settings → iPhone: the switch, where the link listens, the QR code and the pairing link, *Pair another iPhone*, the on-the-go rule and where voice notes go |
+| `src/renderer/src/components/ElevenSettings.tsx` | Settings → Interface → Read aloud with ElevenLabs: the key (only its tail shown), a voice for each language from the account's list, the model |
 | `src/shared/written.ts` | Reading a path as written, and what Open may do with it |
+| `src/shared/artifacts.ts` | An artifact's policy and headers, the network fence's rule, the agent's messages read, a page's intent read and its line in the action log, a page's state read and its file — pure, for main, the window and the checks |
+| `src/shared/graph.ts` | The graph: what is a line, the ground (lanes, folders, clusters), the layout, the shelf of loose notes, the find, the fit, where names go — pure and seeded, for main, the window and `checks/graph.mjs` |
+| `src/shared/graphShape.ts` | The vault's shape, from its links alone: the mainland and its islands, the loose notes, the notes each note holds, the keystones (the notes most shortest ways run through), the shortest way between two notes, shared neighbours, the links between grounds, and the clusters — pure and seeded |
+| `src/renderer/src/components/ArtifactPane.tsx` | An artifact on the right: its sandboxed frame, the agent's messages, the poll that reloads it |
+| `src/renderer/src/artifact/agent.ts` | The agent: the script main puts first in every artifact's page, bundled into main at build time |
+| `src/renderer/src/components/GraphPane.tsx` | The graph on the right: the canvas, the pointer and its hover intent, the note picked, the way, the filters, the view, and where every note stood, kept for the session |
+| `src/renderer/src/lib/graphDraw.ts` | How the graph is drawn — the ground, the islands, the lines, the dots, the names — in the theme's own tokens, everything eased so nothing pops |
+| `src/renderer/src/components/GraphPanel.tsx` | The panel beside the graph: the vault's facts, keystones, islands and the links between grounds, or the picked note's facts, links, shared neighbours and way; and SHOW, the filters |
 | `build/` | The icon; `pack.sh`, which builds the app; `sign.sh`, the signing step; `refresh.sh`, which installs it; `follow.sh`, which keeps a build of one branch ready; `swap.sh`, which installs one, shipped in the app |
-| `fixtures/` | The sample vault, which ships with the app, and the state the checks start from |
+| `fixtures/` | The sample vault and Lanes UI (`fixtures/lanes-ui`, the pages' design system, with invented examples), both shipped with the app; and the state the checks start from |
 | `checks/` | The checks behind the claims in these docs, `manifest.json`, which says what each one needs, and `run.mjs`, which runs them |
 
 ## Transport
@@ -60,12 +84,18 @@ Each open session is one persistent child process, started in the vault:
 
 ```
 claude -p --input-format stream-json --output-format stream-json --verbose \
-  --resume <id> --model <m> --effort <e> --permission-mode <p>
+  --resume <id> --model <m> --effort <e> --permission-mode <p> \
+  --append-system-prompt <what a page is here>
 ```
 
 — `--session-id <id>` in place of `--resume <id>` while the session has no
 transcript yet — with `--disallowedTools`, one comma-separated argument, added
-for the shell when it is switched off and for each skill switched off. Several
+for the shell when it is switched off and for each skill switched off. The
+appended prompt is `PAGES_PROMPT` (`src/shared/artifacts.ts`), the same words
+for every thread: that Lanes draws an `.html` file of the vault on the right,
+and how to write and link one there rather than publish it to claude.ai
+([Artifacts](artifacts.md#how-claude-makes-one), `checks/session-prompt.mjs`).
+Several
 turns run over one process without a respawn, and `--resume` on a fresh process
 restores the full history. Model, effort and permission mode are process-level
 flags, so changing one respawns the process when it is idle. Reading a thread
@@ -178,7 +208,9 @@ on.
 
 The renderer reaches main only through the bridge in `src/preload/index.ts`,
 and everything it hands across is checked in main before anything is done with
-it. The page is the app's own, but it renders text nobody here wrote —
+it. Every channel is opened in one module, `src/main/ipc.ts`, which first asks
+where a message came from: a window's own page, or nothing — a frame inside
+the window, an artifact's page, is answered with nothing at all. The page is the app's own, but it renders text nobody here wrote —
 Claude's answers, notes from anywhere — so main does not take its word for a
 path, an id or a setting. The guards:
 
@@ -187,11 +219,28 @@ path, an id or a setting. The guards:
   vault itself), any absolute path, `~` and `~/…`, a NUL, and anything whose
   `..` climbs out — tested with `relative`, not `startsWith`, so a sibling
   folder whose name merely begins with the vault's is outside it.
+- **`fromMainFrame`** (`src/main/ipcGuard.ts`) — the message came from the
+  main frame of the window that sent it (`event.senderFrame` is
+  `event.sender.mainFrame`). Asked before every handler, by `ipc.ts`.
+- **`framesOf`** and **`frameServes`** (`src/main/ipcGuard.ts`,
+  `src/shared/artifacts.ts`) — which page an artifact's frame really shows,
+  read off the event (`event.sender.mainFrame.framesInSubtree`, each frame's
+  `url`) and matched to the artifact the window names. A link inside a page
+  can take the frame to another artifact while the tab goes on naming the
+  first, and the window, holding the frame sandboxed, cannot read where it
+  went. What a page hands the window is taken only for the page its tab
+  opened.
 - **`notePath`** — `vaultPath`, and a `.md` file outside hidden and skipped
   folders. Every handler that writes, moves or trashes a note takes only this:
   the vault's `.claude/settings.json` is where a session started there reads
   its hooks from, and a handler that could write it could have a page run
   commands. Reading stays on `vaultPath`.
+- **`artifactPath`** and **`assetPath`** — `vaultPath`, and an `.html` or
+  `.htm` page, or a file of a kind on the asset list (styles, scripts, data,
+  images, fonts, media), outside hidden and skipped folders and still all of
+  that once every symlink is followed. The artifact channels take only the
+  first; the scheme serves only the two, and the frame may navigate only to
+  the first.
 - **Read-only folders** are tested on the normalised path, so `./inbox/x` is
   `inbox/x`, and matched the way a lane's folder is: case aside, at a folder
   boundary, so `inbox-old/` is not in `inbox`.
@@ -200,7 +249,8 @@ path, an id or a setting. The guards:
   where `../x` would be somebody else's file.
 - **`sanitizeStatePatch`** — a state patch with every key of the wrong shape
   dropped (`vault` whatever it holds: main's picker is its one writer): `newNoteFolder` (a string), `lanes` (each an `id`, `name`
-  and `folder`), `readOnlyFolders` (strings), `safety` (one of the three
+  and `folder`), `readOnlyFolders` (strings), `homeArtifact` (a string, or
+  null for none), `safety` (one of the three
   modes), `prompts` (a list of records, refused whole if anything else is in
   it, since saved short it would delete the prompts it left out; a prompt
   whose own `safety` is no mode loses it rather than the prompt). Other keys
@@ -212,7 +262,9 @@ path, an id or a setting. The guards:
 `checks/ipc-paths.mjs` feeds every path handler `''`, `.`, `/`, `../x`,
 `/etc/hosts`, `~/x`, a sibling of the vault and a NUL, a bad skill id, a
 non-UUID thread id and a state patch of the wrong shape, and expects a refusal
-from each.
+from each — the artifact channels an `.html` spelling of each too. It holds
+`fromMainFrame`, and that no module but `ipc.ts` takes `ipcMain`.
+`checks/artifact-paths.mjs` holds `artifactPath` and `assetPath`.
 
 | Channel | What it does | What main checks |
 |---|---|---|
@@ -242,12 +294,30 @@ from each.
 | `lanes:reveal` | Shows a note in the Finder | `vaultPath` |
 | `lanes:notePdf` | A note as a PDF, to where the save panel says | Vault-relative, not empty, not absolute, and inside the vault |
 | `lanes:notesList` | Every note, for the rail | No argument |
+| `lanes:artifactInfo` | An artifact's title — its `<title>`, else its file name — folder, and when it was made and written | `artifactPath` |
+| `lanes:artifactMtime` | The newest mtime of an artifact's page and every file main served for it, for the reload | `artifactPath`; the served files each through `assetPath` |
+| `lanes:artifactsList` | Every artifact in the vault, for ⌘K | No argument |
+| `lanes:artifactShown` | Whether the window's frame shows that artifact's own page, and not another a link inside it led to — asked before a page's draft is taken | `artifactPath`; the frame's address read by main off the event (`framesOf`), never told by the window, and matched by `frameServes` |
+| `lanes:artifactSource` | An artifact's page opened as text in the text editor (`open -t`) | `artifactPath` |
+| `lanes:artifactAct` | One act of a page, written down as a line in `.lanes/actions/<its path>.jsonl` — never done, never sent — or refused with its reason | `artifactPath`; the frame's address read by main (`framesOf`, `frameServes`); `readIntent` (a plain object of at most 4 KiB, one of six actions, an item that spells no path, only the fields its action takes, refused rather than cut); 60 a minute per artifact; an id and time of main's own; the log's path main's to derive; appended never through a link or a second name, in a folder made only inside the vault; at 1 MiB shortened by what its reader settled, else `full` |
+| `lanes:artifactActs` | How a page's acts stand, on the window's tick: nothing new since the stamp it last had (the log's and the status file's size and time), or the newest 500 with what the reader's status file says of each, how many in all and waiting, and whether it reads | `artifactPath`; the frame's address read by main (`framesOf`, `frameServes`), else nothing; both files read never through a link or a second name, in a folder inside the vault, the status file up to 256 KiB and never written; nothing made |
+| `lanes:artifactActsSource` | An artifact's action log, opened as text in the Mac's text editor (`open -t`) | `artifactPath`; the log main derives, when it is there and one plain file inside the vault |
+| `lanes:artifactState` | What a page keeps, from `.lanes/artifact-state/<its path>.json` — or what waits to be written there — else null, or that the file does not read | `artifactPath`; the frame's address read by main (`framesOf`, `frameServes`), else `refused`; the file read never through a link or a second name, in a folder inside the vault, else null; nothing made |
+| `lanes:artifactStateSet` | Keep this for the page, in place of what it kept: written within a second, the newest set winning, nothing for a value equal to what is there, whatever waits written before quit | `artifactPath`; the frame's address read by main (`framesOf`, `frameServes`); `readPageState` (a string of at most 64 KiB, JSON nesting at most 100 deep, a plain object at the top, written again by main); the path main's to derive; written whole, never over a file that does not read, in a folder made only inside the vault |
+| `lanes:artifactStateInfo` | How much a page keeps, for its details: its size, none, or that its file does not read | `artifactPath`; read as `lanes:artifactState` reads it |
+| `lanes:artifactStateReset` | What a page keeps, forgotten — a person's *Reset* in its details, asked first there: what waits dropped and the file taken away | `artifactPath`; never a file that does not read, a link or a second name |
+| `lanes:pageShot` | The part of the window a page you keep is drawn in, taken by main as that page's snapshot for the Pages bar: scaled to 560 wide, kept as a JPEG in `page-shots/` beside the state file, and handed back | `artifactPath`; the frame's address read by main (`framesOf`, `frameServes`); the rectangle scaled by the window's zoom and held to `shotRectOk` (whole pixels, 40 a side, inside the window); the window shown, not minimised and in front, else nothing taken; named by a hash of the vault and the path; the oldest past 40 let go |
+| `lanes:pageShots` | The snapshots kept of these pages, by path, for the Pages bar after a relaunch | `artifactPath` for each, the first 40; only files main named itself |
+| `lanes:artifactComments` | An artifact's comments, from `.lanes/comments/<its path>.json` — or that the file could not be read | `artifactPath`; the sidecar's path is main's to derive, never handed in |
+| `lanes:artifactReattach` | The comments left at a path no artifact has now — moved or deleted outside Lanes — joined to an artifact's, the old file gone | `from`: `vaultPath`, a page's name, outside hidden folders, and no artifact now; `to`: `artifactPath`; never onto a file that does not read |
+| `lanes:artifactComment` | One change to them — add, edit, send, resolve — written whole, through a file renamed over the last, one at a time per artifact | `artifactPath`; `readCommentOp` (the op's shape, an id main minted, a thread's UUID, every string cut to length); never over a file that does not read; nothing made where a link would lead it out of the vault |
 | `lanes:resolveLink` | Which note a `[[link]]` lands on | Looked up in the note index; nothing is opened by it |
 | `lanes:noteLinks` | A note's links, out and back | As `resolveLink` |
-| `lanes:chatsOfNote` | The threads that worked on a note | As `resolveLink` |
+| `lanes:graph` | The vault as a graph: every note, every `[[link]]` between two of them, and each thread's notes in context, by index — read off the note index `noteLinks` reads | No argument |
+| `lanes:chatsOfNote` | The threads that worked on a note — or on any other path of the vault, an artifact's, by itself; `wrote` keeps those that wrote or edited it | As `resolveLink`; looked up in the index, nothing opened; `wrote` is true or it is nothing |
 | `lanes:linked` | The notes a thread worked on | Looked up in the touched-notes index |
 | `lanes:related` | Threads next to a thread | As `linked` |
-| `lanes:searchNotes` `lanes:searchContent` `lanes:searchTasks` `lanes:searchComments` `lanes:searchThreads` | ⌘K's searches | A query, matched in memory |
+| `lanes:searchNotes` `lanes:searchContent` `lanes:searchTasks` `lanes:searchComments` `lanes:searchThreads` | ⌘K's searches — `searchComments` a note's comments and an artifact's, the latter read from `.lanes/comments/` | A query, matched in memory |
 | `lanes:openTasks` | How many open tasks there are | No argument |
 | `lanes:locate` | Where a path written in backticks is on this Mac | Stats the candidates and may ask Spotlight under home — metadata only; records each place it hands out |
 | `lanes:openFound` | Opens a place `locate` found | Only a place it handed out; judged and opened as the file at the end of any link; documents and media open, a script opens as text, anything else is refused |
@@ -263,13 +333,21 @@ from each.
 | `lanes:update` | The update `ready.json` offers this app, or nothing | No argument |
 | `lanes:updateRestart` | Restart into it: now, or once no reply is running and no Guarded question is open | No argument — the bundle is the one main read from `ready.json`, never one the window names |
 | `lanes:updateCancel` | Calls off a restart that is waiting | No argument |
+| `lanes:updateCheck` | Runs follow.sh's `check`: the branch's upstream fetched, and built if newer; comes back with the line it said | No argument |
+| `lanes:openSpokenContent` | Opens System Settings → Accessibility → Read & Speak (Spoken Content before macOS 26), where the Mac's larger voices are downloaded (Settings → Read aloud) | No argument; the address is main's own (`SPOKEN_CONTENT`, `open.ts`), on a Mac only |
+| `lanes:voiceKey` | Keeps an ElevenLabs key encrypted beside the state file, or with `null` forgets it; comes back with whether one is kept and its last four characters, never the key | A string that is a key (letters, digits, `_` and `-`, 16 to 200), and only where `safeStorage` can encrypt |
+| `lanes:voiceKeyState` | Whether a key is kept, its last four characters, and whether this Mac can keep one | No argument |
+| `lanes:voiceList` | The account's voices, through curl, up to five pages | No argument; nothing asked unless main's state says ElevenLabs and a key is kept |
+| `lanes:voiceSay` | One line's audio as MP3 bytes, from the cache or through curl, or the trouble in one word | A plain object: words (at most 20,000), a voice id (letters and digits), a model among the three, else the default; `off` unless main's state says ElevenLabs; the URL, host and config are main's own |
+| `lanes:voiceForget` | Empties `Voice Cache` | No argument |
 
 And from main to the window, pushed rather than asked: `lanes:event` (a turn's
 stream), `lanes:ran` and `lanes:runs` (a scheduled run started or moved on),
-`lanes:threads`, `lanes:notes` and `lanes:swept` (the sweep), `lanes:lanes`
-(the lanes, when a patch changed them), `lanes:update` (what is ready, when it
-changes), `lanes:closeTab` (⌘W, a menu accelerator) and `lanes:openNote` (a
-`file:` link into the vault that reached main, to be opened as a note).
+`lanes:threads`, `lanes:notes`, `lanes:artifacts` and `lanes:swept` (the
+sweep), `lanes:lanes` (the lanes, when a patch changed them), `lanes:update`
+(what is ready, when it changes), `lanes:closeTab` (⌘W, a menu accelerator),
+and `lanes:openNote` and `lanes:openArtifact` (a `file:` link into the vault
+that reached main, to be opened as a note or an artifact).
 
 ## Hardening
 
@@ -283,19 +361,45 @@ hidden one a PDF is printed from — are set once, on `web-contents-created`
   replace the app, bridge and all.
 - **One door out.** A page never opens a window; what a `target=_blank` link
   asked for goes to `openOutside` (`src/main/open.ts`): `https:`, `http:` and
-  `mailto:` to the system, `file:` to a note or the Finder, anything else
-  refused. `checks/open-outside.mjs` holds the rule.
+  `mailto:` to the system, `file:` to a note, an artifact or the Finder,
+  anything else refused. `checks/open-outside.mjs` holds the rule.
+- **A frame may go only to an artifact.** `will-frame-navigate` stops a frame
+  inside a page from going anywhere but another artifact of the vault that
+  `artifactPath` allows; a `http:`, `https:` or `mailto:` target is handed to
+  `openOutside` instead.
 - **No `<webview>`, and no permission** but `clipboard-sanitized-write`, which
-  the copy buttons need.
+  the copy buttons need — granted to a window's own page and to nothing framed
+  in it: a request whose frame is an artifact's page is refused, the clipboard
+  included.
+- **IPC answers a window's own page only** (`fromMainFrame`, above).
 - **A sandboxed renderer** — `sandbox: true`, `contextIsolation: true`, no node
   integration — with a preload built as CommonJS that uses nothing but
   `contextBridge` and `ipcRenderer`.
 - **A strict content security policy** in `index.html`: `default-src 'self'`,
   `script-src 'self'`, styles from the app and inline, images from the app and
-  `data:` only, and `object-src`, `frame-src`, `base-uri` and `form-action` all
-  `'none'`. `connect-src` falls back to `'self'`, which lets the dev server's
+  `data:` only, `object-src`, `base-uri` and `form-action` all `'none'`, and
+  `frame-src` exactly `lanes-artifact:` — the one widening, for an artifact's
+  page. `connect-src` falls back to `'self'`, which lets the dev server's
   socket work and nothing else reach anything; `checks/no-network.mjs` holds
   the line, and scans the source for every way to open a connection.
+- **An artifact's page is held apart.** The window frames it
+  `sandbox="allow-scripts allow-popups"` — never `allow-same-origin`, top
+  navigation, forms or modals — and gives the frame no preload; main serves it
+  under `lanes-artifact:` (`src/main/artifacts.ts`), registered as a standard,
+  secure scheme, with `artifactHeaders`: `no-store`, no referrer, no sniffing,
+  and the policy `artifactCsp` decides from Settings → Safety → *Let artifacts
+  load from the web*, read at each request. The frame runs in a renderer
+  process of its own. What the page can have done is three things, each by a
+  port it never holds: words put in its thread's composer, unsent, and a line
+  appended to its own action log, each only just after a person's press on
+  it; and, once a person touched it, its own state kept, up to 64 KiB of
+  JSON. The log and the state are its own two files, by paths main derives.
+  See [Artifacts](artifacts.md#the-sandbox).
+- **A fence around the session.** Every `http:`, `https:`, `ws:` and `wss:`
+  request any page makes goes to `fenceAllows` (`src/shared/artifacts.ts`)
+  first: the dev server for the app's own page in development, an artifact's
+  `https:` and `wss:` with the switch on, nothing else — so the rule holds in
+  the session, not only in the policies.
 - **Development switches are closed in the packaged app** — see
   [Dev affordances](#dev-affordances). Main also refuses to start if its two
   ways of asking "is this the packaged app?" ever disagree, since either
@@ -307,7 +411,10 @@ hidden one a PDF is printed from — are set once, on `web-contents-created`
 ## Building the app
 
 `npm run pack` runs `build/pack.sh`: the typecheck and the bundle
-(`npm run build`), electron-builder, then `build/sign.sh`. The app lands in
+(`npm run build`), electron-builder, then `build/sign.sh`. The bundle includes
+the artifact agent, which main imports as `…/agent.ts?agent`: a step of the
+build's own (`agentScript` in `electron.vite.config.ts`) bundles it with
+esbuild into one script, handed to main as a string; nothing is fetched. The app lands in
 `dist/mac-arm64/Lanes.app`, or in `$LANES_BUILD_DIR/mac-arm64/Lanes.app` when
 that is set; it is built for Apple Silicon only. There is no Developer ID and
 no notarisation yet, so the app is for the Mac that built it. The signing
@@ -378,8 +485,8 @@ it, and starts a swap of its own only if Lanes started none.
 The app reads `ready.json` (`src/main/update.ts`) at launch, when its window
 comes forward, and when the file changes — `watchFile`, every ten seconds —
 and offers the build it names, unless that is the commit the app was built
-from (`__BUILD__`), in a line at the foot of the rail with the commits it
-brings (`src/shared/update.ts` decides which). With no `ready.json`, which
+from (`__BUILD__`), at the right of the status bar, *Update ready · goes in
+when you quit*, with the commits it brings in a card it opens to (`src/shared/update.ts` decides which). With no `ready.json`, which
 only `follow.sh` writes, nothing is offered. *Restart now* waits for whatever
 a restart would cut short — a reply running, a yes on its way to its
 continuation, or a Guarded question open, which a relaunch would have no
@@ -412,6 +519,24 @@ second. What an install cut off part way left beside the bundle is cleared by
 the next, unless there is no app in place, when it may hold the only copy.
 With no app at the target, which only `follow.sh install` can ask for, it is a
 plain copy.
+
+Said while it goes in, and after. The copy and its check are the slow part —
+seconds, for an Electron bundle — and with the app gone and its Dock icon
+with it, opening Lanes in that time made the install give up ("opened again
+before it could be replaced"). So a quit with an update, or *Restart now*,
+first puts the windows away and shows a small panel of its own,
+*Installing the update* (`src/main/installing.ts`, a page with no script,
+`installingPage.ts`), and runs `swap.sh --stage`, which makes that copy and
+checks it in `.Lanes-staged.XXXXXX` while the app still runs; `before-quit`
+waits for it (at most two minutes, then the install copies for itself, as
+before), and a second ⌘Q meanwhile is held. The install is then started with
+`--staged` and only renames: in about a second after the app is gone. Before
+it goes, main leaves `install.json` in the follow home — the commit it was,
+the commit going in, what it brings. The next launch reads it once and
+removes it (`landedUpdate`, `src/shared/update.ts`): the app is now that
+commit, and the status bar says *Updated · N changes* for a few minutes; or
+it is still the old one, and the card of the update still ready says why, in
+the last `not updated: …` that `lanes-update.log` has since the note.
 
 ## Known limits
 
@@ -487,8 +612,9 @@ plain copy.
   Claude Code update can change them. These docs describe Lanes against Claude
   Code 2.1.285.
 - **A change from outside is seen by polling.** An open note is checked every
-  four seconds and the vault and the transcripts every thirty, since a synced
-  folder delivers no watch events to rely on.
+  four seconds, an artifact on screen every second, and the vault and the
+  transcripts every thirty, since a synced folder delivers no watch events to
+  rely on.
 - **One vault at a time, on a Mac.** Switching folders relaunches the app.
 
 What is not built yet, or was deliberately left for later, is in
@@ -562,12 +688,16 @@ records where the first answer went; and the model confirms the path still
 knows a codeword set above the cut.
 
 **Some checks want node rather than the app**, because what they check is
-pure. `pathways.mjs` proves the arithmetic behind a seam — including the case a
+pure. `artifact-threads.mjs` runs the touched-paths index over transcripts it
+writes, for the thread a comment on an artifact goes to. `pathways.mjs` proves the arithmetic behind a seam — including the case a
 reader cannot verify by eye, that a path which left the root at line 80 must
 not be drawn at line 80 of a path that left at 40 — and `transcript.mjs`
-round-trips a quoted note, writer against reader, since that format fails
-silently. The hardening has its own: `open-outside.mjs`, `how-to-open.mjs`, `open-links.mjs`,
-`ipc-paths.mjs`, `safety-default.mjs`, `no-network.mjs` and `dev-gates.mjs`.
+round-trips a quoted note and a comment on an artifact, writer against
+reader, since that format fails silently. The hardening has its own: `open-outside.mjs`, `how-to-open.mjs`, `open-links.mjs`,
+`ipc-paths.mjs`, `safety-default.mjs`, `no-network.mjs` and `dev-gates.mjs` —
+and for artifacts `artifact-csp.mjs`, `artifact-paths.mjs`, the driven
+`artifact-sandbox.js`, which writes a hostile page and holds every way out of
+the frame shut, and `frame-process.mjs`.
 So does the setup that is the person's: `vault-chooser.mjs` (the folder asked
 for, the sample copied, *Change…*), `lane-detect.mjs` (which lane a path is
 in), `read-only-rule.mjs` (a named folder and only that folder) and
@@ -652,6 +782,7 @@ developer's.
 |---|---|
 | `LANES_VAULT=/path` | Works in that folder instead of the one in the state file, never asking for one; Settings' *Change…* leaves it alone |
 | `LANES_STATE=/dir` | Keeps the state file (and the caches) in that directory, so a dev run never shares the installed app's |
+| `LANES_SETUP=1` | Opens setup at launch even with `LANES_VAULT` given, its folder picker answering that folder; `LANES_CAPTURE_EXEC` runs first in the setup window, then in the main window (`checks/setup.js`) |
 | `LANES_CAPTURE=/path/shot.png` | Renders once, writes a PNG and quits |
 | `LANES_CAPTURE_DELAY=<ms>` | How long to wait before that, default 3500 |
 | `LANES_CAPTURE_EXEC=/path/script.js` | With `LANES_CAPTURE`, runs a script in the page first and prints what it returns — a driven check. Refused without `LANES_STATE` and `LANES_VAULT` |
@@ -659,6 +790,9 @@ developer's.
 | `LANES_DEBUG_CLI=1` | Prints the resolved `claude` path and the PATH it was found on at startup, then the argv of every spawn |
 | `LANES_DEBUG_RENDERER=1` | Pipes the page's console to stdout, the only way to see a mount-time throw from a scripted run |
 | `LANES_DEBUG_NOTES=1` `LANES_DEBUG_QUEUE=1` | Log the note sweep and a session's send queue |
+| `LANES_DEBUG_FRAMES=1` | Logs each frame inside the window as it loads, with the process it runs in beside the window's — what `checks/frame-process.mjs` reads |
+| `LANES_CURL=/path` | The program run in place of `/usr/bin/curl` for ElevenLabs — `checks/stand-ins/eleven-curl.sh`, so a check sends nothing |
+| `LANES_PLAIN_KEYS=1` | On Linux only, lets `safeStorage` keep a key with its in-memory password where there is no keyring — the checks' virtual display; on a Mac it does nothing |
 | `LANES_FOLLOW_HOME=/dir` | Where to read `ready.json` and write `swap-plan.json`; without it a development run offers no update |
 | `ELECTRON_RENDERER_URL` | The dev server's address, set by `electron-vite dev` |
 | `LANES_CLAUDE=/full/path` | The `claude` binary to run — **in the packaged app too** |

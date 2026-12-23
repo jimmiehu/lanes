@@ -7,6 +7,11 @@
 // moved here from Interface, which no longer has it: "daily" sends ⌘N's note
 // to daily/, and cleared it goes back to the vault root.
 //
+// Settings → iPhone: with inbox read only, the phone's notes folder inside it
+// (inbox/phone) stays open — main makes and writes notes there, says so under
+// the field, and the rest of the inbox stays read only; the inbox itself named
+// as the phone's folder stays read only, and the field says so.
+//
 // The seed names no read-only folder, so inbox/ starts writable.
 // Red before: there was no read-only field, and the new-note field was under
 // Interface. Writes state and makes notes, so a fresh vault and LANES_STATE;
@@ -151,8 +156,54 @@
   log.namelessRoot = await nameless('', 'daily')
   log.backToTheRoot = /^untitled(-\d+)?\.md$/.test(log.namelessRoot)
 
+  // --- the iPhone's notes folder stays open inside a read-only one ---
+  // Read only `inbox`; Settings → iPhone sends the phone's notes into it: the
+  // field says it is read only, and main refuses the note. Into `inbox/phone`:
+  // the field says it stays open, main makes the note there and reads it as
+  // writable, and the rest of the inbox stays read only.
+  const blur = (el) => el && el.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+  await openSettings()
+  set(box(), 'inbox')
+  log.phoneReadOnlySaved = await until(async () => JSON.stringify((await state()).readOnlyFolders) === '["inbox"]', 3000)
+  await openSettings('phone')
+  const into = () => q('[data-phone-into="1"]')
+  log.phoneFieldThere = Boolean(into())
+  set(into(), 'inbox')
+  blur(into())
+  log.phoneIntoInbox = await until(async () => (await state()).phoneLink?.notesInto === 'inbox', 3000)
+  log.phoneSaysShut = await until(() => Boolean(q('[data-phone-into-shut="1"]')), 2000)
+  log.phoneShutRefused = (await window.lanes.noteCreate('Said on the way', 'inbox'))?.ok === false
+  set(into(), 'inbox/phone')
+  blur(into())
+  log.phoneIntoSub = await until(async () => (await state()).phoneLink?.notesInto === 'inbox/phone', 3000)
+  log.phoneSaysOpen = await until(() => Boolean(q('[data-phone-into-open="1"]')) && !q('[data-phone-into-shut="1"]'), 2000)
+  const made = await window.lanes.noteCreate('Said on the way', 'inbox/phone')
+  log.phoneMade = made
+  log.phoneNoteWritable = Boolean(made?.ok && made.path && (await window.lanes.note(made.path))?.readOnly === false)
+  log.inboxStillReadOnly = (await window.lanes.note(NOTE))?.readOnly === true
+  log.inboxStillRefuses = (await window.lanes.noteCreate('Not here', 'inbox'))?.ok === false
+  set(into(), '')
+  blur(into())
+  log.phoneCleared = await until(async () => (await state()).phoneLink?.notesInto === '', 3000)
+  await openSettings()
+  set(box(), '')
+  log.phoneReadOnlyCleared = await until(async () => (await state()).readOnlyFolders.length === 0, 3000)
+  await closeSettings()
+
   log.pass = Boolean(
-    log.opened &&
+    log.phoneReadOnlySaved &&
+      log.phoneFieldThere &&
+      log.phoneIntoInbox &&
+      log.phoneSaysShut &&
+      log.phoneShutRefused &&
+      log.phoneIntoSub &&
+      log.phoneSaysOpen &&
+      log.phoneNoteWritable &&
+      log.inboxStillReadOnly &&
+      log.inboxStillRefuses &&
+      log.phoneCleared &&
+      log.phoneReadOnlyCleared &&
+      log.opened &&
       log.before === 'writable' &&
       log.mainBeforeWritable &&
       log.fieldThere &&

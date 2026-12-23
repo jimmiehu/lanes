@@ -18,6 +18,8 @@ import {
 import { showReading } from '../lib/readerMarks'
 import { ElevenSettings, TROUBLE_SHORT } from './ElevenSettings'
 import type { ElevenModel } from '@shared/eleven'
+import { usePaper } from '../lib/skin'
+import { PIcon } from './PaperIcon'
 
 /**
  * THE STATUS BAR, WHILE SOMETHING IS READ ALOUD.
@@ -186,7 +188,7 @@ export function ReadingBar({
           {where}
         </div>
       ) : null}
-      {/* ElevenLabs said no, and the Mac's voice reads on: why, in a few words. */}
+      {/* ElevenLabs could not say the line, and the reading paused on it: why, in a few words. */}
       {r.notice ? (
         <div
           data-reading-notice={r.notice}
@@ -194,7 +196,7 @@ export function ReadingBar({
           title={r.noticeDetail ? `${t('ElevenLabs answered: {what}', { what: r.noticeDetail })}\n${t('Settings → Interface → Read aloud')}` : t('Settings → Interface → Read aloud')}
           style={{ minWidth: 0, flex: '0 1 auto', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: 'var(--ink3)' }}
         >
-          {t('ElevenLabs: {why} · the Mac’s voice reads on', { why: t(TROUBLE_SHORT[r.notice] ?? TROUBLE_SHORT.failed) })}
+          {t('ElevenLabs: {why} · play tries again', { why: t(TROUBLE_SHORT[r.notice] ?? TROUBLE_SHORT.failed) })}
         </div>
       ) : null}
       <div style={{ flex: 1 }} />
@@ -308,6 +310,7 @@ function PlayButton({
   /** The attribute the checks find it by. */
   mark: Record<string, string>
 }): React.JSX.Element {
+  const paper = usePaper()
   return (
     <div
       role="button"
@@ -332,9 +335,13 @@ function PlayButton({
         color: state === 'idle' ? 'var(--mute)' : 'var(--ink)'
       }}
     >
-      <svg width="10" height="10" viewBox="0 0 14 14" {...G} strokeWidth={state === 'playing' ? 1.7 : 1.3} fill={state === 'playing' ? 'none' : 'currentColor'}>
-        <path d={state === 'playing' ? PAUSE : PLAY} />
-      </svg>
+      {paper && state !== 'playing' ? (
+        <PIcon name="play" size={15} />
+      ) : (
+        <svg width="10" height="10" viewBox="0 0 14 14" {...G} strokeWidth={state === 'playing' ? 1.7 : 1.3} fill={state === 'playing' ? 'none' : 'currentColor'}>
+          <path d={state === 'playing' ? PAUSE : PLAY} />
+        </svg>
+      )}
     </div>
   )
 }
@@ -496,11 +503,11 @@ export function ReadAloudSettings({
   const speed = (
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ width: 88, flex: 'none', font: '500 11.5px var(--sans)', color: 'var(--ink)' }}>{t('Speed')}</div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
+        <div className="seg-t" style={{ display: 'flex', alignItems: 'center' }}>
           {SPEEDS.map((sp, i, all) => {
             const on = rate === sp
             return (
-              <div
+              <div className="seg-i" data-seg-on={on ? '1' : '0'}
                 key={sp}
                 data-speech-rate={sp}
                 data-on={on ? '1' : '0'}
@@ -535,11 +542,11 @@ export function ReadAloudSettings({
     <div data-read-aloud-settings="1" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ width: 88, flex: 'none', font: '500 11.5px var(--sans)', color: 'var(--ink)' }}>{t('Voices')}</div>
-        <div style={{ display: 'flex', alignItems: 'center' }}>
+        <div className="seg-t" style={{ display: 'flex', alignItems: 'center' }}>
           {engines.map(([e, name], i, all) => {
             const on = engine === e
             return (
-              <div
+              <div className="seg-i" data-seg-on={on ? '1' : '0'}
                 key={e}
                 data-speech-engine={e}
                 data-on={on ? '1' : '0'}

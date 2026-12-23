@@ -1,5 +1,6 @@
-import { app, BrowserWindow } from 'electron'
-import { existsSync, statSync } from 'node:fs'
+import { app, BrowserWindow, Notification } from 'electron'
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, sep } from 'node:path'
@@ -7,22 +8,30 @@ import { devEnv } from './dev'
 import { handle } from './ipc'
 import { lanesIn, sanitizeStatePatch } from './ipcGuard'
 import { flushNow, loadState, patchState } from './state'
-import { authStatus } from './which'
+import { authStatus, resolveClaude } from './which'
+import { addRules } from './claudeSettings'
 import { isLanguage, lang, langOf, setLang, type Lang } from '../shared/i18n.ts'
 import { slug } from '../shared/lanes.ts'
 import { SKILLS } from '../shared/setupSkills.ts'
 import { HIGHLIGHTS } from '../shared/types'
 import {
+  folderName,
   mergeSection,
   planSetup,
+  permsFor,
   ROLES,
+  RULES,
   USES,
+  type PermRows,
+  type RuleId,
   type About,
   type FolderLook,
+  type FoundVault,
   type LayoutFolder,
   type SetupAnswers,
   type SetupInfo,
-  type SetupPlan
+  type SetupPlan,
+  permissionRules
 } from '../shared/setup.ts'
 
 /**
@@ -63,6 +72,14 @@ interface Run {
   again: boolean
   /** The folder Lanes has, on a second run; on a first, the one main's picker answered, once it has. */
   folder: string | null
+  /**
+   * A new vault's folder, named on the Folder screen and made only when Set
+   * up is pressed: its parent is there, it is not (or is empty). Main's own,
+   * like `folder`; the page only ever names a place and a name.
+   */
+  planned: string | null
+  /** The folder "Somewhere else" picked to hold a new vault, kept while the name changes. */
+  elseBase?: string | null
   done: (folder: string | null) => void
   /** Main's language when the window opened — put back if it closes unanswered. */
   langBefore: Lang
@@ -83,6 +100,7 @@ export async function lookAt(path: string): Promise<FolderLook> {
   const home = homedir()
   const shown = path === home ? '~' : path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path
   let notes = 0
+  let media = 0
   let seen = 0
   const folders: string[] = []
   let empty = true
@@ -103,6 +121,7 @@ export async function lookAt(path: string): Promise<FolderLook> {
       }
       if (e.isDirectory()) await walk(join(dir, e.name), depth + 1)
       else if (/\.md$/i.test(e.name)) notes++
+      else if (/\.(png|jpe?g|gif|webp|heic|svg|pdf)$/i.test(e.name)) media++
     }
   }
   await walk(path, 0)
@@ -126,7 +145,10 @@ export async function lookAt(path: string): Promise<FolderLook> {
     ui: existsSync(join(path, 'ui')),
     aboutMe: existsSync(join(path, 'about-me.md')),
     startHere: existsSync(join(path, 'Start here.md')) || existsSync(join(path, 'Hier anfangen.md')),
-    skills
+    skills,
+    media,
+    obsidian: existsSync(join(path, '.obsidian')),
+    settings: existsSync(join(path, '.claude', 'settings.json'))
   }
 }
 
@@ -136,6 +158,118 @@ const isFolder = (p: unknown): p is string => {
   } catch {
     return false
   }
+}
+
+/** A new vault's folder: its parent is a folder, and it is not there yet or holds nothing but hidden files. */
+function plannable(p: string): boolean {
+  if (!isAbsolute(p) || !isFolder(dirname(p))) return false
+  if (!existsSync(p)) return true
+  try {
+    return statSync(p).isDirectory() && readdirSync(p).every((n) => n.startsWith('.'))
+  } catch {
+    return false
+  }
+}
+
+/** The answers' permission rows as rules, by the plan's own rule (shared/setup.ts). */
+function permissionRulesOf(a: SetupAnswers): ReturnType<typeof permissionRules> {
+  return permissionRules(a.perms, a.safety)
+}
+
+/** Where a new vault can live, by the Folder screen's choice. Null when the place is not on this Mac. */
+export function placeBase(where: string): string | null {
+  const home = homedir()
+  const firstDir = (cands: string[]): string | null => cands.find((c) => isFolder(c)) ?? null
+  switch (where) {
+    case 'mac':
+      return firstDir([join(home, 'Documents'), home])
+    case 'icloud':
+      return firstDir([join(home, 'Library', 'Mobile Documents', 'com~apple~CloudDocs')])
+    case 'dropbox': {
+      const cloud = join(home, 'Library', 'CloudStorage')
+      let inCloud: string[] = []
+      try {
+        inCloud = readdirSync(cloud)
+          .filter((n) => /^Dropbox/i.test(n))
+          .map((n) => join(cloud, n))
+      } catch {
+        inCloud = []
+      }
+      return firstDir([...inCloud, join(home, 'Dropbox')])
+    }
+    default:
+      return null
+  }
+}
+
+/** A quick, bounded look: notes in a folder and one level down, and the marks a vault leaves. */
+function peek(dir: string): { notes: number; obsidian: boolean; claude: boolean } {
+  let notes = 0
+  let seen = 0
+  const count = (d: string, depth: number): void => {
+    let names: import('node:fs').Dirent[] = []
+    try {
+      names = readdirSync(d, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const e of names) {
+      if (++seen > 4000) return
+      if (e.name.startsWith('.') || SKIP.has(e.name)) continue
+      if (e.isDirectory() && depth < 2) count(join(d, e.name), depth + 1)
+      else if (/\.md$/i.test(e.name)) notes++
+    }
+  }
+  count(dir, 0)
+  return { notes, obsidian: existsSync(join(dir, '.obsidian')), claude: existsSync(join(dir, 'CLAUDE.md')) }
+}
+
+/**
+ * Vaults on this Mac: folders with Obsidian's mark, a CLAUDE.md, or a good
+ * number of notes, in the places people keep them. Asked for only after the
+ * screen has said macOS may ask to let Lanes look (Documents, iCloud Drive and
+ * Dropbox are each behind a prompt of their own).
+ */
+export function findVaults(): FoundVault[] {
+  const home = homedir()
+  const mobile = join(home, 'Library', 'Mobile Documents')
+  const cloud = join(home, 'Library', 'CloudStorage')
+  const roots: { dir: string; where: FoundVault['where'] }[] = [
+    { dir: join(home, 'Documents'), where: 'mac' },
+    { dir: join(mobile, 'iCloud~md~obsidian', 'Documents'), where: 'icloud' },
+    { dir: join(mobile, 'com~apple~CloudDocs'), where: 'icloud' },
+    { dir: join(mobile, '27N4MQEA55~pro~writer', 'Documents'), where: 'icloud' },
+    { dir: join(home, 'Dropbox'), where: 'dropbox' }
+  ]
+  try {
+    for (const n of readdirSync(cloud)) roots.push({ dir: join(cloud, n), where: /^Dropbox/i.test(n) ? 'dropbox' : 'cloud' })
+  } catch {
+    // no cloud folders
+  }
+  const found: FoundVault[] = []
+  const seen = new Set<string>()
+  const consider = (dir: string, where: FoundVault['where']): void => {
+    if (seen.has(dir)) return
+    seen.add(dir)
+    const p = peek(dir)
+    if (!p.obsidian && !p.claude && p.notes < 12) return
+    const shown = dir.startsWith(home + sep) ? `~${dir.slice(home.length)}` : dir
+    found.push({ path: dir, shown, name: basename(dir), notes: p.notes, app: p.obsidian ? 'obsidian' : p.claude ? 'claude' : 'markdown', where })
+  }
+  for (const r of roots) {
+    let kids: import('node:fs').Dirent[] = []
+    try {
+      kids = readdirSync(r.dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const k of kids.slice(0, 200)) {
+      if (!k.isDirectory() || k.name.startsWith('.') || SKIP.has(k.name)) continue
+      consider(join(r.dir, k.name), r.where)
+      if (found.length >= 12) break
+    }
+  }
+  return found.sort((x, y) => Number(y.app === 'obsidian') - Number(x.app === 'obsidian') || y.notes - x.notes).slice(0, 8)
 }
 
 /** A lane id by the lanes editor's rule: the name's slug and four random characters. */
@@ -149,11 +283,18 @@ async function planFor(a: SetupAnswers, lang: Lang): Promise<SetupPlan> {
   } catch {
     claudeMd = null
   }
+  let settingsJson: string | null = null
+  try {
+    settingsJson = await readFile(join(a.folder, '.claude', 'settings.json'), 'utf8')
+  } catch {
+    settingsJson = null
+  }
   const st = await loadState()
   return planSetup(a, {
     lang,
     exists: (rel) => existsSync(join(a.folder, rel)),
     claudeMd,
+    settingsJson,
     lanes: lanesIn(st.lanes),
     laneId
   })
@@ -173,8 +314,16 @@ function lanesUiSource(): string {
  */
 export async function writePlan(a: SetupAnswers, plan: SetupPlan): Promise<string[]> {
   const wrote: string[] = []
+  // A new vault's own folder, named on the Folder screen: made now, not before.
+  await mkdir(a.folder, { recursive: true })
   for (const item of plan.items) {
     const to = join(a.folder, item.path)
+    if (item.kind === 'settings') {
+      // Merged again from what the file holds now, so nothing in it is lost.
+      const p = permissionRulesOf(a)
+      if (item.act !== 'keep' && (await addRules(a.folder, p))) wrote.push(item.path)
+      continue
+    }
     if (item.kind === 'claude') {
       let now: string | null = null
       try {
@@ -217,10 +366,12 @@ export async function writePlan(a: SetupAnswers, plan: SetupPlan): Promise<strin
 function answersIn(v: unknown, r: Run): SetupAnswers | null {
   if (typeof v !== 'object' || v === null) return null
   const a = v as Partial<Record<keyof SetupAnswers, unknown>>
-  // The folder is main's: the one Lanes has, or the one its own picker
-  // answered (`lanes:setup:pick`) — never a path the page names.
-  const folder = r.folder
-  if (!isFolder(folder)) return null
+  // The folder is main's: the one Lanes has, the one its own picker
+  // answered (`lanes:setup:pick`), or a new one it planned from a place and
+  // a name (`lanes:setup:place`) — never a path the page names.
+  const mode = a.mode === 'existing' ? 'existing' : 'new'
+  const folder = mode === 'new' && r.planned && plannable(r.planned) ? r.planned : r.folder
+  if (!folder || (folder !== r.planned && !isFolder(folder))) return null
   const text = (x: unknown, max: number): string => (typeof x === 'string' ? x.slice(0, max) : '')
   const list = (x: unknown): unknown[] => (Array.isArray(x) ? x.slice(0, 40) : [])
   const about = (typeof a.about === 'object' && a.about !== null ? a.about : {}) as Partial<Record<keyof About, unknown>>
@@ -228,9 +379,23 @@ function answersIn(v: unknown, r: Run): SetupAnswers | null {
   const top = (f: unknown): f is string =>
     typeof f === 'string' && f !== '' && !/[/\\\0]/.test(f) && !f.startsWith('.') && isFolder(join(folder, f))
   const look = sanitizeStatePatch({ safety: a.safety })
+  const safety = look.safety ?? 'standard'
+  const pr = (typeof a.perms === 'object' && a.perms !== null ? a.perms : {}) as Partial<Record<keyof PermRows, unknown>>
+  const base = permsFor(safety)
+  const fa = (v: unknown, d: 'free' | 'ask'): 'free' | 'ask' => (v === 'free' || v === 'ask' ? v : d)
   return {
+    mode,
     language: isLanguage(a.language) ? a.language : 'system',
-    safety: look.safety ?? 'guarded',
+    safety,
+    perms: {
+      helpers: fa(pr.helpers, base.helpers),
+      web: fa(pr.web, base.web),
+      programs: fa(pr.programs, base.programs),
+      delete: pr.delete === 'free' || pr.delete === 'ask' || pr.delete === 'never' ? pr.delete : base.delete
+    },
+    rules: RULES.filter((id: RuleId) => list(a.rules).includes(id)),
+    ownRules: list(a.ownRules).map((x) => text(x, 300)).filter(Boolean).slice(0, 12),
+    claudeSection: mode === 'new' || a.claudeSection === true,
     folder,
     layout: list(a.layout)
       .filter((l): l is LayoutFolder => typeof l === 'object' && l !== null && ROLES.includes((l as LayoutFolder).role))
@@ -284,7 +449,114 @@ function listen(): void {
     if (!picked || !isFolder(picked) || !run) return null
     // Held here, and the one the plan and the write use.
     run.folder = picked
+    run.planned = null
     return lookAt(picked)
+  })
+  // A new vault, by a place and a name: main works out the path and holds it.
+  // Nothing is made until Set up. "Somewhere else" asks the system's picker
+  // for the folder it goes in.
+  handle('lanes:setup:place', async (_e, where: unknown, name: unknown, choose: unknown): Promise<{ path: string; shown: string } | null> => {
+    if (!run || !deps || run.again) return null
+    const n = folderName(typeof name === 'string' ? name : '')
+    if (!n) return null
+    let base: string | null = null
+    if (devEnv('LANES_SETUP')) base = devEnv('LANES_VAULT') ? dirname(devEnv('LANES_VAULT') as string) : null
+    else if (where === 'else') {
+      if (choose === true || !run.elseBase) run.elseBase = await deps.pick(run.win)
+      base = run?.elseBase ?? null
+    }
+    else base = typeof where === 'string' ? placeBase(where) : null
+    if (!base || !run) return null
+    // In a driven check the folder is the check's own, whatever the name.
+    const path = devEnv('LANES_SETUP') ? (devEnv('LANES_VAULT') as string) : join(base, n)
+    if (!plannable(path)) return null
+    run.planned = path
+    run.folder = null
+    const home = homedir()
+    return { path, shown: path.startsWith(home + sep) ? `~${path.slice(home.length)}` : path }
+  })
+  // Vaults on this Mac, for the existing-vault screen; asked for by a click.
+  let found: FoundVault[] = []
+  handle('lanes:setup:vaults', (): FoundVault[] => {
+    if (!run || run.again) return []
+    if (devEnv('LANES_SETUP')) {
+      const v = devEnv('LANES_VAULT')
+      found = v && isFolder(v) ? [{ path: v, shown: v, name: basename(v), notes: peek(v).notes, app: 'markdown', where: 'mac' }] : []
+    } else found = findVaults()
+    return found
+  })
+  handle('lanes:setup:choose', async (_e, i: unknown): Promise<FolderLook | null> => {
+    if (!run || run.again || typeof i !== 'number') return null
+    const v = found[i]
+    if (!v || !isFolder(v.path)) return null
+    run.folder = v.path
+    run.planned = null
+    return lookAt(v.path)
+  })
+  // Claude Code, put in for the person: Anthropic's own installer, the one
+  // step in setup that reaches the internet. Said so on the button.
+  handle('lanes:setup:install', (): Promise<{ ok: boolean; said: string }> => {
+    if (!run || devEnv('LANES_SETUP')) return Promise.resolve({ ok: false, said: 'not here' })
+    return new Promise((done) => {
+      let said = ''
+      const child = spawn('/bin/bash', ['-lc', 'curl -fsSL https://claude.ai/install.sh | bash'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      const keep = (c: Buffer): void => {
+        said = (said + c.toString('utf8')).slice(-2000)
+      }
+      child.stdout.on('data', keep)
+      child.stderr.on('data', keep)
+      const timer = setTimeout(() => child.kill(), 5 * 60_000)
+      child.on('error', () => {
+        clearTimeout(timer)
+        done({ ok: false, said })
+      })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        done({ ok: code === 0, said })
+      })
+    })
+  })
+  // Sign in: the CLI's own login, which opens the browser and waits. The
+  // page asks `lanes:setup:auth` again when this answers.
+  handle('lanes:setup:signin', (): Promise<boolean> => {
+    if (!run || devEnv('LANES_SETUP')) return Promise.resolve(false)
+    return new Promise((done) => {
+      const c = resolveClaude()
+      try {
+        const child = spawn(c.bin, ['auth', 'login'], { env: { ...process.env, PATH: c.path }, stdio: 'ignore' })
+        const timer = setTimeout(() => child.kill(), 10 * 60_000)
+        child.on('error', () => {
+          clearTimeout(timer)
+          done(false)
+        })
+        child.on('close', (code) => {
+          clearTimeout(timer)
+          done(code === 0)
+        })
+      } catch {
+        done(false)
+      }
+    })
+  })
+  // The Mac's own folder question (Documents, iCloud Drive, Dropbox each have
+  // one), asked now, while setup says why: a look into the folder the vault
+  // goes in, or the vault itself. True when the look got in.
+  handle('lanes:setup:access', (): boolean => {
+    if (!run) return false
+    const dir = run.planned ? dirname(run.planned) : run.folder
+    if (!dir) return false
+    try {
+      readdirSync(dir)
+      return true
+    } catch {
+      return false
+    }
+  })
+  // The Mac's own notification question, asked now, while setup says why.
+  handle('lanes:setup:notify', (_e, title: unknown, body: unknown): boolean => {
+    if (!run || devEnv('LANES_SETUP') || !Notification.isSupported()) return false
+    new Notification({ title: String(title ?? '').slice(0, 80), body: String(body ?? '').slice(0, 200), silent: true }).show()
+    return true
   })
   handle('lanes:setup:sample', async (): Promise<boolean> => {
     if (!run || !deps || run.again) return false
@@ -364,12 +636,12 @@ export function runSetup(d: SetupDeps, opts: { again?: string } = {}): Promise<s
   }
   return new Promise((done) => {
     const win = new BrowserWindow({
-      width: 860,
-      height: 640,
-      minWidth: 760,
-      minHeight: 560,
+      width: 1120,
+      height: 760,
+      minWidth: 940,
+      minHeight: 640,
       show: false,
-      backgroundColor: '#edece7',
+      backgroundColor: '#fbfaf7',
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 14, y: 18 },
       fullscreenable: false,
@@ -380,7 +652,7 @@ export function runSetup(d: SetupDeps, opts: { again?: string } = {}): Promise<s
         nodeIntegration: false
       }
     })
-    run = { win, again: !!opts.again, folder: opts.again ?? null, done, langBefore: lang() }
+    run = { win, again: !!opts.again, folder: opts.again ?? null, planned: null, done, langBefore: lang() }
     win.once('ready-to-show', () => {
       win.show()
       // A driven check walks the screens: in development, under LANES_SETUP,

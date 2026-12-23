@@ -10,6 +10,7 @@ import {
   type ArtifactAnchor,
   type WindowMessage
 } from '../../../shared/artifacts'
+import { scrollsSideways } from '../lib/swipe'
 
 /**
  * THE AGENT — the script Lanes puts first in every artifact's page, and the
@@ -31,7 +32,8 @@ import {
  * policy refused; the words selected, and the element picked in comment mode,
  * each with the anchor a comment on it would keep; where the thing a new
  * comment is about is now; where each of the artifact's comments was found
- * again; a pin pressed; ⌥⌘M pressed in the page; and, through what the agent
+ * again; a pin pressed; ⌥⌘M pressed in the page; a wheel turned sideways
+ * over it; and, through what the agent
  * gives the page — `window.lanes.draft`, `act`, `onStatus`, `onHome` and
  * `state` — words the page hands over and what it asks done, each only just
  * after a person's press, and what it keeps, once a person touched it. Told
@@ -306,6 +308,28 @@ import {
       if (!e.defaultPrevented) say({ type: 'key', key })
     }, 0)
   })
+
+  /*
+   * A wheel turned sideways over the page — the two-finger swipe that folds
+   * the left of the window away and brings it back — passed on to the window,
+   * which hears none of what is turned over a frame by itself. Once the page
+   * has had its turn, as a key is: said with whether the page took it, by a
+   * handler of its own or by something under the pointer that can still
+   * scroll that way, so the window can tell where the swipe ends either way.
+   * A person's wheel only; and when it was made, by the event's own stamp.
+   */
+  window.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.isTrusted || !e.deltaX) return
+      const dx = e.deltaX
+      const dy = e.deltaY
+      const from = e.target
+      const at = performance.timeOrigin + e.timeStamp
+      later(() => say({ type: 'wheel', dx, dy, at, taken: e.defaultPrevented || scrollsSideways(from, dx) }), 0)
+    },
+    { passive: true }
+  )
 
   /* ---------- what it draws: a layer of its own ---------- */
 

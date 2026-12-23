@@ -12,6 +12,8 @@ import { readUsage } from '../shared/usage'
 import { windowFor } from '../shared/contextWindow'
 import type { Hold } from '../shared/update'
 import { MODELS, sessionsDir, VAULT, VERBS } from './config'
+import { allowInVault } from './claudeSettings'
+import { approvalText, denialText, quietOf, ruleFor } from '../shared/asks.ts'
 import { learnWindow, windows } from './windows'
 import { resolveClaude } from './which'
 import { devEnv } from './dev'
@@ -127,7 +129,8 @@ function lastAsked(file: string, after: number): { text: string; at: number } | 
       // Walked back only as far as the last turn's end: what is older is shown.
       const at = Date.parse(String(o.timestamp ?? ''))
       if (Number.isFinite(at) && at <= after) return null
-      if (o.type !== 'user' || o.isSidechain || o.isMeta || !Number.isFinite(at)) continue
+      // Nor the context carried over when a thread runs out of it: nobody asked that.
+      if (o.type !== 'user' || o.isSidechain || o.isMeta || o.isCompactSummary || o.isVisibleInTranscriptOnly || !Number.isFinite(at)) continue
       const c = o.message?.content
       const blocks: any[] = typeof c === 'string' ? [{ type: 'text', text: c }] : Array.isArray(c) ? c : []
       // The turn's own tool results are user lines too; the question is before them.
@@ -244,6 +247,15 @@ function textOf(content: unknown): string {
  * message whose blocks grow as tool calls run, so the stream shows progress
  * for a ten-minute turn as readily as a two-second one.
  */
+/**
+ * The plugin folders a thread loads (`--plugin-dir`), as main/plugins.ts says
+ * them — handed in by index.ts, so this module runs without electron.
+ */
+let pluginDirs: () => string[] = () => []
+export function setPluginDirs(fn: () => string[]): void {
+  pluginDirs = fn
+}
+
 export class CliSession extends EventEmitter {
   readonly sessionId: string
   private child: ChildProcessWithoutNullStreams | null = null
@@ -253,6 +265,21 @@ export class CliSession extends EventEmitter {
 
   /** The message being assembled for the turn in flight. */
   private draft: Message | null = null
+  /**
+   * The answer the last turn ended on, kept past its `result`: a turn the CLI
+   * runs by itself afterwards goes on in it (`followUp`). `spentMs` is the
+   * time its turns have taken so far; `parts`, how many turns went on in it.
+   */
+  private last: { message: Message; spentMs: number; parts: number } | null = null
+  /** Time the turns before this one spent on the message in flight. */
+  private spentMs = 0
+  /**
+   * The turn in flight goes on in an answer an earlier turn began: what it adds
+   * starts at these blocks and this much of the source, and goes, on its own,
+   * by this id (`more` on a patch) to a reader that read the thread again in
+   * between and no longer holds the answer by its live id — the phone.
+   */
+  private carried: { id: string; blocks: number; source: number; at: number } | null = null
   /** A turn is in flight, so a further send queues rather than interleaving. */
   private busy = false
   private queue: {
@@ -394,6 +421,9 @@ export class CliSession extends EventEmitter {
     // the one that cannot swallow the flags after it.
     const deny = this.opts.deny ?? []
     if (deny.length) args.push('--disallowedTools', deny.join(','))
+    // The plugins Settings → Plugins lets threads use: on, trusted as they
+    // are, each loaded for this process alone (plugins.ts).
+    for (const dir of pluginDirs()) args.push('--plugin-dir', dir)
     return args
   }
 
@@ -503,6 +533,7 @@ export class CliSession extends EventEmitter {
       // expecting an answer that never came, so it does not get sent blind.
       this.busy = false
       this.queue = []
+      this.newAnswer()
       this.lostPhone(child)
       this.emitEvent({ type: 'exit', sessionId: this.sessionId, code })
     })
@@ -661,6 +692,7 @@ export class CliSession extends EventEmitter {
     this.startedAt = Date.now()
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)]
     this.draft = null
+    this.newAnswer()
     this.toolsById.clear()
     this.parents.clear()
     const asked = seen ?? lastAsked(join(sessionsDir(), `${this.sessionId}.jsonl`), this.lastResultAt)
@@ -779,7 +811,9 @@ export class CliSession extends EventEmitter {
       const artifact = quote.artifact ? { path: quote.artifact.path, selector: quote.artifact.selector } : undefined
       blocks.push({ kind: 'quote', label: quote.label, text: quote.text, ...(artifact ? { artifact } : {}) })
     }
-    return { id: `u-${at}`, role: 'you', text, blocks, source: text, meta: null, timestamp: at }
+    // An answer to a question is not the reader's bubble: one quiet line.
+    const quiet = quietOf(text)
+    return { id: `u-${at}`, role: 'you', text, blocks, source: text, meta: null, timestamp: at, ...(quiet ? { quiet } : {}) }
   }
 
   /** The next queued message, if the turn that just ended left one behind. */
@@ -818,6 +852,7 @@ export class CliSession extends EventEmitter {
     this.startedAt = Date.now()
     this.verb = VERBS[Math.floor(Math.random() * VERBS.length)]
     this.draft = null
+    this.newAnswer()
     this.toolsById.clear()
     this.parents.clear()
 
@@ -906,7 +941,7 @@ export class CliSession extends EventEmitter {
    * a yes to a file edit could come back as a free hand. An answer to a
    * question main did not ask, or has had its answer to, grants nothing.
    */
-  async answer(request: { id?: unknown }, approved: boolean): Promise<void> {
+  async answer(request: { id?: unknown }, approved: boolean, always = false): Promise<void> {
     const asked = this.asked
     if (!asked || request?.id !== asked.id) {
       this.emitEvent({
@@ -921,9 +956,13 @@ export class CliSession extends EventEmitter {
     }
     this.asked = null
     if (!approved) {
-      this.send(`No — do not ${asked.tool === 'Bash' ? 'run' : 'do'} that. Carry on without it.`)
+      this.send(denialText(asked.tool))
       return
     }
+    // From now on: the rule main worked out when it asked, into Claude Code's
+    // own permission file, so later threads run it without asking. The rule
+    // is main's own record's, never one the page sends.
+    const kept = always && asked.rule ? await allowInVault(VAULT, asked.rule) : false
     const grant: { mode: SafetyId } = { mode: asked.shell ? 'autonomous' : 'standard' }
     this.granted = grant
     // Permission mode is a process-level flag, so the grant needs a new
@@ -934,7 +973,7 @@ export class CliSession extends EventEmitter {
     // Stopped in the meantime: the yes went with the turn it was given in.
     if (this.granted !== grant) return
     this.granted = null
-    this.submit(`Approved. Go ahead with ${asked.tool}: ${asked.summary}`, undefined, undefined, grant.mode)
+    this.submit(approvalText(asked.tool, asked.summary, kept), undefined, undefined, grant.mode)
   }
 
   /**
@@ -952,6 +991,7 @@ export class CliSession extends EventEmitter {
       this.push()
       this.draft = null
     }
+    this.newAnswer()
     // kill() clears `this.child`, so the process's own exit is ignored by the
     // guard in spawn(). Say so here instead, or the pane keeps its spinner.
     if (running) {
@@ -983,6 +1023,8 @@ export class CliSession extends EventEmitter {
     this.fromPhone = false
     this.queue = []
     this.granted = null
+    // The process's background work goes with it: no turn will go on in the last answer.
+    this.last = null
     this.dropAsks()
     this.notePhoneBusy()
   }
@@ -1028,14 +1070,83 @@ export class CliSession extends EventEmitter {
     return this.draft
   }
 
+  /** A turn that starts an answer of its own: nothing earlier goes on in it. */
+  private newAnswer(): void {
+    this.last = null
+    this.spentMs = 0
+    this.carried = null
+  }
+
+  /**
+   * A TURN NOBODY TYPED. Claude often sends agents, or a long command, off in
+   * the background and ends its turn with what it has so far. When one of them
+   * finishes, the CLI writes a `<task-notification>` into the conversation and
+   * runs a turn on it by itself: no message from here, minutes or hours after
+   * the answer (on one vault, 137 such turns in three weeks, about two minutes
+   * after the answer as a rule).
+   *
+   * Lanes had no turn of its own begun for it. The words went into a fresh
+   * draft under the id the last answer already had — `a-<startedAt>`, and
+   * startedAt had not moved, since nothing was sent — and a patch with that id
+   * REPLACES the message: the answer on screen went, and the follow-up's words
+   * stood in its place. Then, the next time an agent came back, those went too.
+   * No spinner either, and the phone never heard the thread was busy.
+   *
+   * Read back from the transcript the two are one answer: the notification is
+   * the CLI's line, not the reader's, and does not end Claude's turn
+   * (sessions.ts buildMessages). So it goes on here the same way — in the last
+   * answer, under the same id, with the turn's spinner while it runs — and the
+   * message count stays the one a fork is checked against.
+   */
+  private followUp(): void {
+    const last = this.last
+    this.busy = true
+    this.fromPhone = false
+    // Fresh, so an answer begun now (none to go on in) can never take an older one's id.
+    this.startedAt = Date.now()
+    this.draft = last?.message ?? null
+    this.spentMs = last?.spentMs ?? 0
+    this.carried = null
+    if (last) {
+      last.parts += 1
+      last.message.meta = null
+      this.carried = {
+        id: `${last.message.id}-then-${last.parts}`,
+        blocks: last.message.blocks.length,
+        source: (last.message.source ?? '').length,
+        at: this.startedAt
+      }
+    }
+    this.emitEvent({
+      type: 'started',
+      sessionId: this.sessionId,
+      verb: t('Picking up the results'),
+      at: this.startedAt
+    })
+    this.notePhoneBusy()
+  }
+
   /** Re-emits the in-flight message so the pane redraws mid-turn. */
   private push(): void {
     if (!this.draft) return
+    const c = this.carried
+    const more: Message | undefined = c
+      ? {
+          id: c.id,
+          role: 'claude',
+          text: '',
+          blocks: this.draft.blocks.slice(c.blocks),
+          source: (this.draft.source ?? '').slice(c.source).replace(/^\n+/, ''),
+          meta: this.draft.meta,
+          timestamp: c.at
+        }
+      : undefined
     this.emitEvent({
       type: 'patch',
       sessionId: this.sessionId,
       messageId: this.draft.id,
-      message: structuredClone(this.draft)
+      message: structuredClone(this.draft),
+      ...(more ? { more: structuredClone(more) } : {})
     })
   }
 
@@ -1064,8 +1175,14 @@ export class CliSession extends EventEmitter {
           this.emitEvent({ type: 'error', sessionId: this.sessionId, message: fault })
           break
         }
-        const draft = this.ensureDraft()
         const parentId: string | null = ev.parent_tool_use_id ?? null
+        if (!this.busy) {
+          // A background agent at work between turns: its calls stay in its own file.
+          if (parentId) break
+          // Claude speaking with no turn running: one the CLI began by itself.
+          this.followUp()
+        }
+        const draft = this.ensureDraft()
         for (const b of ev.message?.content ?? []) {
           if (b.type === 'text' && b.text?.trim()) {
             if (parentId) continue // subagent prose stays inside its tool row
@@ -1097,6 +1214,9 @@ export class CliSession extends EventEmitter {
               running: true,
               children: []
             }
+            // A shell call says what it is for; the question asks in those words.
+            const desc = typeof b.input?.description === 'string' ? this.mask(b.input.description.trim()).slice(0, 200) : ''
+            if (desc && shortName(b.name) === 'Bash') tool.desc = desc
             this.toolsById.set(b.id, tool)
             const parent = parentId ? this.parents.get(parentId) : undefined
             if (parent) parent.children.push({ name: tool.name, cmd: tool.cmd })
@@ -1136,12 +1256,16 @@ export class CliSession extends EventEmitter {
         // Kept, so the answer is checked against what was asked rather than
         // against what comes back. A newer refusal replaces it, as it
         // replaces the question on screen.
+        const summary = proposed?.cmd || String(ev.message ?? '').replace(/,? but you haven.t granted it yet\.?$/, '')
+        const rule = proposed?.cmd ? ruleFor(tool, proposed.cmd) : null
         const asked: Asked = {
           id: randomUUID(),
           sessionId: this.sessionId,
           tool,
-          summary: proposed?.cmd || String(ev.message ?? '').replace(/,? but you haven.t granted it yet\.?$/, ''),
-          shell: !FILE_TOOLS.has(tool)
+          summary,
+          shell: !FILE_TOOLS.has(tool),
+          ...(proposed?.desc ? { desc: proposed.desc } : {}),
+          ...(rule ? { rule: rule.rule, ruleLabel: rule.label } : {})
         }
         this.asked = asked
         this.emitEvent({ type: 'permission', sessionId: this.sessionId, request: { ...asked } })
@@ -1150,13 +1274,20 @@ export class CliSession extends EventEmitter {
 
       case 'result': {
         this.readWindow(ev.modelUsage)
-        const secs = Math.max(1, Math.round((ev.duration_ms ?? Date.now() - this.startedAt) / 1000))
+        // An answer a later turn went on in counts that turn's time too.
+        const spent = this.spentMs + (ev.duration_ms ?? Date.now() - this.startedAt)
+        const secs = Math.max(1, Math.round(spent / 1000))
         const meta = t('{verb} for {secs}s', { verb: t(this.verb.past), secs })
         if (this.draft) {
           this.draft.meta = meta
           this.push()
+          // Kept for a turn the CLI may yet run by itself (followUp).
+          const parts = this.last?.message === this.draft ? this.last.parts : 0
+          this.last = { message: this.draft, spentMs: spent, parts }
         }
         this.draft = null
+        this.carried = null
+        this.spentMs = 0
         // A grant lasts exactly one continuation. The permission mode is a
         // process-level flag, so dropping it means the process goes too.
         if (this.live.granted) void this.restart(true)

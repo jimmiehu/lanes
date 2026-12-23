@@ -2,7 +2,7 @@ import { powerMonitor } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { clockAt, limitIn } from '../shared/limit'
 import { runOf } from '../shared/prompts'
-import { dueSlot } from '../shared/schedule'
+import { dueSlot, slotKey } from '../shared/schedule'
 import type { PromptRun, RanNotice, SavedPrompt, StartOptions, StreamEvent } from '../shared/types'
 import type { CliSession } from './cli'
 import { flushNow, loadState, patchState } from './state'
@@ -31,6 +31,25 @@ interface Deps {
   /** Sends to the window if there is one; false if there is not. */
   tell: (channel: string, payload: unknown) => boolean
   hasWindow: () => boolean
+  /**
+   * Prompts that are not the person's own list but run the same way: a
+   * plugin's rituals (plugins.ts). Each has its own switch, so the app-wide
+   * one for schedules does not hold them back.
+   */
+  extra?: () => Promise<SavedPrompt[]>
+  /** A run's record moved — for whoever shows it besides the window (a plugin's screen). */
+  onRun?: (promptId: string) => void
+}
+
+/** A run started by hand, not for a slot: its record's slot says so. */
+const BY_HAND = 'by hand '
+/** A slot this soon after a run by hand is taken as served by it. */
+const NEAR_MS = 45 * 60_000
+
+/** A slot's moment, read back from its name (`2026-10-07 06:00`, local). */
+function slotAt(key: string): number {
+  const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})$/.exec(key)
+  return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5])).getTime() : NaN
 }
 
 const TICK_MS = 30_000
@@ -82,24 +101,25 @@ export function runShown(promptId: string): Promise<PromptRun | null> {
   return writeRun(promptId, { shown: true })
 }
 
-export function startScheduler(deps: Deps): { poke: () => void } {
+export function startScheduler(deps: Deps): { poke: () => void; runNow: (prompt: SavedPrompt) => Promise<boolean> } {
   /** Prompts with a run in flight: their next slot waits for it. */
   const live = new Set<string>()
   let looking = false
 
   const tellRun = (promptId: string, run: PromptRun | null): void => {
     if (run) deps.tell('lanes:runs', { promptId, run })
+    if (run) deps.onRun?.(promptId)
   }
 
-  const fire = async (prompt: SavedPrompt, slot: string): Promise<void> => {
+  const fire = async (prompt: SavedPrompt, slot: string, scheduled = true): Promise<void> => {
     const sessionId = randomUUID()
     const now = Date.now()
     const run: PromptRun = { slot, at: now, sessionId, outcome: 'running', shown: false }
     let made: ReturnType<typeof runOf> | null = null
     await serial(async () => {
       const st = await loadState()
-      // Scheduled: Autonomous only where this prompt was confirmed so.
-      made = runOf(prompt, st, sessionId, now, { scheduled: true })
+      // Scheduled: Autonomous only where this prompt was confirmed so. By hand, its own.
+      made = runOf(prompt, st, sessionId, now, { scheduled })
       await patchState({
         titleOverrides: { ...st.titleOverrides, [sessionId]: made.title },
         threadSettings: { ...st.threadSettings, [sessionId]: made.settings },
@@ -122,6 +142,7 @@ export function startScheduler(deps: Deps): { poke: () => void } {
       run
     }
     deps.tell('lanes:ran', notice)
+    deps.onRun?.(prompt.id)
 
     const s = deps.sessionFor(r.options)
     let outcome: PromptRun['outcome'] = 'running'
@@ -185,17 +206,32 @@ export function startScheduler(deps: Deps): { poke: () => void } {
     try {
       const st = await loadState()
       // Off until asked (Settings → Prompts). Turned on later the same day, a
-      // slot already gone today runs then, as one missed asleep does.
-      if (!st.flags.schedules) return
+      // slot already gone today runs then, as one missed asleep does. A
+      // plugin's rituals have a switch each, and are not held by this one.
+      const extra = (await deps.extra?.().catch(() => [])) ?? []
       const now = Date.now()
-      for (const p of st.prompts) {
+      for (const p of [...(st.flags.schedules ? st.prompts : []), ...extra]) {
         if (!p.schedule?.on || live.has(p.id)) continue
-        const slot = dueSlot(p.schedule, st.runs[p.id]?.slot, now)
-        if (slot) await fire(p, slot)
+        const last = st.runs[p.id]
+        const slot = dueSlot(p.schedule, last?.slot, now)
+        if (!slot) continue
+        // Run by hand shortly before: that was this slot's run.
+        if (last && last.slot.startsWith(BY_HAND) && slotAt(slot) - last.at < NEAR_MS) {
+          tellRun(p.id, await writeRun(p.id, { slot }))
+          continue
+        }
+        await fire(p, slot)
       }
     } finally {
       looking = false
     }
+  }
+
+  /** A prompt run now, by hand — a plugin's screen asked, after a press. False while one is running. */
+  const runNow = async (prompt: SavedPrompt): Promise<boolean> => {
+    if (live.has(prompt.id)) return false
+    await fire(prompt, BY_HAND + slotKey(Date.now()), false)
+    return true
   }
 
   setInterval(() => void look(), TICK_MS)
@@ -203,5 +239,5 @@ export function startScheduler(deps: Deps): { poke: () => void } {
   powerMonitor.on('resume', () => setTimeout(() => void look(), 2000))
   // And at launch, once the window has had a moment to be there for it.
   setTimeout(() => void look(), 4000)
-  return { poke: () => void look() }
+  return { poke: () => void look(), runNow }
 }

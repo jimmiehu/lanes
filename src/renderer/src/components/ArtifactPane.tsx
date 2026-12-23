@@ -18,6 +18,7 @@ import {
   type WindowMessage
 } from '@shared/artifacts'
 import type { ArtifactInfo } from '@shared/types'
+import { PAGE_WHEEL, type PageWheel } from '../lib/swipe'
 import { CommentField } from './Comments'
 import { HeadButton } from './PaneHeader'
 import { t, tn } from '@shared/i18n'
@@ -137,9 +138,10 @@ const aboutOf = (a: ArtifactAnchor): string => quoteLine(a, 80) || t('the {tag} 
  * change that has held for a moment reloads the page, scrolled where it was.
  * The ↻ at the end of the tab row reloads it there and then, through `bridge`.
  *
- * WITH ITS HEAD FOLDED (`full`: the page's header hidden, or the right pane
- * given the whole window), the head and the line under it are not drawn, and
- * the page runs from just under the tab row, which stays. Only what is above
+ * WITH ITS HEAD FOLDED (`full`: the page's header hidden, the right pane
+ * given the whole window, or the bars folded away with ⌥0), the head's one
+ * line is not drawn, and the page runs from just under the tab row, which
+ * stays. Only what is above
  * the frame goes: the frame itself stays the same element, so the switch never
  * loads the page again. What the line would have said floats over the page's
  * bottom right corner.
@@ -188,7 +190,12 @@ export default function ArtifactPaneBody({
   info: ArtifactInfo | null
   hydrated: boolean
   padX: string
-  header: React.ReactNode
+  /**
+   * The pane's head for this page: one line, its kind, folder and meta, with
+   * what is handed in here (`tail` — the status, comment, show in Finder,
+   * open as text) at the line's end. Null for a page not in front.
+   */
+  header: ((tail: React.ReactNode) => React.ReactNode) | null
   /**
    * The page in front. A body not in front is kept, out of sight, with its
    * page standing — scripts, scroll, what you did on it — so coming back to
@@ -496,6 +503,16 @@ export default function ArtifactPaneBody({
           // caret is, and a page that merely says one, unseen, is not heard.
           if (document.activeElement === frame.current) now.onKey(m.key)
           break
+        case 'wheel': {
+          // Handed to the window from the frame, for the swipe that folds the
+          // left of the window: the window believes a swipe of it only with
+          // the pointer over this frame (App.tsx, the trackpad). The window
+          // cannot tell that from here — over a frame, the window hears
+          // nothing of the pointer, not even that it is there.
+          const { dx, dy, at, taken } = m
+          frame.current?.dispatchEvent(new CustomEvent<PageWheel>(PAGE_WHEEL, { bubbles: true, detail: { dx, dy, at, taken } }))
+          break
+        }
         case 'draft':
         case 'act':
           // Posted in the envelope, where the page can post anything: not
@@ -745,40 +762,45 @@ export default function ArtifactPaneBody({
       style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', ...(active ? null : KEPT_AWAY) }}
     >
       {/* Folded away whole with the pane given over to the page — and the
-          slot kept, so the frame after it is the same frame either way. */}
-      {full || !active ? null : (
-      <div style={{ flex: 'none', padding: `0 ${padX}` }}>
-        {header}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            paddingBottom: 12,
-            font: '400 11px var(--sans)',
-            color: 'var(--mute)'
-          }}
-        >
-          <div
-            {...line}
-            style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: readable && !acts.unreadable && !keptBad ? undefined : 'var(--ink)' }}
-          >
-            {status}
-          </div>
-          <div style={{ flex: 1 }} />
-          {readable ? action(t('comment'), t('Pick something on the page to comment on — ⌥⌘M'), togglePicking, 'comment', picking) : null}
-          {action(
-            revealed === false ? t('not there') : t('show in Finder'),
-            t('Show the file in the Finder'),
-            () =>
-              void window.lanes.reveal(path).then((ok) => {
-                setRevealed(ok)
-                if (!ok) setTimeout(() => setRevealed(null), 1800)
-              }),
-            'reveal'
-          )}
-          {action(t('open as text'), t('Open the page’s source in your text editor — read, not run'), () => void window.lanes.artifactSource(path), 'source')}
-        </div>
+          slot kept, so the frame after it is the same frame either way.
+
+          ONE LINE: the head's kind, folder and meta, and at its end what the
+          line under it used to hold — the status, comment, show in Finder,
+          open as text. The title is the tab's, and the page's own. */}
+      {full || !active || !header ? null : (
+      <div data-artifact-head="1" style={{ flex: 'none', padding: `0 ${padX} 9px` }}>
+        {header(
+          <>
+            <div
+              {...line}
+              style={{
+                flex: '0 1 auto',
+                minWidth: 0,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                font: '400 11px var(--sans)',
+                color: readable && !acts.unreadable && !keptBad ? 'var(--mute)' : 'var(--ink)'
+              }}
+            >
+              {status}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 'none', margin: '0 4px 0 6px', color: 'var(--mute)' }}>
+              {readable ? action(t('comment'), t('Pick something on the page to comment on — ⌥⌘M'), togglePicking, 'comment', picking) : null}
+              {action(
+                revealed === false ? t('not there') : t('show in Finder'),
+                t('Show the file in the Finder'),
+                () =>
+                  void window.lanes.reveal(path).then((ok) => {
+                    setRevealed(ok)
+                    if (!ok) setTimeout(() => setRevealed(null), 1800)
+                  }),
+                'reveal'
+              )}
+              {action(t('open as text'), t('Open the page’s source in your text editor — read, not run'), () => void window.lanes.artifactSource(path), 'source')}
+            </div>
+          </>
+        )}
       </div>
       )}
       <iframe

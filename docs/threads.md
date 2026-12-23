@@ -203,13 +203,39 @@ split on, because a note has nowhere to go in a single pane.
   out of a note in place is a step, and ⌘[ and ⌘] (or the head's arrows) walk
   it, as they do a thread's.
 
-**A two-finger swipe** opens and closes the browser rail: right pulls it in from
-the left edge, left pushes it back out. It arrives as a horizontal `wheel`, so
-the whole job is telling it apart from the scrolling it looks exactly like —
-anything under the pointer that can still scroll sideways keeps the gesture (the
-tab strip, a wide table), a mostly-vertical scroll is left alone
-since trackpads leak a little sideways into every one, and a latch closes after
-each toggle so one swipe is one toggle.
+**A two-finger swipe** folds the left of the window away, one part per swipe,
+and brings it back the way it went. Left folds the part under the pointer: the
+browser rail, or the thread pane, leaving the note. From anywhere else it folds
+the part next to the note pane, the thread pane first and then the rail. Right
+brings back the part folded last, however it was folded (a swipe, `⌥1`, `⌥2`),
+so with one of the two open the next swipe opens the other; over the folded
+rail's strip, it is the rail. With nothing remembered (both folded at launch)
+the rail comes first. A thread pane on its own, or beside an empty note pane,
+has nowhere to fold into, so there the swipe is the rail's. With the page given the whole window (`⌥3`), right gives
+the window back. It arrives as a horizontal `wheel`, so the whole job is
+telling it apart from the scrolling it looks exactly like — anything under the
+pointer that can still scroll sideways keeps the gesture (the tab strip, a wide
+table, a strip on a page), a mostly-vertical scroll is left alone since
+trackpads leak a little sideways into every one, and once a swipe has done its
+step the rest of it counts for nothing, the glide macOS adds after the fingers
+lift included, so one swipe is one step. It is over when the wheel goes quiet,
+when fingers turn back the other way, or when the glide, having slowed, speeds
+up again — a glide only ever slows, so that is fingers down for a new stroke,
+and a second swipe straight after the first is a step of its own. It works
+over an artifact's page too: the page passes its sideways wheels on to the
+window, which believes a swipe of them only with the pointer over that page.
+The reader is src/renderer/src/lib/swipe.ts, timed by each event's own stamp,
+so a window busy redrawing cannot make a quiet a hand did not.
+
+**The thread pane slides** when it folds away beside the note pane and when it
+comes back — by a swipe, or by `⌥2` from the note pane — on the rail's own
+curve and in the rail's 300 ms.
+It keeps its width the whole way and hangs from its own right edge, so it slides
+out of frame behind the rail rather than being squeezed, and the note pane takes
+the room on the same frames. Turned back halfway, it heads back from where it
+is. Everything else that changes which panes are on screen stays a cut: `⌥⇥`
+swapping a lone pane, and a page given the whole window, which takes it at
+once.
 
 **A note is a file**, and the three things you do to files are all here. Its tab
 and its rail row both offer *Rename…*, which opens the same field a thread's
@@ -241,6 +267,12 @@ both, **Haiku**, from the exchange that opened the thread — the fallback for a
 thread the CLI never got to name, because its first turn was interrupted or
 quit through. With none of them, a thread goes by the first line of its
 opening message, cut at sixty characters.
+
+The window's namer runs when a turn finishes in one of its tabs. A thread
+started on the iPhone, or written into from there, is in no tab, so main
+names it the same way, with the same prompt and the same check of what came
+back (`src/shared/naming.ts`), once a turn the phone asked for is done; the
+window and the phone then take the name like any other title override.
 
 A tab's name follows its thread wherever it comes from. That sounds obvious,
 but the rail and the tab read different things: a name arriving after the tab
@@ -564,6 +596,30 @@ passage. The
 paragraph being read is washed and followed as in a note; in your own turn,
 the paragraph of it.
 
+## A thread from anywhere
+
+The quick prompt's key — ⌃⇧Space to start — works with any app in front. A
+small field comes up across the middle of the screen you are on, a quarter of
+the way down, over a full-screen app too. It is a panel: it takes your keys
+while it is up, and Lanes does not come forward for it, so putting it away
+leaves you exactly where you were.
+
+Under the field, one quiet line: **New thread**, chosen each time it comes
+up, and beside it the thread open in Lanes by name. Each wears its key — `↵`
+on the one chosen, `⌘↵` on the other — and `⇥` moves the choice. `↵` on
+New thread starts a thread in the thread pane with your words as its first
+message, sent at once, and brings Lanes forward on it. Sent to the open
+thread, the words go in as its next message (queued if it is answering),
+past its composer: a draft waiting there stays as it was. A thread being
+answered on the phone takes nothing; the words wait in its composer, and the
+note over it says why.
+
+`esc`, a click anywhere else, or the key again puts the field away and keeps
+the words for the next time, the caret at their end. `⇧↵` is a new line.
+Change the key in *Shortcuts and keys*; it is also the **Shortcuts** menu's
+*Quick Prompt*. `checks/quick-prompt.js` drives it, and
+`checks/quick-prompt.mjs` holds its rules.
+
 ## Threads from your phone
 
 A session you start on your phone into the vault's folder — through the Claude
@@ -643,6 +699,33 @@ answering the switch as the CLI does (`STUB_TRANSCRIPT`, `STUB_RC`,
 `STUB_RC_TURN_MS` in `checks/stand-ins/claude-stub.mjs`). The control request
 is not in the Agent SDK's public types, so a CLI update could change it; the
 card would then say what the CLI said.
+
+## When a thread runs out of context
+
+A thread that fills its context window goes on by itself: Claude Code writes a
+summary of everything so far and carries on from it, in the same transcript. The
+summary is filed as a user line (`isCompactSummary`, shown only in the
+terminal's full transcript view), so Lanes passes over it like any other line
+the CLI injected: it is not a turn of yours, it does not end Claude's turn, ⌘K
+does not search it, and the phone is never handed it. The thread reads as it
+went, every turn before the summary included; the context meter, measured from
+the newest turn, drops back. `checks/carried-over.mjs` proves the reading.
+
+## When background work comes back
+
+Claude often sends agents, or a long command, off in the background and
+answers with what it has so far. When one of them finishes, Claude Code writes
+a notification into the conversation and runs a turn on it by itself, with
+nothing typed: usually a couple of minutes after the answer, sometimes hours.
+Lanes shows that turn as the answer going on: the follow-up's words land under
+the answer they belong to, with the turn's spinner ("Picking up the results")
+while it runs and the time it took added to the answer's own. Read back from
+the transcript later, the answer is the same one message, so a fork or a copy
+counts it the same way. The phone hears the follow-up's words as they come,
+below the answer it already has, and settles on the one message once the turn
+ends. Before, the follow-up took the answer's place on screen: the answer
+showed, went, and another stood there. `checks/follow-up.mjs` (Mac and phone,
+on main's own session) and `checks/agents-back.js` (the pane) prove it.
 
 ## When the usage limit is reached
 

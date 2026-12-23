@@ -19,6 +19,8 @@ import { laneLabel } from '@shared/lanes'
 import { k, t, tn } from '@shared/i18n'
 import { CommentGlyph } from './Comments'
 import GraphGlyph from './GraphGlyph'
+import { usePaper } from '../lib/skin'
+import { PIcon, TTIcon } from './PaperIcon'
 
 /**
  * What a tab holding this thing is doing — the same three facts its glyph in
@@ -43,7 +45,7 @@ export interface PalRow {
    * `artifact` is an `.html` page in the vault, which opens on the right.
    * `graph` is the graph of the vault's notes, which opens on the right too.
    */
-  kind: 'chat' | 'note' | 'artifact' | 'graph' | 'new' | 'newChat' | 'task' | 'prompt' | 'skill' | 'review' | 'comment'
+  kind: 'chat' | 'note' | 'artifact' | 'graph' | 'plugin' | 'new' | 'newChat' | 'task' | 'prompt' | 'skill' | 'review' | 'comment'
   id: string
   title: string
   sub: string
@@ -103,7 +105,7 @@ interface Props {
    * by the id the palette lists it under — its family's root — so a path of it
    * open in a tab answers for the row.
    */
-  openOf: (kind: 'chat' | 'note' | 'artifact' | 'graph', id: string) => OpenMark | null
+  openOf: (kind: 'chat' | 'note' | 'artifact' | 'graph' | 'plugin', id: string) => OpenMark | null
   /** Notes matching on their text, fetched by App as the query settles. */
   contentHits: NoteHit[]
   /** Open tasks matching the query, from the same index pass. */
@@ -117,7 +119,9 @@ interface Props {
   onQueryChange: (q: string) => void
   onClose: () => void
   /** A task opens as the note that holds it — that is where its line lives. */
-  onPick: (kind: 'chat' | 'note' | 'artifact' | 'graph', id: string, newTab: boolean) => void
+  onPick: (kind: 'chat' | 'note' | 'artifact' | 'graph' | 'plugin', id: string, newTab: boolean) => void
+  /** The plugins' sections, found by name: each opens on the right, as its key does. */
+  sections?: { id: string; title: string; plugin: string; key: string | null }[]
   /** The prompts kept in Settings — found by their names after a `/`. */
   prompts: SavedPrompt[]
   /** Runs one: sent at once, or — `send` false — left in a new thread's composer. */
@@ -185,7 +189,22 @@ function foldOnce(raw: string): string {
   return made
 }
 
+/** Paper says the kinds and sorts in sentence case, not tracked capitals. */
+const PAPER_WORD: Record<string, string> = {
+  ALL: k('All'),
+  THREADS: k('Threads'),
+  NOTES: k('Notes'),
+  ARTIFACTS: k('Pages'),
+  TASKS: k('Tasks'),
+  COMMENTS: k('Comments'),
+  WAITING: k('Waiting'),
+  PROMPTS: k('Prompts'),
+  RECENT: k('Recent'),
+  FOLDER: k('Folder')
+}
+
 export default function Palette(p: Props): React.JSX.Element {
+  const paper = usePaper()
   const [q, setQ] = useState('')
   const [kind, setKind] = useState<PalKind>(p.initialKind ?? 'all')
   const [sort, setSort] = useState<PalSort>('recent')
@@ -355,6 +374,18 @@ export default function Palette(p: Props): React.JSX.Element {
         // English always, and the language's own words besides.
         hay: `graph map links network web of notes vault ${t('graph map links network web of notes vault')}`
       } as PalRow)
+      // A plugin's sections, found the same way: by their names and their plugin's.
+      for (const sec of p.sections ?? []) {
+        out.push({
+          kind: 'plugin',
+          id: sec.id,
+          title: sec.title,
+          sub: sec.key ? `${sec.plugin} · ${sec.key}` : sec.plugin,
+          group: null,
+          at: 0,
+          hay: `${sec.title} ${sec.plugin} plugin section`
+        } as PalRow)
+      }
     }
     /*
      * Names, on the one rule the whole app now uses: the phrase if it is there,
@@ -633,7 +664,7 @@ export default function Palette(p: Props): React.JSX.Element {
   const matches = rows.filter((r) => !isOffer(r)).length
   const selRow = rows[sel]
   const selOpen =
-    selRow && (selRow.kind === 'chat' || selRow.kind === 'note' || selRow.kind === 'artifact' || selRow.kind === 'graph')
+    selRow && (selRow.kind === 'chat' || selRow.kind === 'note' || selRow.kind === 'artifact' || selRow.kind === 'graph' || selRow.kind === 'plugin')
       ? p.openOf(selRow.kind, selRow.id)
       : null
   // A name after `/` is looked for among the prompts alone; nothing in the
@@ -698,7 +729,7 @@ export default function Palette(p: Props): React.JSX.Element {
           p.onCreateChat(r.id)
           return
         }
-        p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
+        p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' || r.kind === 'plugin' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
       }
     }
     window.addEventListener('keydown', onKey, true)
@@ -709,7 +740,37 @@ export default function Palette(p: Props): React.JSX.Element {
     items: [T, string][],
     now: T,
     set: (v: T) => void
-  ): React.JSX.Element => (
+  ): React.JSX.Element =>
+    paper ? (
+      // Paper: one sunk track, the chosen word raised off it.
+      <div style={{ display: 'flex', alignItems: 'center', flex: 'none', gap: 1, padding: 2, borderRadius: 9, background: 'var(--chip)' }}>
+        {items.map(([id, label]) => {
+          const on = now === id
+          return (
+            <div
+              key={id}
+              data-pal-seg={id}
+              data-pal-seg-on={on ? '1' : '0'}
+              onClick={() => set(id)}
+              style={{
+                height: 22,
+                padding: '0 9px',
+                display: 'flex',
+                alignItems: 'center',
+                borderRadius: 7,
+                background: on ? 'var(--raise)' : 'transparent',
+                boxShadow: on ? '0 0 0 1px var(--edge), 0 1px 2px rgba(0,0,0,.05)' : 'none',
+                color: on ? 'var(--ink)' : 'var(--ink3)',
+                cursor: 'pointer',
+                font: '500 12px var(--sans)'
+              }}
+            >
+              {t(PAPER_WORD[label] ?? label)}
+            </div>
+          )
+        })}
+      </div>
+    ) : (
     <div style={{ display: 'flex', alignItems: 'center', flex: 'none' }}>
       {items.map(([id, label], i) => {
         const on = now === id
@@ -739,7 +800,7 @@ export default function Palette(p: Props): React.JSX.Element {
         )
       })}
     </div>
-  )
+    )
 
   return (
     <div
@@ -758,13 +819,13 @@ export default function Palette(p: Props): React.JSX.Element {
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
-          width: 620,
+          width: paper ? 690 : 620,
           maxWidth: '100%',
           maxHeight: '100%',
           background: 'var(--sheet)',
-          borderRadius: 6,
+          borderRadius: paper ? 14 : 6,
           overflow: 'hidden',
-          boxShadow: 'var(--sh2)',
+          boxShadow: paper ? '0 0 0 1px var(--edge), var(--sh2)' : 'var(--sh2)',
           display: 'flex',
           flexDirection: 'column'
         }}
@@ -779,20 +840,26 @@ export default function Palette(p: Props): React.JSX.Element {
             borderBottom: '1px solid var(--div)'
           }}
         >
-          <div style={{ font: '400 11px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
-            ⌘K
-          </div>
+          {paper ? (
+            <span style={{ display: 'flex', color: 'var(--mute)', flex: 'none' }}>
+              <PIcon name="search" size={17} />
+            </span>
+          ) : (
+            <div style={{ font: '400 11px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
+              ⌘K
+            </div>
+          )}
           <input
             data-palette-input="1"
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder={t('Search notes and chats — / for prompts and skills')}
             autoFocus
-            style={{ flex: 1, minWidth: 0, font: '400 14px var(--sans)', color: 'var(--ink)' }}
+            style={{ flex: 1, minWidth: 0, font: paper ? '400 15px var(--sans)' : '400 14px var(--sans)', color: 'var(--ink)' }}
           />
           <div
             style={{
-              font: '400 9px var(--mono)',
+              font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)',
               color: 'var(--mute)',
               flex: 'none',
               whiteSpace: 'nowrap'
@@ -813,7 +880,7 @@ export default function Palette(p: Props): React.JSX.Element {
             rowGap: 6,
             padding: '8px 15px',
             borderBottom: '1px solid var(--div)',
-            background: 'var(--card)'
+            background: paper ? 'var(--sheet)' : 'var(--card)'
           }}
         >
           {/* The original design's five, and ours. Tasks and Waiting are not
@@ -838,6 +905,7 @@ export default function Palette(p: Props): React.JSX.Element {
           {/* The sort keeps to the right, and goes under the kinds as one piece
               when a language's words leave no room beside them. */}
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 'none', marginLeft: 'auto' }}>
+            {paper ? null : (
             <div
               style={{
                 font: '400 9px var(--mono)',
@@ -848,6 +916,7 @@ export default function Palette(p: Props): React.JSX.Element {
             >
               {t('SORT')}
             </div>
+            )}
             {seg<PalSort>(
               [
                 ['recent', k('RECENT')],
@@ -860,10 +929,10 @@ export default function Palette(p: Props): React.JSX.Element {
           </div>
         </div>
 
-        <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden' }}>
+        <div ref={listRef} style={{ flex: 1, minHeight: 0, overflowY: 'auto', overflowX: 'hidden', padding: paper ? '6px 0' : undefined }}>
           {rows.map((r, i) => {
             const mark =
-              r.kind === 'chat' || r.kind === 'note' || r.kind === 'artifact' || r.kind === 'graph' ? p.openOf(r.kind, r.id) : null
+              r.kind === 'chat' || r.kind === 'note' || r.kind === 'artifact' || r.kind === 'graph' || r.kind === 'plugin' ? p.openOf(r.kind, r.id) : null
             return (
             <div
               key={`${r.kind}:${r.id}:${i}`}
@@ -894,7 +963,7 @@ export default function Palette(p: Props): React.JSX.Element {
                   p.onCreateChat(r.id)
                   return
                 }
-                p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
+                p.onPick(r.kind === 'chat' || r.kind === 'artifact' || r.kind === 'graph' || r.kind === 'plugin' ? r.kind : 'note', r.id, e.metaKey || e.ctrlKey || p.defaultNewTab)
               }}
               onMouseEnter={() => {
                 if (moved.current) setSel(i)
@@ -908,19 +977,34 @@ export default function Palette(p: Props): React.JSX.Element {
                 display: 'flex',
                 alignItems: 'center',
                 gap: 10,
-                padding: '8px 15px',
-                // The offers standing above the list close with the heavier
-                // rule, so they read as their own band rather than as two
-                // strange rows at the top of the recents.
-                borderBottom: `1px solid ${
-                  isOffer(r) && !isOffer(rows[i + 1] ?? r) ? 'var(--div)' : 'var(--div2)'
-                }`,
-                background: i === sel ? 'var(--hov)' : 'transparent',
-                boxShadow: i === sel ? 'inset 2px 0 0 var(--ink)' : 'none',
+                ...(paper
+                  ? {
+                      // Paper: rows on the sheet, the chosen one on a soft
+                      // rounded ground — never a bar at its edge.
+                      padding: '7px 9px',
+                      margin: '0 6px',
+                      borderRadius: 8,
+                      background: i === sel ? 'var(--sel)' : 'transparent',
+                      marginBottom: isOffer(r) && !isOffer(rows[i + 1] ?? r) ? 6 : 0
+                    }
+                  : {
+                      padding: '8px 15px',
+                      // The offers standing above the list close with the heavier
+                      // rule, so they read as their own band rather than as two
+                      // strange rows at the top of the recents.
+                      borderBottom: `1px solid ${
+                        isOffer(r) && !isOffer(rows[i + 1] ?? r) ? 'var(--div)' : 'var(--div2)'
+                      }`,
+                      background: i === sel ? 'var(--hov)' : 'transparent',
+                      boxShadow: i === sel ? 'inset 2px 0 0 var(--ink)' : 'none'
+                    }),
                 cursor: 'pointer'
               }}
             >
-              {r.kind === 'review' || r.kind === 'comment' ? (
+              {paper ? (
+                <PaperPalGlyph kind={r.kind} open={Boolean(mark)} answering={Boolean(mark?.answering)} unseen={Boolean(mark?.unseen)} />
+              ) : null}
+              {paper ? null : r.kind === 'review' || r.kind === 'comment' ? (
                 <div style={{ width: 13, height: 13, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--ink)', flex: 'none' }}>
                   <CommentGlyph />
                 </div>
@@ -958,6 +1042,12 @@ export default function Palette(p: Props): React.JSX.Element {
               ) : r.kind === 'graph' ? (
                 <span data-pal-glyph={mark ? 'open' : 'closed'} style={{ display: 'flex', margin: '0 1px' }}>
                   <GraphGlyph tab color={mark ? 'var(--ink)' : 'var(--mute)'} />
+                </span>
+              ) : r.kind === 'plugin' ? (
+                <span data-pal-glyph={mark ? 'open' : 'closed'} style={{ display: 'grid', gridTemplateColumns: '4px 4px', gap: 2, margin: '0 1px', flex: 'none' }}>
+                  {[0, 1, 2, 3].map((n) => (
+                    <span key={n} style={{ width: 4, height: 4, borderRadius: 1, background: mark ? 'var(--ink)' : 'var(--mute)' }} />
+                  ))}
                 </span>
               ) : r.kind === 'artifact' ? (
                 // The square the tab wears: a page in a frame.
@@ -1047,7 +1137,7 @@ export default function Palette(p: Props): React.JSX.Element {
                 </div>
                 <div
                   style={{
-                    font: '400 9px var(--mono)',
+                    font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)',
                     color: r.kind === 'new' && createErr ? 'var(--ink)' : 'var(--mute)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
@@ -1070,7 +1160,7 @@ export default function Palette(p: Props): React.JSX.Element {
                 <div
                   data-pal-when="1"
                   style={{
-                    font: '400 9px var(--mono)',
+                    font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)',
                     letterSpacing: '.06em',
                     color: 'var(--mute)',
                     flex: 'none'
@@ -1084,7 +1174,7 @@ export default function Palette(p: Props): React.JSX.Element {
                   data-pal-age="1"
                   title={new Date(r.changed).toLocaleString()}
                   style={{
-                    font: '400 9px var(--mono)',
+                    font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)',
                     color: 'var(--mute)',
                     fontVariantNumeric: 'tabular-nums',
                     flex: 'none'
@@ -1093,12 +1183,16 @@ export default function Palette(p: Props): React.JSX.Element {
                   {age(r.changed)}
                 </div>
               ) : null}
+              {/* Paper says the kind with the icon: the badge stays only where it
+                  says more — found in the text, a page's shortcut, a run. */}
+              {paper && !(r.byText || r.star !== undefined || isRun(r) || r.kind === 'review') ? null : (
               <div
+                data-pal-badge="1"
                 style={{
-                  font: '500 8px var(--mono)',
+                  font: paper ? '500 9px var(--mono)' : '500 8px var(--mono)',
                   letterSpacing: '.12em',
-                  color: 'var(--mute)',
-                  border: '1px solid var(--edge)',
+                  color: paper ? 'var(--faint)' : 'var(--mute)',
+                  border: paper ? 'none' : '1px solid var(--edge)',
                   borderRadius: 3,
                   padding: '2px 5px',
                   flex: 'none'
@@ -1129,8 +1223,11 @@ export default function Palette(p: Props): React.JSX.Element {
                             : t('ARTIFACT')
                           : r.kind === 'graph'
                             ? t('GRAPH')
-                            : t('NOTE')}
+                            : r.kind === 'plugin'
+                              ? t('PLUGIN')
+                              : t('NOTE')}
               </div>
+              )}
             </div>
             )
           })}
@@ -1159,7 +1256,7 @@ export default function Palette(p: Props): React.JSX.Element {
             gap: 12,
             padding: '8px 15px',
             borderTop: '1px solid var(--div)',
-            font: '400 9px var(--mono)',
+            font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)',
             color: 'var(--mute)'
           }}
         >
@@ -1187,5 +1284,57 @@ export default function Palette(p: Props): React.JSX.Element {
         </div>
       </div>
     </div>
+  )
+}
+
+/** A row's kind in Paper: the two-tone icon the rail and the tabs use. */
+function PaperPalGlyph({
+  kind,
+  open,
+  answering,
+  unseen
+}: {
+  kind: string
+  open: boolean
+  answering: boolean
+  unseen: boolean
+}): React.JSX.Element {
+  const box: React.CSSProperties = { width: 18, height: 18, display: 'flex', alignItems: 'center', justifyContent: 'center', flex: 'none' }
+  if (kind === 'chat' && answering)
+    return (
+      <span data-pal-glyph="answering" style={box}>
+        <span className="paper-live" />
+      </span>
+    )
+  const glyph = open ? 'open' : 'closed'
+  const ink = open ? 'var(--ink)' : 'var(--ink3)'
+  if (kind === 'review' || kind === 'comment')
+    return (
+      <span style={{ ...box, color: 'var(--ink2)' }}>
+        <PIcon name="comment" size={16} />
+      </span>
+    )
+  if (kind === 'prompt' || kind === 'skill')
+    return <span style={{ ...box, font: '400 13px var(--mono)', color: 'var(--ink)' }}>/</span>
+  if (kind === 'new' || kind === 'newChat')
+    // A plus in the sans, as text: the row still starts with `+` for whatever reads it.
+    return <span style={{ ...box, font: '300 19px/1 var(--sans)', color: 'var(--ink)' }}>+</span>
+  if (kind === 'graph')
+    return (
+      <span data-pal-glyph={glyph} style={{ ...box, color: ink }}>
+        <PIcon name="graph" size={16} />
+      </span>
+    )
+  if (kind === 'task')
+    return (
+      <span style={box}>
+        <span style={{ width: 12, height: 12, borderRadius: 3, boxShadow: 'inset 0 0 0 1.5px var(--rule)' }} />
+      </span>
+    )
+  const tt = kind === 'chat' ? 'thread' : kind === 'artifact' ? 'page' : kind === 'plugin' ? 'plugin' : 'note'
+  return (
+    <span data-pal-glyph={kind === 'chat' && unseen ? 'unseen' : glyph} style={box}>
+      <TTIcon name={tt} size={17} color={kind === 'chat' && unseen ? 'var(--accent)' : open ? 'var(--ink)' : undefined} />
+    </span>
   )
 }

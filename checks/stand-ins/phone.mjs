@@ -24,7 +24,7 @@
 // It writes only inside /private/tmp (or the system's temp folder): the
 // vault's transcript in ~/.claude/projects — the check's own throwaway one —
 // and the agents file in the check's world.
-import { appendFileSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,7 +32,8 @@ const args = process.argv.slice(2)
 const prepare = args[0] === '--prepare'
 const [vault, session, agents, turnRaw, endRaw] = prepare ? args.slice(1) : args
 
-const TMP = [tmpdir(), '/private/tmp', '/tmp']
+// Both by name and as it really is: macOS's own is under /var, a link to /private/var.
+const TMP = [tmpdir(), realpathSync(tmpdir()), '/private/tmp', '/tmp']
 if (!vault || !TMP.some((t) => vault.startsWith(t + '/'))) {
   console.error('phone.mjs: the vault must be a throwaway one under the temp folder')
   process.exit(2)

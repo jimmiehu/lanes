@@ -5,6 +5,7 @@
     "artifact-csp.mjs",
     "artifact-keys.mjs",
     "limit.mjs",
+    "swipe.mjs",
     "session-clock.mjs",
     "usage.mjs",
     "schedule.mjs",
@@ -25,6 +26,7 @@
     "no-network.mjs",
     "dev-gates.mjs",
     "lane-detect.mjs",
+    "thread-name.mjs",
     "read-only-rule.mjs",
     "vault-roots.mjs",
     "vault-chooser.mjs",
@@ -41,14 +43,22 @@
     "setup-plan.mjs",
     "elsewhere.mjs",
     "link.mjs",
-    "qr.mjs"
+    "recordings.mjs",
+    "qr.mjs",
+    "media.mjs",
+    "from-phone.mjs",
+    "edge-keys.mjs",
+    "quick-prompt.mjs",
+    "release.mjs"
   ],
   "nodeNoStrip": [
     "edit-fuzz.mjs",
     "note-moves.mjs",
     "command-turn.mjs",
+    "carried-over.mjs",
     "context-window.mjs",
     "cli-grant.mjs",
+    "follow-up.mjs",
     "session-prompt.mjs",
     "follow.mjs",
     "follow-check.mjs",
@@ -121,6 +131,10 @@
       "stub": "artifact",
       "timeout": 120
     },
+    "slim-bars.js": {
+      "stub": "artifact",
+      "timeout": 180
+    },
     "artifact-full.js": {
       "stub": "artifact",
       "timeout": 120
@@ -137,6 +151,13 @@
       "stub": "artifact",
       "timeout": 180
     },
+    "edge-menu.js": {
+      "stub": "artifact",
+      "timeout": 180
+    },
+    "quick-prompt.js": {
+      "timeout": 150
+    },
     "artifact-tab-keys.js": {
       "stub": "artifact",
       "timeout": 120
@@ -148,6 +169,18 @@
       "after": "node checks/frame-process.mjs /private/tmp/lanes-check-logs/artifact-sandbox.log"
     },
     "autonomous-ask.js": {},
+    "ask-card-look.js": {
+      "stub": "ask",
+      "timeout": 120,
+      "seed": { "safety": "guarded" },
+      "note": "for --shot: a Guarded question in plain words with the command shown, below an earlier answer's quiet line"
+    },
+    "ask-card.js": {
+      "stub": "ask",
+      "timeout": 150,
+      "seed": { "safety": "guarded" },
+      "after": "grep -q 'Bash(wc \\*)' {vault}/.claude/settings.json && ! grep -q 'Bash(rm' {vault}/.claude/settings.json"
+    },
     "blank-tab.js": {},
     "branch.js": {
       "live": true,
@@ -236,8 +269,31 @@
       "timeout": 150,
       "note": "starts from the most linked note the rail lists (the sample's hub, rim and spoke link each other), clicks its neighbours on the canvas, reads its keystones' pixels, leans on the runner's aged notes for the edited filter, and waits up to one thirty-second sweep for a note it writes"
     },
+    "plugins.js": {
+      "timeout": 150,
+      "env": { "LANES_PLUGIN_FOLDER": "fixtures/plugins/echo" },
+      "note": "adds fixtures/plugins/echo at start; its python3 engine reports what its screen saw through tool `seen`"
+    },
+    "plugin-rituals.js": {
+      "timeout": 150,
+      "env": { "LANES_PLUGIN_FOLDER": "fixtures/plugins/echo" },
+      "note": "echo's ritual `tidy`, run by hand from its screen with the `ok` stand-in, its schedule switched on and off, its thread brought to the front"
+    },
+    "plugin-next.js": {
+      "timeout": 150,
+      "needs": "../lanes-plugins/next/.claude-plugin/plugin.json",
+      "fixture": "make",
+      "make": "TZ=Europe/Berlin python3 -I ../lanes-plugins/next/tests/make_vault.py {vault}",
+      "env": { "LANES_PLUGIN_FOLDER": "../lanes-plugins/next", "TZ": "Europe/Berlin" },
+      "note": "the Next plugin from its checkout beside this repo (SKIP without it) on a vault of made-up to-dos for today; real S and D keys on its screen"
+    },
     "headings.js": {},
     "highlight.js": {
+      "seed": {
+        "theme": "light"
+      }
+    },
+    "link-look.js": {
       "seed": {
         "theme": "light"
       }
@@ -376,9 +432,22 @@
       "note": "The sample's skills are switched off: `/` alone must list the one prompt."
     },
     "prompts-settings.js": {},
+    "pane-slide.js": {},
     "rail-slide.js": {},
     "rail-swipe.js": {},
+    "swipe-page.js": {
+      "stub": "artifact",
+      "timeout": 150
+    },
     "rail.js": {},
+    "agents-back.js": {
+      "env": {
+        "STUB_REPLY": "Here is what I have so far: the beds face south.",
+        "STUB_FOLLOWUP": "Back from the background: reader {n} found the seed list.",
+        "STUB_TRANSCRIPT": "1"
+      },
+      "timeout": 120
+    },
     "read-default.js": {},
     "recent-shelf.js": {},
     "resend.js": {
@@ -439,6 +508,12 @@
     "thread-links.js": {
       "fixture": "thread"
     },
+    "note-media.js": {
+      "fixture": "media",
+      "timeout": 120,
+      "after": "! grep -q 'request fenced' /private/tmp/lanes-check-logs/note-media.log",
+      "note": "photos, a recording, films, a PDF and a picture on the web, embedded both ways, in READ and in WRITE; the web picture is never fetched"
+    },
     "doc-links.js": {
       "fixture": "thread",
       "env": { "LANES_OPEN_LOG": "/private/tmp/lanes-check-logs/doc-links.opened" },
@@ -477,6 +552,29 @@
       "phone": { "turnAt": 25000, "endAt": 45000 },
       "timeout": 150,
       "note": "a stand-in phone (checks/stand-ins/phone.mjs) holds the fixture's thread, takes a turn at 25 s and lets go at 45 s"
+    },
+    "from-phone.js": {
+      "timeout": 180,
+      "env": { "STUB_TRANSCRIPT": "1" },
+      "note": "threads the phone starts (through the link's own door, no network) are offered in a card when you come back to the Mac: open both, Not now, opened from the rail"
+    },
+    "recordings.js": {
+      "timeout": 180,
+      "seed": { "readOnlyFolders": [] },
+      "env": {
+        "STUB_TRANSCRIPT": "1",
+        "LANES_WHISPER_CLI": "checks/stand-ins/whisper-cli.mjs",
+        "LANES_AFCONVERT": "checks/stand-ins/afconvert.mjs",
+        "LANES_WHISPER_MODEL": "checks/stand-ins/ggml-stand-in.bin",
+        "LANES_WHISPER_VAD": "",
+        "LANES_NICE": "none"
+      },
+      "note": "recordings from the phone (through the link's own door, stand-ins for whisper-cli and afconvert): written up, filed into a read-only inbox as the vault's plumbing, a thread started on each, listed in Settings"
+    },
+    "from-phone-look.js": {
+      "timeout": 150,
+      "env": { "STUB_TRANSCRIPT": "1" },
+      "note": "for --shot: the card offering three threads started on the iPhone, as you come back to the Mac"
     },
     "phone-note-mark.js": {
       "note": "a note whose header says source: iPhone carries the rail's phone mark; one that only says it in its body does not"

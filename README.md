@@ -13,14 +13,52 @@ window, and every session run in that folder is a thread on the left.
 
 ## Requirements
 
-- **macOS 12 Monterey or later, on Apple Silicon.**
+- **macOS 12 Monterey or later**, on Apple Silicon or Intel.
 - **Claude Code, installed and signed in.** Tested with **2.1.285**. Install it
   with `curl -fsSL https://claude.ai/install.sh | bash` (see
   <https://code.claude.com/docs/en/setup>), then run `claude` once in Terminal
   and sign in. Lanes finds `claude` through your login shell's `PATH` and the
   usual install directories; if yours lives elsewhere, set `LANES_CLAUDE` to
   its full path.
-- **Node 22.12 or newer**, to build and to run the checks.
+- **Node 22.12 or newer**, only to build it yourself and to run the checks.
+
+## Download
+
+From the [latest release](https://github.com/jimmiehu/lanes/releases/latest),
+download the disk image for your Mac:
+
+- `Lanes-<version>-arm64.dmg` for Apple Silicon (M1 or later);
+- `Lanes-<version>-intel.dmg` for an Intel processor.
+
+The Apple menu → *About This Mac* says which you have. Open the image and drag
+**Lanes** onto **Applications**.
+
+The app is not notarised by Apple yet, so macOS will not open it until you
+say so, once:
+
+1. Open Lanes from Applications. macOS says it could not verify that Lanes
+   is free of malware, and does not open it. Click **Done**, not *Move to
+   Trash*.
+2. Open **System Settings → Privacy & Security** (on macOS 12, System
+   Preferences → Security & Privacy), scroll down to **Security**, and next
+   to "Lanes was blocked…" click **Open Anyway**. The button is there for
+   about an hour after step 1.
+3. Confirm with **Open Anyway** and your password or Touch ID.
+
+From then on Lanes opens like any other app. Each new version asks this
+once. If macOS ever says Lanes is *damaged*, the download is broken:
+download it again, and please open an issue. If you would rather use
+Terminal, `xattr -dr com.apple.quarantine /Applications/Lanes.app` does the
+same as Open Anyway; only do it for a copy you downloaded from this
+repository's releases.
+
+The first launch opens setup (see [First run](#first-run)), which checks
+Claude Code and offers to install it or sign you in when it is missing.
+
+A downloaded Lanes does not update itself yet. When a new release comes out,
+download its image and drag Lanes onto Applications again, replacing the old
+one. Your notes, threads and settings are not inside the app, so they stay
+as they were.
 
 ## Install from source
 
@@ -40,7 +78,12 @@ with `LANES_STATE=/some/dir npm run dev`.
 set one up (`LANES_SIGN_IDENTITY`, or its SHA-1 in `build/.sign-identity`; see
 `build/sign.sh`), and ad hoc otherwise — enough for an app that stays on the
 Mac that built it, not enough to hand to anyone else. It is not notarised.
-
+What the releases carry is made by `build/release.sh`: the same build from a
+tag, put on a disk image, and checked the way a downloaded copy is. With a
+Developer ID certificate and an App Store Connect API key it signs and
+notarises it, so macOS opens it without asking; without them, `--ad-hoc`
+signs it ad hoc, and macOS asks once, as above. The script says how to get
+both.
 `npm run pack` will not write into `~/Library/CloudStorage`, where Dropbox and
 other sync clients keep their folders, or into iCloud Drive's. Their file
 provider stamps every file with extended attributes and puts them back faster
@@ -195,8 +238,8 @@ status bar as its player; ⌥⌘R pauses and goes on
 remote for this Mac over Tailscale, which lists your threads, reads them,
 talks into them by voice and reads the answers aloud, says yes to a question
 and leaves voice notes in your inbox. Every thread still runs here. Pair by
-scanning the code Settings shows ([docs/settings.md](docs/settings.md#iphone);
-the app is in `ios/`).
+scanning the code Settings shows ([docs/settings.md](docs/settings.md#iphone)).
+The iPhone app itself is not public yet.
 
 **English or German.** Lanes speaks German when the Mac lists German before
 English, and English otherwise; **Language** in the panel ⌘, opens picks one for good, and
@@ -246,7 +289,9 @@ else. An artifact — an
 nothing either: its page is served from the vault by Lanes, and may load from the web only if you
 switch on *Let artifacts load from the web* in Settings → Safety, when the
 requests are the page's own, over `https:`, and Lanes still sends nothing of
-its own ([docs/artifacts.md](docs/artifacts.md)). Two things reach further
+its own ([docs/artifacts.md](docs/artifacts.md)). A picture a note embeds
+from the web is not loaded either: it is a link that opens in your browser.
+Two things reach further
 than what you type, and [PRIVACY.md](PRIVACY.md) has both, with the rest of what Lanes sends
 through the CLI: naming a thread the CLI has not named sends the first 600
 characters of its opening message and of Claude's first reply to Haiku,
@@ -272,11 +317,12 @@ all that following made ([PRIVACY.md](PRIVACY.md) has the list).
 
 ## Status
 
-**Early, source-only, v0.2.0.** No signed build to download: you build it
-yourself, and it is not notarised. Lanes asks no server for a newer version on
-its own: the one update it offers is a build made on your Mac, of your own
-checkout or, when you press *Check for updates*, of what your branch's upstream
-has, and only while `npm run follow` is on. Mac only, one vault at a time, the Claude
+**Early.** A download for Apple Silicon and one for Intel are on the releases
+page (not notarised yet, so macOS asks once), or you build it yourself. Lanes asks no server for a newer
+version on its own: a download is replaced by hand with the next one, and the
+one update the app offers is a build made on your Mac, of your own checkout
+or, when you press *Check for updates*, of what your branch's upstream has,
+and only while `npm run follow` is on. Mac only, one vault at a time, the Claude
 Code CLI and nothing else. What is missing or cut is in
 [docs/known-gaps.md](docs/known-gaps.md).
 

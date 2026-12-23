@@ -1,4 +1,6 @@
 import React from 'react'
+import { usePaper } from '../lib/skin'
+import { PIcon, type PName } from './PaperIcon'
 
 /**
  * THE SMALL SIGNS ON A ROW OF ACTIONS.
@@ -28,7 +30,21 @@ export const ICON = {
   failed: 'M2 7a5 5 0 1 0 10 0a5 5 0 1 0 -10 0 M7 4.3v3.3 M7 9.6v.1'
 } as const
 
+/** Each sign's Paper twin: the same word, drawn on Paper's 24-unit grid. */
+const PAPER_OF: Record<string, PName> = {
+  [ICON.copy]: 'copy',
+  [ICON.done]: 'check',
+  [ICON.fork]: 'fork',
+  [ICON.edit]: 'pencil',
+  [ICON.resend]: 'resend',
+  [ICON.pdf]: 'update',
+  [ICON.failed]: 'x'
+}
+
 export function Icon({ d, size = 12 }: { d: string; size?: number }): React.JSX.Element {
+  const paper = usePaper()
+  const twin = paper ? PAPER_OF[d] : undefined
+  if (twin) return <PIcon name={twin} size={size + 3} />
   return (
     <svg
       width={size}

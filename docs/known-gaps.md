@@ -1,18 +1,29 @@
 # Known gaps
 
-What v0.2.0 does not do yet, and what is known to be thinner than the rest.
+What v0.3.0 does not do yet, and what is known to be thinner than the rest.
 Said here so nobody has to find it out. Back to the [README](../README.md).
 
 ## Not built yet
 
-- **No signed, notarised build.** `npm run pack` makes an app signed with your
-  own local certificate if you have one set up (`build/sign.sh`), ad hoc if
-  not. There is no Developer ID signature and no notarisation, so a build
-  copied to another Mac is one macOS will warn about.
-- **Electron's fuses are at their defaults.** Run-as-node, `NODE_OPTIONS`,
-  `--inspect` and the rest are left on, and the asar is not integrity-checked.
-  They are settings on the packaged bundle, and they land with the first
-  signed build.
+- **The download is not notarised yet.** It is signed ad hoc
+  (`build/release.sh --ad-hoc`), so macOS opens it only after *Open Anyway*
+  in Privacy & Security, once per version, and every version is a stranger
+  to macOS's privacy answers and to the keychain: expect to allow Lanes'
+  key ("lanes Safe Storage") again after an update. A Developer ID
+  certificate makes the same script sign and notarise it.
+- **The download does not update itself.** The disk image on the releases
+  page is a whole app, but Lanes does not look for a newer release:
+  you take one by downloading its image and replacing the app. Settings →
+  *Check for updates* still speaks of a clone of the repository, since it is
+  for a Lanes built from source with `npm run follow`.
+- **Your own build is for your own Mac.** `npm run pack` signs with your
+  local certificate if you have one set up (`build/sign.sh`), ad hoc if not,
+  and does not notarise, so a build copied to another Mac is one macOS will
+  warn about. The download is made by `build/release.sh` instead.
+- **Electron's fuses are at their defaults**, on the download too.
+  `NODE_OPTIONS`, `--inspect` and the rest are left on, and the asar is not
+  integrity-checked. Run-as-node has to stay on: the phone link runs on
+  Electron's own Node.
 - **No update check, and no help inside the app.** Lanes asks no server for a
   newer version and downloads nothing. The one update it offers is a build of
   your own checkout, made by `npm run follow` once you turn it on (see the
@@ -154,7 +165,7 @@ Said here so nobody has to find it out. Back to the [README](../README.md).
 - **With the caret in an artifact's page, only some of the app's keys reach
   the window.** A key pressed there is the page's first: ⌥⌘M and ⌥4 are passed
   on always, and the window's own chords — ⌘K, ⌘O, ⌘T, ⇧⌘T, ⌘N, ⌘1–⌘9,
-  ⌥⌘1–⌥⌘9, ⌘[, ⌘], ⌃⇥, ⌥1, ⌥2, ⌥3, ⌥5, ⌥6, ⌥⇥ — when the page did not take them
+  ⌥⌘1–⌥⌘9, ⌘[, ⌘], ⌃⇥, ⌥1, ⌥2, ⌥3, ⌥5, ⌥6, ⌥0, ⌥⇥ — when the page did not take them
   for itself; the menu's keys (⌘W, ⌘R, ⌘Q) work anywhere. ⌘F, ⌘E and the rest
   work again once you click outside the page. A page can say ⌥⌘M or ⌥4 with no key at all; the other
   chords are heard only while the page holds the caret.

@@ -1,0 +1,228 @@
+/*
+ * The Paper skin (Settings → Interface → Look).
+ *
+ * Classic wears no `data-skin`, so nothing here applies to it: the first block
+ * only gives the few tokens Paper adds a Classic value, which is what Classic
+ * already draws, so a component can read them in either skin.
+ *
+ * Paper is the first-run setup's look carried through the app: warm paper and
+ * ink, Inter Tight for titles (bundled, OFL — assets/fonts), the Mac's own SF
+ * for everything else, and ONE hue, an orange that only ever means "now": a
+ * thread at work, where the keys go, something new, Claude changing a note, an
+ * ask. Never buttons, links, lanes, headings, backgrounds, or a bar down the
+ * side of a row.
+ *
+ * Specificity: the light block is `:not([data-theme='dark'])` so it can never
+ * outrank tokens.css's dark block, and the dark block names both attributes.
+ */
+
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/inter-tight-latin-500-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/inter-tight-latin-600-normal.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../assets/fonts/inter-tight-latin-ext-500-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: 'Inter Tight';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../assets/fonts/inter-tight-latin-ext-600-normal.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ---- Classic's values for the tokens Paper adds ---- */
+:root {
+  --title: var(--sans);
+  --titleTrack: normal;
+  --accent: var(--ink);
+  --accbg: var(--sel);
+  /* The two-tone icons' fill. */
+  --ttf: var(--chip);
+}
+
+/* ---- Paper, light ---- */
+:root[data-skin='paper']:not([data-theme='dark']) {
+  --desk: #edebe6;
+  --sheet: #fcfbf8;
+  --card: #f6f4ef;
+  --strip: #f3f1ec;
+  --foot: #f3f1ec;
+  --raise: #ffffff;
+
+  --ink: #1f1e1b;
+  --body: #2f2d29;
+  --ink2: #4d4a44;
+  --ink3: #6a665f;
+  --mute: #7c776f;
+  --faint: #a29d93;
+  --dot: #c9c4b9;
+  --onInk: #fbfaf7;
+
+  --rule: #d2cec5;
+  --hair: #e6e3dc;
+  --edge: #dedad1;
+  --div: #e8e5de;
+  --div2: #efede7;
+  --hr: #e3e0d8;
+  --hov: #efece6;
+  --sel: #ece9e2;
+  --chip: #ece9e2;
+  --bubble: #efece5;
+  --code: #f4f2ed;
+  --inline: #efece5;
+  --wash: #f8f6f1;
+  --washOn: #f6f3ec;
+  --quiet: #f3f1eb;
+  --focus: #cfcabf;
+  --track: #dedad1;
+  --mark: #dedad1;
+  --pinhov: #e3dfd6;
+  --pick: #dedad1;
+
+  --shpOn:
+    0 0 0 1px rgba(31, 30, 27, 0.08),
+    0 2px 5px -2px rgba(31, 30, 27, 0.1),
+    0 22px 50px -20px rgba(31, 30, 27, 0.22);
+  --shpOff:
+    inset 0 0 0 1px rgba(31, 30, 27, 0.06),
+    inset 0 0 0 9999px rgba(31, 30, 27, 0.03);
+
+  --title: 'Inter Tight', var(--sans);
+  --titleTrack: -0.022em;
+  --accent: #c9500f;
+  --accbg: #fbede4;
+  --ttf: #ece9e2;
+}
+
+/* ---- Paper, dark: warm charcoal, the same steps, the orange a shade lighter ---- */
+:root[data-skin='paper'][data-theme='dark'] {
+  --desk: #141413;
+  --sheet: #1b1b1a;
+  --card: #1f1f1d;
+  --strip: #191918;
+  --foot: #171716;
+  --raise: #2a2927;
+
+  --ink: #eceae5;
+  --body: #d9d6cf;
+  --ink2: #c4c1ba;
+  --ink3: #a09d95;
+  --mute: #8f8b83;
+  --faint: #76736c;
+  --dot: #4a4843;
+  --onInk: #1a1a19;
+
+  --rule: #3e3d39;
+  --hair: #2b2a28;
+  --edge: #34332f;
+  --div: #272624;
+  --div2: #21201f;
+  --hr: #2c2b29;
+  --hov: #252422;
+  --sel: #2a2927;
+  --chip: #2a2927;
+  --bubble: #272624;
+  --code: #21201f;
+  --inline: #292826;
+  --wash: #1f1e1d;
+  --washOn: #222120;
+  --quiet: #222120;
+  --focus: #46443f;
+  --track: #3b3a37;
+  --mark: #3b3a37;
+  --pinhov: #33322f;
+  --pick: #3b3a37;
+  --knobOn: #1a1a19;
+  --knobOff: #c4c1ba;
+
+  --title: 'Inter Tight', var(--sans);
+  --titleTrack: -0.022em;
+  --accent: #f0884e;
+  --accbg: #3a2519;
+  --ttf: #2e2d2a;
+}
+
+/* ---- Paper's own pieces ---- */
+
+/* The pulse on a thread at work. Still for anyone who asked for less motion. */
+@keyframes paper-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.paper-live {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: none;
+  animation: paper-pulse 1.6s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .paper-live { animation: none; }
+}
+
+:root[data-skin='paper'] ::-webkit-scrollbar-thumb {
+  background-color: var(--rule);
+}
+
+/* The head's title, in the face the setup's titles are set in. */
+:root[data-skin='paper'] {
+  --headTitle: 600 24px/1.2 var(--title);
+}
+
+/* No bar down the side of a rounded block, anywhere in Paper: a hairline ring instead. */
+:root[data-skin='paper'] {
+  --sideRule: 0 0 0 1px var(--edge);
+}
+
+/*
+ * Segmented choices (Settings, the quick panel, read aloud): in Paper one sunk
+ * track with the chosen word raised off it, in the sans — not boxed capitals
+ * in the mono. Classic draws them inline; these win only under Paper.
+ */
+:root[data-skin='paper'] .seg-t {
+  gap: 1px !important;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--chip);
+  width: max-content;
+  flex-wrap: wrap;
+}
+:root[data-skin='paper'] .seg-i {
+  height: 24px !important;
+  padding: 0 10px !important;
+  border: none !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: var(--ink3) !important;
+  font: 500 12px var(--sans) !important;
+  letter-spacing: normal !important;
+  box-shadow: none !important;
+}
+:root[data-skin='paper'] .seg-i:hover {
+  color: var(--ink) !important;
+}
+:root[data-skin='paper'] .seg-i[data-seg-on='1'] {
+  background: var(--raise) !important;
+  color: var(--ink) !important;
+  box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgba(0, 0, 0, 0.05) !important;
+}

@@ -1,10 +1,12 @@
-import { app, BrowserWindow, dialog, Menu, nativeTheme, session, shell, type MenuItemConstructorOptions } from 'electron'
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { app, BrowserWindow, dialog, Menu, nativeTheme, screen, session, shell, type MenuItemConstructorOptions } from 'electron'
+import { createHash, randomUUID } from 'node:crypto'
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { CliSession, knownFlags } from './cli'
+import { CliSession, knownFlags, setPluginDirs } from './cli'
 import { authStatus, resolveClaude } from './which'
 import { canonicalParent, familyRoot } from '../shared/pathways'
+import { openFolders } from '../shared/lanes'
 import { MODELS, sessionsDir, setVault, VAULT } from './config'
 import {
   createNote,
@@ -34,8 +36,9 @@ import {
   notePath,
   artifactsMoved,
   listArtifacts,
-  mediaPath,
-  saveAttachment
+  saveAttachment,
+  addVaultFile,
+  vaultPath
 } from './notes'
 import {
   actOnArtifact,
@@ -57,8 +60,43 @@ import {
   registerArtifactScheme,
   serveArtifacts
 } from './artifacts'
-import { fenceAllows, isArtifactPath, isArtifactUrl, typeOf, vaultPathOfUrl } from '../shared/artifacts'
-import { MEDIA_MAX } from '../shared/link'
+import { findMedia, serveMedia } from './media'
+import { readPluginUrl } from '../shared/plugins'
+import {
+  pluginAdd,
+  pluginCall,
+  pluginDirsNow,
+  pluginList,
+  pluginLog,
+  pluginRemove,
+  pluginRitualRun,
+  pluginRituals,
+  pluginRitualSchedule,
+  pluginSet,
+  pluginTrust,
+  ritualPrompts,
+  ritualRunChanged,
+  servePlugins,
+  setRitualRunner,
+  stopAllPlugins,
+  windowsOpenAtQuit
+} from './plugins'
+import {
+  closePluginWindow,
+  focusPluginWindow,
+  openPluginWindow,
+  pluginWindowsOpen,
+  pluginWindowsQuitting,
+  pressInPluginWindow,
+  probePluginWindow,
+  sectionOfWindow,
+  sendToPluginWindows,
+  setPluginWindowDeps,
+  sayFromPluginWindow,
+  shootPluginWindow,
+  sizePluginWindow
+} from './pluginWindows'
+import { fenceAllows, isArtifactPath, isArtifactUrl, vaultPathOfUrl } from '../shared/artifacts'
 // The agent every artifact's page is served with, bundled from TypeScript at
 // build time (see `agentScript` in electron.vite.config.ts).
 import AGENT from '../renderer/src/artifact/agent.ts?agent'
@@ -74,6 +112,7 @@ import { locate, openFound, revealFound } from './locate'
 import { loadWindows } from './windows'
 import { checkModel } from './models'
 import { titleFor } from './title'
+import { openingExchange } from '../shared/naming'
 import { runShown, settleRuns, startScheduler } from './scheduler'
 import { driveRefusal } from './guard'
 import { DEV, devEnv } from './dev'
@@ -94,8 +133,40 @@ import {
   updateLanded
 } from './update'
 import { installingPanel, showInstalling } from './installing'
-import { forgetPhone, linkEvent, linkStatus, linkThreadsMoved, pairAgain, startLink, stopLink, switchLink } from './link'
+import {
+  askAsPhone,
+  forgetPhone,
+  inboxOf,
+  linkEvent,
+  linkStatus,
+  linkThreadsMoved,
+  pairAgain,
+  startLink,
+  startRecordingThread,
+  stopLink,
+  switchLink
+} from './link'
+import { recheckRecordings, recordingsOverview, startRecordings } from './recordings'
 import { placeGuides } from './guides'
+import { doneOnMac, phoneStarted, startedOnPhone, watchFromPhone } from './fromPhone'
+import { edgeGoForCheck, edgeMenuTemplate, ownKey, recordingKey, releaseEdgeKeys, setEdgeKeys, setEdgeRecording, wireEdgeKeys } from './edgeKeys'
+import { edgeKeysIn } from '../shared/edge'
+import {
+  closeQuickPrompt,
+  hideQuickPrompt,
+  isQuickPanel,
+  probeQuickPrompt,
+  sendQuickPrompt,
+  setQuickTarget,
+  shootQuickPrompt,
+  sizeQuickPrompt,
+  takeQuickPrompt,
+  toggleQuickPrompt,
+  typeInQuickPrompt,
+  warmQuickPrompt,
+  wireQuickPrompt
+} from './quickPrompt'
+import { quickTargetIn } from '../shared/quick'
 
 /*
  * dev.ts answers "is this the packaged app?" without asking electron, for a
@@ -218,6 +289,22 @@ app.on('web-contents-created', (_e, contents) => {
     if (e.isMainFrame) return
     const rel = vaultPathOfUrl(e.url)
     if (rel !== null && isArtifactPath(rel) && artifactPath(rel) !== null) return
+    // A plugin's screen: only in a frame of the window's own page, and only
+    // into a frame that holds nothing yet or that same section's screen — a
+    // screen never takes another's frame, nor an artifact's (plugins.ts).
+    const screen = readPluginUrl(e.url)
+    if (screen) {
+      let here = ''
+      let top = false
+      try {
+        here = e.frame?.url ?? ''
+        top = Boolean(e.frame?.parent) && !e.frame?.parent?.parent && stays(e.frame?.parent?.url ?? '', OWN_PAGE)
+      } catch {
+        // A frame gone by the time it is asked about goes nowhere.
+      }
+      const was = readPluginUrl(here.replace(/\?r=\d+$/, ''))
+      if (top && (!here || here === 'about:blank' || (was?.plugin === screen.plugin && was?.section === screen.section))) return
+    }
     e.preventDefault()
     const note = noteOfPage(e.url)
     if (note !== null) contents.send('lanes:peekNote', note)
@@ -264,9 +351,17 @@ import type {
 /** One live child process per open session. */
 const sessions = new Map<string, CliSession>()
 let win: BrowserWindow | null = null
-let scheduler: { poke: () => void } | null = null
+let scheduler: ReturnType<typeof startScheduler> | null = null
+/** Whether you have come back to the Mac: the window's focus feeds it (fromPhone.ts). */
+let backWatch: ReturnType<typeof watchFromPhone> | null = null
 /** Set once there is a folder to work in. Until then there is no window to make. */
 let launched = false
+/**
+ * In a driven check, where the debugger last put the pointer, in the window's
+ * page: the system's own pointer never moves for a press or a wheel made
+ * through the debugger, and `lanes:pointer` answers this instead.
+ */
+let checkPointer: { x: number; y: number } | null = null
 
 // The second Lanes asked for this one: the window, brought forward, or made
 // again if it was closed — the app outlives its window on macOS. Not while the
@@ -328,6 +423,51 @@ let refreshTimer: NodeJS.Timeout | null = null
 let sweepTimer: NodeJS.Timeout | null = null
 /** The second look after a turn, for the name the CLI writes late. See `send`. */
 let titleTimer: NodeJS.Timeout | null = null
+
+/** Threads main is naming now, by root: two turns landing together spend one call. */
+const naming = new Set<string>()
+
+/**
+ * NAMES A THREAD THE PHONE STARTED OR WROTE INTO, once a turn it asked for is
+ * done (link.ts) — as the window names one open in a tab (App.tsx
+ * `nameThread`), with the same Haiku call (title.ts), from the exchange that
+ * opened it. The window names a thread when a turn finishes in one of its
+ * tabs, and a thread started on the phone is in none: it went by the first
+ * sixty characters of its opening message for good, on the phone and in the
+ * rail alike.
+ *
+ * A thread with a name of its own is left as it is: a rename, a name either
+ * namer gave it, or the CLI's own. The name is kept as a title override, the
+ * store the rail, the tabs and the phone all read, and the window is told —
+ * its next patch is made from what it holds, and would drop it otherwise.
+ */
+async function nameFromPhone(id: string): Promise<void> {
+  const st = await loadState()
+  const own = threadsCached(st.pathways).find((t) => t.id === id)
+  const root = own?.root ?? familyRoot(st.pathways, id)
+  if (st.titleOverrides?.[root] || own?.named || naming.has(root)) return
+  naming.add(root)
+  try {
+    const opening = async (): Promise<ReturnType<typeof openingExchange>> => {
+      const snap = await loadThread(id, st.pathways, st.pathwayLabels, st.contextWindows)
+      return snap ? openingExchange(snap.messages) : null
+    }
+    // The reply is in the transcript by the turn's `result`, as a rule; one
+    // look more, a moment later, for a disk that was slow to say so.
+    const said = (await opening()) ?? (await new Promise((r) => setTimeout(r, 2000)).then(opening))
+    if (!said) return
+    const title = await titleFor(said.ask, said.reply)
+    if (!title) return
+    const now = await loadState()
+    // Renamed, or named in a tab, while Haiku was answering: that name stands.
+    if (now.titleOverrides?.[root]) return
+    await patchState({ titleOverrides: { ...now.titleOverrides, [root]: title } })
+    tell('lanes:named', { sessionId: root, title })
+    linkThreadsMoved()
+  } finally {
+    naming.delete(root)
+  }
+}
 
 /** Lanes' own process for a session, by pid — what elsewhere.ts leaves out. */
 const ownPid = (id: string): number | undefined => sessions.get(id)?.pid
@@ -486,12 +626,12 @@ function buildMenu(): void {
             // in the editor, the composer, an artifact's page.
             {
               label: t('Read Aloud'),
-              accelerator: 'Alt+CmdOrCtrl+R',
+              accelerator: ownKey('Alt+CmdOrCtrl+R'),
               click: () => win?.webContents.send('lanes:readAloud', 'toggle')
             },
             {
               label: t('Stop Reading Aloud'),
-              accelerator: 'Alt+CmdOrCtrl+.',
+              accelerator: ownKey('Alt+CmdOrCtrl+.'),
               click: () => win?.webContents.send('lanes:readAloud', 'stop')
             },
             { type: 'separator' },
@@ -511,8 +651,9 @@ function buildMenu(): void {
       submenu: [
         {
           label: t('Reload'),
-          accelerator: 'CmdOrCtrl+R',
-          click: () => win?.webContents.send('lanes:reloadPage')
+          accelerator: ownKey('CmdOrCtrl+R'),
+          // In a section's own window, that section's screen loaded again.
+          click: (_item, at) => (sectionWindowOf(at)?.win ?? win)?.webContents.send('lanes:reloadPage')
         },
         { role: 'forceReload', label: t('Force Reload') },
         { role: 'toggleDevTools', label: t('Toggle Developer Tools') },
@@ -524,15 +665,22 @@ function buildMenu(): void {
         { role: 'togglefullscreen', label: t('Toggle Full Screen') }
       ]
     },
+    // The edge menu's shortcuts, each with its key (edgeKeys.ts).
+    edgeMenuTemplate(),
     {
       label: t('Window'),
       submenu: [
         {
           label: t('Close Tab'),
-          accelerator: 'CmdOrCtrl+W',
-          click: () => win?.webContents.send('lanes:closeTab')
+          accelerator: ownKey('CmdOrCtrl+W'),
+          // A section's own window has no tabs: ⌘W there closes it.
+          click: (_item, at) => {
+            const own = sectionWindowOf(at)
+            if (own) closePluginWindow(own.plugin, own.section)
+            else win?.webContents.send('lanes:closeTab')
+          }
         },
-        { role: 'close', label: t('Close Window'), accelerator: 'Shift+CmdOrCtrl+W' },
+        { role: 'close', label: t('Close Window'), accelerator: ownKey('Shift+CmdOrCtrl+W') },
         { role: 'minimize', label: t('Minimize') },
         { type: 'separator' },
         { role: 'front', label: t('Bring All to Front') }
@@ -541,6 +689,10 @@ function buildMenu(): void {
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
+
+/** The section a menu's window is, when the menu was used in a section's own window. */
+const sectionWindowOf = (at: unknown): ReturnType<typeof sectionOfWindow> =>
+  at instanceof BrowserWindow ? sectionOfWindow(at.webContents) : null
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -599,6 +751,12 @@ function createWindow(): void {
     })
   }
 
+  // A key being recorded for an edge shortcut goes to the recorder, never to
+  // the menu or the page: ⌘W pressed to be recorded must not close the tab.
+  win.webContents.on('before-input-event', (e, input) => {
+    if (win && recordingKey(win, input)) e.preventDefault()
+  })
+
   win.on('ready-to-show', () => {
     win?.show()
     // Dev affordance: LANES_CAPTURE=<path> renders once, writes a PNG and quits.
@@ -649,18 +807,79 @@ function createWindow(): void {
          * check in the window's own page logs `lanes-check:press <x> <y>`, and
          * it is pressed there, through the debugger, as the system would press
          * it — or `lanes-check:key <letter>`, a letter typed wherever the focus
-         * is (`alt+3`, ⌥3; `alt+6`, ⌥6; `meta+k`, ⌘K; `meta+shift+t`, ⇧⌘T; `meta+alt+1`, ⌥⌘1; `ctrl+tab`, ⌃⇥; `menu+w`, the menu's
-         * ⌘W; `menu+read` and `menu+stop`, its ⌥⌘R and ⌥⌘.), or `lanes-check:wheel <x> <y>`, the wheel turned there. Only from
+         * is (`alt+3`, ⌥3; `alt+6`, ⌥6; `alt+0`, ⌥0; `meta+k`, ⌘K; `meta+shift+t`, ⇧⌘T; `meta+alt+1`, ⌥⌘1; `ctrl+tab`, ⌃⇥; `menu+w`, the menu's
+         * ⌘W; `menu+read` and `menu+stop`, its ⌥⌘R and ⌥⌘.), or `lanes-check:wheel <x> <y>`, the wheel turned there — or
+         * `lanes-check:wheel <x> <y> <dx> <dy> <ms>`, a trackpad's, made at that time. Only from
          * the window's own page, and only here.
          */
         win?.webContents.on('console-message', (details) => {
           if (details.frame?.parent || !win) return
           const dbg = win.webContents.debugger
-          const m = /^lanes-check:(press|wheel) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)$/.exec(details.message)
-          const k = /^lanes-check:key ([a-z]|alt\+[1-6]|meta\+[a-z1-9]|meta\+shift\+[a-z]|meta\+alt\+[1-9]|ctrl\+tab|menu\+(?:[wr]|read|stop))$/.exec(details.message)
+          const m = /^lanes-check:(press|wheel|move) (\d+(?:\.\d+)?) (\d+(?:\.\d+)?)(?: (-?\d+(?:\.\d+)?) (-?\d+(?:\.\d+)?) (\d+(?:\.\d+)?))?$/.exec(details.message)
+          const k = /^lanes-check:key ([a-z]|alt\+[0-6]|meta\+[a-z1-9]|meta\+shift\+[a-z]|meta\+alt\+[1-9]|ctrl\+tab|menu\+(?:[wr]|read|stop))$/.exec(details.message)
+          /*
+           * AND THE PHONE, AND A RETURN TO THE MAC. `lanes-check:phone-start
+           * <words>` starts a thread as the iPhone does, through the link's own
+           * door (link.ts `askAsPhone`, no network); `lanes-check:back` says you
+           * came back to the Mac, as an unlock or a wake says it (fromPhone.ts).
+           */
+          const ph = /^lanes-check:(phone-start|back)(?: (.{1,400}))?$/.exec(details.message)
+          if (ph?.[1] === 'phone-start') {
+            void askAsPhone('start', { text: ph[2] ?? 'From the phone', id: `check-${Date.now()}`, onTheGo: false })
+            return
+          }
+          if (ph?.[1] === 'back') {
+            win.webContents.send('lanes:back', 'unlock')
+            return
+          }
+          /*
+           * AND A RECORDING FROM THE PHONE (recordings.ts). `lanes-check:phone-recording
+           * meeting|voice <title>` sends one as the phone does, through the link's
+           * own door: its one piece where the pieces go, then the ask. The sound is
+           * what checks/stand-ins/whisper-cli.mjs reads: two sentences, a pause apart.
+           */
+          const pr = /^lanes-check:phone-recording (meeting|voice)(?: (.{1,120}))?$/.exec(details.message)
+          if (pr) {
+            const id = randomUUID()
+            const bytes = Buffer.from('RIFF....WAVE' + JSON.stringify({ t: [[0, 2000, 'Hallo aus dem Raum.'], [4600, 7000, 'Zweiter Punkt: der Garten.']] }))
+            const dir = join(app.getPath('userData'), 'phone-meetings', id)
+            void mkdir(dir, { recursive: true })
+              .then(() => writeFile(join(dir, '0.part'), bytes))
+              .then(() =>
+                askAsPhone('recording', {
+                  id,
+                  kind: pr[1],
+                  title: pr[2] ?? '',
+                  at: Date.now(),
+                  seconds: 7,
+                  count: 1,
+                  sha: createHash('sha256').update(bytes).digest('hex'),
+                  type: 'audio/mp4',
+                  marks: [{ at: 3, kind: 'mark' }]
+                })
+              )
+            return
+          }
+          /*
+           * AND THE SHORTCUTS MENU. `lanes-check:edge <id>` runs that item of
+           * the menu as its accelerator would: a key sent through the
+           * debugger reaches the page, never the menu.
+           */
+          const em = /^lanes-check:edge (\S{1,600})$/.exec(details.message)
+          // And a picture of the window as it is now, beside the check's own (shot-<name>.png).
+          const sh = /^lanes-check:shot ([a-z0-9-]{1,40})$/.exec(details.message)
+          if (sh) {
+            void win.webContents.capturePage().then((img) => writeFile(shot.replace(/\.png$/, '') + `-${sh[1]}.png`, img.toPNG()))
+            return
+          }
+          if (em) {
+            edgeGoForCheck(em[1])
+            return
+          }
           if (!m && !k) return
+          if (m) checkPointer = { x: Number(m[2]), y: Number(m[3]) }
           void (async () => {
-            const chord = /^(alt|meta|meta\+shift|meta\+alt)\+([a-z1-9])$/.exec(k?.[1] ?? '')
+            const chord = /^(alt|meta|meta\+shift|meta\+alt)\+([a-z0-9])$/.exec(k?.[1] ?? '')
             if (k?.[1] === 'menu+w' || k?.[1] === 'menu+r') {
               // The menu's own item, as its accelerator runs it: a key sent
               // through the debugger reaches the page, never the menu.
@@ -672,7 +891,7 @@ function createWindow(): void {
               // ⌥ and a digit, ⌘ and a letter or a digit, ⌃⇥ — typed wherever
               // the caret is, as the system types them.
               const [mod, ch] = chord ? [chord[1], chord[2]] : ['ctrl', 'tab']
-              const digit = /^[1-9]$/.test(ch)
+              const digit = /^[0-9]$/.test(ch)
               const key = {
                 key: ch === 'tab' ? 'Tab' : mod === 'meta+shift' ? ch.toUpperCase() : ch,
                 code: ch === 'tab' ? 'Tab' : digit ? `Digit${ch}` : `Key${ch.toUpperCase()}`,
@@ -685,6 +904,15 @@ function createWindow(): void {
               const key = { key: k[1], code: `Key${k[1].toUpperCase()}`, windowsVirtualKeyCode: k[1].toUpperCase().charCodeAt(0) }
               await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyDown', text: k[1], ...key })
               await dbg.sendCommand('Input.dispatchKeyEvent', { type: 'keyUp', ...key })
+            } else if (m?.[1] === 'wheel' && m[4] !== undefined) {
+              // A trackpad's wheel, sideways or not, made at a time of the
+              // check's (ms since the epoch), with the pointer there first.
+              const at = { x: Number(m[2]), y: Number(m[3]), timestamp: Number(m[6]) / 1000 }
+              await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at })
+              await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', ...at, deltaX: Number(m[4]), deltaY: Number(m[5]) })
+            } else if (m?.[1] === 'move') {
+              // The pointer moved there, nothing pressed: the edge of the window touched.
+              await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Number(m[2]), y: Number(m[3]) })
             } else if (m?.[1] === 'wheel') {
               await dbg.sendCommand('Input.dispatchMouseEvent', { type: 'mouseWheel', x: Number(m[2]), y: Number(m[3]), deltaX: 0, deltaY: 40 })
             } else if (m) {
@@ -728,11 +956,18 @@ function createWindow(): void {
     }
   })
 
+  // Another app had the window and it is back in front: you are back, and the
+  // window offers what the phone started meanwhile (fromPhone.ts).
+  win.on('blur', () => backWatch?.blurred())
+  win.on('focus', () => backWatch?.focused())
+
   // Closed is gone. Every `win?.` after this is a no-op rather than a call into
   // a destroyed window — which is what a scheduled run, or a turn left running
   // when the window closed, would otherwise make on every event.
   win.on('closed', () => {
     win = null
+    // Off the Mac the app quits with its window; the quick prompt's hidden panel must not hold it open.
+    if (process.platform !== 'darwin') closeQuickPrompt()
   })
 
   // Where its links go, and where it may itself go, is decided for every
@@ -795,6 +1030,16 @@ async function prunedState(): Promise<AppState> {
 /** The language the Mac asks for, out of the ones Lanes speaks (src/shared/i18n.ts). */
 const systemLang = (): Lang => systemLangOf(app.getPreferredSystemLanguages())
 
+/** Dark, as the app is: the ground a section's window opens on before its page paints. */
+let lookDark = false
+const darkOf = (theme: string): boolean => theme === 'dark' || (theme === 'auto' && nativeTheme.shouldUseDarkColors)
+
+/** What a section's own window wears of the app: its theme, its text size, its highlight, its language. */
+function lookOf(st: AppState): { theme: AppState['theme']; textScale: number; measure: number; highlight: AppState['highlight']; lang: Lang; skin: AppState['skin'] } {
+  lookDark = darkOf(st.theme)
+  return { theme: st.theme, textScale: st.textScale, measure: st.measure, highlight: st.highlight, lang: langOf(st.language, systemLang()), skin: st.skin === 'paper' ? 'paper' : 'classic' }
+}
+
 /** What the setup window needs of main: the app's own page, the system's pickers, the sample. */
 const setupDeps: SetupDeps = {
   load: (w, search) => (RENDERER_URL ? w.loadURL(`${RENDERER_URL}?${search}`) : w.loadFile(INDEX, { search })),
@@ -838,7 +1083,7 @@ async function setUpAgain(asked = false): Promise<{ ok: boolean; reason?: string
   await notesChanged()
   const st = await loadState()
   setLanes(st.lanes)
-  setReadOnlyFolders(foldersIn(st.readOnlyFolders))
+  setReadOnlyFolders(foldersIn(st.readOnlyFolders), openFolders(st))
   setLang(langOf(st.language, systemLang()))
   buildMenu()
   // The window closed meanwhile (the app outlives it on macOS): made again.
@@ -866,7 +1111,7 @@ app.whenReady().then(async () => {
   {
     const st = await loadState()
     setLanes(st.lanes)
-    setReadOnlyFolders(foldersIn(st.readOnlyFolders))
+    setReadOnlyFolders(foldersIn(st.readOnlyFolders), openFolders(st))
   }
   // Before any turn can report its context: the windows the CLI has said.
   await loadWindows()
@@ -885,6 +1130,20 @@ app.whenReady().then(async () => {
    */
   const web = async (): Promise<boolean> => (await loadState()).flags.artifactsWeb === true
   serveArtifacts({ agent: AGENT, web })
+  // A note's pictures, sounds and films, from the vault (media.ts).
+  serveMedia()
+  // A plugin's screens, from its engine (plugins.ts); what its engine says goes to the window,
+  // and to every section shown in a window of its own (pluginWindows.ts).
+  servePlugins((channel, payload) => {
+    win?.webContents.send(channel, payload)
+    sendToPluginWindows(channel, payload)
+  })
+  setPluginWindowDeps({
+    load: setupDeps.load,
+    main: () => (win && !win.isDestroyed() ? win : null),
+    dark: () => lookDark
+  })
+  setPluginDirs(pluginDirsNow)
   const devOrigin = RENDERER_URL ? new URL(RENDERER_URL).origin : null
   session.defaultSession.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
@@ -973,20 +1232,9 @@ app.whenReady().then(async () => {
     return res
   })
   handle('lanes:resolveLink', (_e, target: string) => resolveLink(target))
-  // A picture or a sound a note embeds (`![[photo.jpg]]`): its bytes, through the asset guard.
-  handle('lanes:noteMedia', async (_e, target: unknown, from: unknown) => {
-    if (typeof target !== 'string') return null
-    const rel = mediaPath(target, typeof from === 'string' ? from : null)
-    const type = rel === null ? null : typeOf(rel)
-    if (rel === null || type === null) return null
-    try {
-      const full = join(VAULT, rel)
-      if ((await stat(full)).size > MEDIA_MAX) return null
-      return { type, base64: (await readFile(full)).toString('base64') }
-    } catch {
-      return null
-    }
-  })
+  // A picture, a sound, a film or a document a note embeds (`![[photo.jpg]]`):
+  // where it is, and the `lanes-media:` address it is drawn from. See media.ts.
+  handle('lanes:mediaFind', (_e, target: unknown, from: unknown) => findMedia(target, from))
   handle('lanes:title', (_e, ask: string, reply: string) => titleFor(ask, reply))
   handle('lanes:modelCheck', (_e, cliId: string) => checkModel(cliId))
   handle('lanes:notePdf', (_e, path: string) => exportNotePdf(path))
@@ -1028,6 +1276,8 @@ app.whenReady().then(async () => {
     // Checked at the door: a key of the wrong type is dropped, the rest lands.
     const clean = sanitizeStatePatch(patch)
     const next = await patchState(clean)
+    // A thread the phone started, opened here: no longer offered (fromPhone.ts).
+    if (Array.isArray(clean.visited)) void doneOnMac(clean.visited.filter(isSessionId))
     // A prompt saved may be a schedule set, and the switch may have just been
     // turned on: asked now, not in thirty seconds.
     if ('prompts' in clean || 'flags' in clean) scheduler?.poke()
@@ -1040,11 +1290,15 @@ app.whenReady().then(async () => {
       tell('lanes:lanes', lanesIn(next.lanes))
       tell('lanes:threads', threadsCached(next.pathways))
     }
-    if ('readOnlyFolders' in clean) setReadOnlyFolders(foldersIn(next.readOnlyFolders))
+    if ('readOnlyFolders' in clean || 'phoneLink' in clean) setReadOnlyFolders(foldersIn(next.readOnlyFolders), openFolders(next))
     // Another language: the menu is built again in it, and every dialog after.
     if ('language' in clean) {
       setLang(langOf(next.language, systemLang()))
       buildMenu()
+    }
+    // The look a section's own window wears follows the app's, as it changes.
+    if ('theme' in clean || 'textScale' in clean || 'highlight' in clean || 'language' in clean || 'measure' in clean || 'skin' in clean) {
+      sendToPluginWindows('lanes:look', lookOf(next))
     }
     return next
   })
@@ -1064,8 +1318,180 @@ app.whenReady().then(async () => {
   // Artifacts: what a tab opens on, the poll's one number, ⌘K's list, and the
   // page's source as text. Each path through `artifactPath` (artifacts.ts).
   handle('lanes:artifactInfo', (_e, path: string) => artifactInfo(path))
+  // PLUGINS (plugins.ts): the list, and what Settings → Plugins does to one —
+  // adding is main's own folder dialog, trusting and removing ask in main's
+  // own dialog. A screen's calls to its engine come through the window, held
+  // there to the frame that is the screen, and here to what MCP Apps allows.
+  handle('lanes:pluginList', () => pluginList())
+  handle('lanes:pluginAdd', () => pluginAdd(win))
+  handle('lanes:pluginSet', (_e, id: unknown, patch: unknown) =>
+    typeof id === 'string' && typeof patch === 'object' && patch !== null ? pluginSet(id, patch as { enabled?: unknown; threads?: unknown }) : false
+  )
+  handle('lanes:pluginTrust', (_e, id: unknown) => (typeof id === 'string' ? pluginTrust(id, win) : false))
+  handle('lanes:pluginRemove', (_e, id: unknown) => (typeof id === 'string' ? pluginRemove(id, win) : false))
+  handle('lanes:pluginLog', (_e, id: unknown) => (typeof id === 'string' ? pluginLog(id) : false))
+  // A plugin's rituals (plugins.ts): how they stand, one run now, a schedule
+  // switched. The window asks only for the screen in front, after a press there.
+  handle('lanes:pluginRituals', (_e, id: unknown) => (typeof id === 'string' ? pluginRituals(id) : []))
+  // A section in a window of its own (pluginWindows.ts): opened from the app's window, brought forward, listed.
+  const twoNames = (a: unknown, b: unknown): a is string => typeof a === 'string' && typeof b === 'string'
+  handle('lanes:pluginDetach', (_e, plugin: unknown, section: unknown) =>
+    twoNames(plugin, section) ? openPluginWindow(plugin, section as string) : false
+  )
+  handle('lanes:pluginWindowFocus', (_e, plugin: unknown, section: unknown) =>
+    twoNames(plugin, section) ? focusPluginWindow(plugin, section as string) : false
+  )
+  handle('lanes:pluginWindowsOpen', () => pluginWindowsOpen())
+  handle('lanes:pluginWindowLook', async () => lookOf(await loadState()))
+  /*
+   * What a section's window asks of the app's window — only from a window
+   * this app opened for a section, about that section: put it back in a pane;
+   * close; words for a thread's composer; a ritual's thread in front; a new
+   * thread, started with its words; a vault page, in a tab of its own. The
+   * app's window comes forward for each but a close.
+   */
+  handle('lanes:pluginWindowAsk', async (e, op: unknown, arg: unknown) => {
+    const at = sectionOfWindow(e.sender)
+    if (!at) return false
+    const main = win && !win.isDestroyed() ? win : null
+    const front = (): void => {
+      if (!main) return
+      if (main.isMinimized()) main.restore()
+      main.show()
+      main.focus()
+    }
+    const id = `${at.plugin}/${at.section}`
+    if (op === 'close') return closePluginWindow(at.plugin, at.section)
+    if (!main) return false
+    if (op === 'back') {
+      main.webContents.send('lanes:pluginOpenHere', id)
+      front()
+      closePluginWindow(at.plugin, at.section)
+      return true
+    }
+    if (op === 'message' && typeof arg === 'string' && arg.trim()) {
+      main.webContents.send('lanes:pluginDraft', { id, text: arg.slice(0, 20_000) })
+      front()
+      return true
+    }
+    if (op === 'start' && typeof arg === 'string' && arg.length <= 40_000) {
+      let d: unknown = null
+      try {
+        d = JSON.parse(arg)
+      } catch {
+        return false
+      }
+      const o = (typeof d === 'object' && d !== null ? d : {}) as { text?: unknown; title?: unknown }
+      const text = typeof o.text === 'string' ? o.text.slice(0, 20_000) : ''
+      const title = typeof o.title === 'string' ? o.title.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
+      if (!text.trim()) return false
+      main.webContents.send('lanes:pluginStart', { id, text, title })
+      front()
+      return true
+    }
+    if (op === 'page' && typeof arg === 'string') {
+      const a = await artifactInfo(arg)
+      if (!a) return false
+      main.webContents.send('lanes:openArtifact', a.path)
+      front()
+      return true
+    }
+    if (op === 'thread' && typeof arg === 'string' && isSessionId(arg)) {
+      main.webContents.send('lanes:pluginThread', arg)
+      front()
+      return true
+    }
+    return false
+  })
+  // The checks' door to a section's window: what it shows, a press in it, a size. Development captures only.
+  if (devEnv('LANES_CAPTURE')) {
+    handle('lanes:devPluginWindow', (_e, op: unknown, plugin: unknown, section: unknown, a: unknown, b: unknown) => {
+      if (!twoNames(plugin, section)) return null
+      if (op === 'probe') return probePluginWindow(plugin, section as string)
+      if (op === 'press' && typeof a === 'number' && typeof b === 'number') return pressInPluginWindow(plugin, section as string, a, b)
+      if (op === 'size' && typeof a === 'number' && typeof b === 'number') return sizePluginWindow(plugin, section as string, a, b)
+      // Words handed over from the window's own page, as its screen's ui/message hands them.
+      if (op === 'say' && typeof a === 'string') return sayFromPluginWindow(plugin, section as string, a)
+      // A picture of it, beside the check's own shot (LANES_CAPTURE names where that goes).
+      if (op === 'shot' && typeof a === 'string' && /^[a-z0-9-]{1,40}$/.test(a)) {
+        const shot = devEnv('LANES_CAPTURE') ?? ''
+        return shootPluginWindow(plugin, section as string, shot.replace(/\.png$/, '') + `-${a}.png`)
+      }
+      return null
+    })
+  }
+  handle('lanes:pluginRitualRun', (_e, id: unknown, ritual: unknown) =>
+    typeof id === 'string' && typeof ritual === 'string' ? pluginRitualRun(id, ritual) : { ok: false, why: 'invalid' }
+  )
+  handle('lanes:pluginRitualSchedule', (_e, id: unknown, ritual: unknown, on: unknown) =>
+    typeof id === 'string' && typeof ritual === 'string' && typeof on === 'boolean' ? pluginRitualSchedule(id, ritual, on) : false
+  )
+  handle('lanes:pluginCall', (_e, plugin: unknown, method: unknown, params: unknown) =>
+    typeof plugin === 'string' && typeof method === 'string' ? pluginCall(plugin, method, params) : { error: { code: -32600, message: 'invalid' } }
+  )
   handle('lanes:artifactMtime', (_e, path: string) => artifactMtime(path))
   handle('lanes:artifactsList', () => listArtifacts())
+  // Where the pointer is in the window's page — CSS px from the top left of
+  // its content — or null when it is not over the window: what a swipe an
+  // artifact's page passed on is believed by. A wheel is turned where the
+  // pointer is, and the window cannot see the pointer over a page, a frame of
+  // its own (App.tsx, the trackpad).
+  // The edge menu's shortcuts, each with its key: the Shortcuts menu made
+  // again from them, and the ones whose globe is on registered with the Mac.
+  // Answers which of those the Mac refused (edgeKeys.ts).
+  handle('lanes:edgeKeys', (_e, list: unknown) => setEdgeKeys(edgeKeysIn(list)))
+  // A key being recorded, or no longer: the keys held anywhere let go meanwhile.
+  handle('lanes:edgeRecording', (_e, on: unknown) => setEdgeRecording(on === true))
+  /*
+   * THE QUICK PROMPT (quickPrompt.ts). The app's window says which thread is
+   * open in it and takes the words sent; only the panel's own page sends
+   * them, puts itself away and says how tall it is.
+   */
+  const fromApp = (e: Electron.IpcMainInvokeEvent): boolean => Boolean(win && !win.isDestroyed() && e.sender === win.webContents)
+  handle('lanes:quickTarget', (e, id: unknown, title: unknown) => {
+    if (!fromApp(e)) return false
+    setQuickTarget(quickTargetIn(id, title))
+    return true
+  })
+  handle('lanes:quickTake', (e) => (fromApp(e) ? takeQuickPrompt() : null))
+  handle('lanes:quickSend', (e, text: unknown, where: unknown) => (isQuickPanel(e.sender) ? sendQuickPrompt(text, where) : false))
+  handle('lanes:quickHide', (e) => {
+    if (!isQuickPanel(e.sender)) return false
+    hideQuickPrompt()
+    return true
+  })
+  handle('lanes:quickSize', (e, h: unknown) => {
+    if (!isQuickPanel(e.sender)) return false
+    sizeQuickPrompt(h)
+    return true
+  })
+  // The checks' door to the panel: brought up, looked at, typed in, pictured. Development captures only.
+  if (devEnv('LANES_CAPTURE')) {
+    handle('lanes:devQuick', async (_e, op: unknown, arg: unknown) => {
+      if (op === 'open') {
+        await toggleQuickPrompt()
+        return probeQuickPrompt()
+      }
+      if (op === 'probe') return probeQuickPrompt()
+      if (op === 'type' && typeof arg === 'string' && arg.length <= 2000) return typeInQuickPrompt(arg)
+      if (op === 'shot' && typeof arg === 'string' && /^[a-z0-9-]{1,40}$/.test(arg)) {
+        const shot = devEnv('LANES_CAPTURE') ?? ''
+        return shootQuickPrompt(shot.replace(/\.png$/, '') + `-${arg}.png`)
+      }
+      return null
+    })
+  }
+  handle('lanes:pointer', (e) => {
+    const from = BrowserWindow.fromWebContents(e.sender)
+    if (!from) return null
+    if (checkPointer) return checkPointer
+    const p = screen.getCursorScreenPoint()
+    const b = from.getContentBounds()
+    const z = e.sender.getZoomFactor() || 1
+    const x = (p.x - b.x) / z
+    const y = (p.y - b.y) / z
+    return x < 0 || y < 0 || x > b.width / z || y > b.height / z ? null : { x, y }
+  })
   handle('lanes:artifactSource', (_e, path: string) => openArtifactSource(path))
   // Whether the frame shows that artifact's own page, read off the frame's
   // address, which only main can: a link inside a page can take its frame to
@@ -1330,10 +1756,11 @@ app.whenReady().then(async () => {
    * id against the refusal it emitted, and how wide a yes is comes from its
    * own record of that refusal, never from the request returned with it.
    */
-  handle('lanes:answer', (_e, request: unknown, approved: unknown) => {
+  handle('lanes:answer', (_e, request: unknown, approved: unknown, always: unknown) => {
     const said = (request ?? {}) as { sessionId?: unknown; id?: unknown }
     if (!isSessionId(said.sessionId)) return false
-    void sessions.get(said.sessionId)?.answer({ id: said.id }, approved === true)
+    // Always is a wish, not a rule: which rule is main's own record's (cli.ts `answer`).
+    void sessions.get(said.sessionId)?.answer({ id: said.id }, approved === true, approved === true && always === true)
     return true
   })
 
@@ -1349,6 +1776,14 @@ app.whenReady().then(async () => {
     return switchLink(on === true)
   })
   handle('lanes:linkPairAgain', () => pairAgain())
+  // Settings → iPhone → Recordings: what writes them up, where they go, the newest few.
+  handle('lanes:recordings', () => recordingsOverview())
+  handle('lanes:recordingsCheck', () => recheckRecordings())
+  // The threads the phone started that are not opened here yet, and the card letting them go.
+  handle('lanes:fromPhone', () => phoneStarted())
+  handle('lanes:fromPhoneDone', (_e, ids: unknown) =>
+    doneOnMac(Array.isArray(ids) ? ids.filter(isSessionId) : [])
+  )
   handle('lanes:linkForget', async () => {
     const st = await loadState()
     await patchState({ phoneLink: { ...st.phoneLink, on: false } })
@@ -1365,9 +1800,33 @@ app.whenReady().then(async () => {
 
   // Runs a quit left running are said to have stopped before anything reads them.
   await settleRuns()
+  // The edge menu's keys make the menu again as they change, and open in this window.
+  wireEdgeKeys({ rebuild: buildMenu, window: () => win, prompt: () => void toggleQuickPrompt() })
+  // The quick prompt's panel: the app's own page in it; its words go to this window, made again if it was closed.
+  wireQuickPrompt({
+    load: (w, search) => (RENDERER_URL ? w.loadURL(`${RENDERER_URL}?${search}`) : w.loadFile(INDEX, { search })),
+    mainWindow: () => {
+      if (!win || win.isDestroyed()) createWindow()
+      return win as BrowserWindow
+    },
+    checking: Boolean(devEnv('LANES_CAPTURE'))
+  })
   buildMenu()
+  backWatch = watchFromPhone({
+    tell: (l) => tell('lanes:fromPhone', l),
+    back: (why) => tell('lanes:back', why)
+  })
   createWindow()
   startSweeping()
+  // Made ahead, hidden, a moment after the window: the first press of its key shows it at once.
+  setTimeout(() => warmQuickPrompt(), 2500)
+  // The sections that were in windows of their own when Lanes quit, back where they stood.
+  void loadState().then((st) => {
+    lookDark = darkOf(st.theme)
+    return windowsOpenAtQuit()
+  }).then((list) => {
+    for (const w of list) void openPluginWindow(w.plugin, w.section)
+  })
   void startLink({
     state: loadState,
     threads: async () => threads((await loadState()).pathways),
@@ -1378,12 +1837,14 @@ app.whenReady().then(async () => {
     session: (id) => sessions.get(id),
     sessionFor: (opts) => sessionFor(opts),
     heldElsewhere: async (id) => (await lookElsewhere(0)).list.some((x) => x.id === id),
+    started: (id, text) => startedOnPhone(id, text),
     file: async (id, lane) => {
       const st = await loadState()
       await patchState({ laneOverrides: { ...st.laneOverrides, [id]: lane } })
       // The window holds the state it patches from: told, or its next patch would drop this.
       tell('lanes:filed', { sessionId: id, lane })
     },
+    name: (id) => nameFromPhone(id),
     listNotes,
     readNote,
     createNote: async (name, into) => {
@@ -1408,6 +1869,67 @@ app.whenReady().then(async () => {
     },
     changed: (status) => tell('lanes:link', status)
   })
+  /*
+   * RECORDINGS FROM THE PHONE (recordings.ts): written up by whisper.cpp here,
+   * filed into the vault, a thread started on each. Started whether or not the
+   * link is on, so what came before Lanes last quit is finished now.
+   */
+  const userData = app.getPath('userData')
+  void startRecordings({
+    dir: join(userData, 'phone-recordings'),
+    pieces: join(userData, 'phone-meetings'),
+    whisperDir: join(userData, 'whisper'),
+    settings: async () => {
+      const p = (await loadState()).phoneLink
+      return {
+        notesInto: p?.notesInto ?? '',
+        meetingsInto: p?.meetingsInto ?? '',
+        threads: p?.recordingThreads !== false,
+        afterMeeting: p?.afterMeeting ?? '',
+        afterVoice: p?.afterVoice ?? ''
+      }
+    },
+    inbox: inboxOf,
+    hasFolder: async (rel) => {
+      const r = vaultPath(rel)
+      if (r === null) return false
+      try {
+        return (await stat(join(VAULT, r))).isDirectory()
+      } catch {
+        return false
+      }
+    },
+    readVault: async (rel) => {
+      const r = vaultPath(rel)
+      if (r === null) return null
+      try {
+        return await readFile(join(VAULT, r), 'utf8')
+      } catch {
+        return null
+      }
+    },
+    addFile: async (folder, name, body) => {
+      const res = await addVaultFile(folder, name, body)
+      // Main's own write re-signs the index: the window is told, or the file stays out of the rail.
+      if (res.ok) {
+        dropWeights()
+        void listNotes().then((n) => tell('lanes:notes', n))
+      }
+      return res
+    },
+    skills: async () => (await listSkills()).map((s) => s.id),
+    startThread: (text) => startRecordingThread(text),
+    changed: () => {
+      tell('lanes:recordings', null)
+    },
+    overrides: {
+      cli: devEnv('LANES_WHISPER_CLI'),
+      model: devEnv('LANES_WHISPER_MODEL'),
+      vad: devEnv('LANES_WHISPER_VAD'),
+      convert: devEnv('LANES_AFCONVERT'),
+      nice: devEnv('LANES_NICE') === 'none' ? null : undefined
+    }
+  })
   startUpdates({
     tell,
     // A reply anywhere is said first: it lands on its own, while a question
@@ -1430,14 +1952,19 @@ app.whenReady().then(async () => {
       sessions.delete(id)
     },
     tell,
-    hasWindow: () => Boolean(win && !win.isDestroyed())
+    hasWindow: () => Boolean(win && !win.isDestroyed()),
+    // A plugin's rituals: run as its saved prompts, each on its own switch.
+    extra: ritualPrompts,
+    onRun: ritualRunChanged
   })
+  setRitualRunner((prompt) => scheduler?.runNow(prompt) ?? Promise.resolve(false))
 
   app.on('activate', () => {
     // Going in: the panel says so, and no window opens on the app that is leaving.
     const installing = installingPanel()
     if (installing) return installing.show()
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    // The quick prompt's hidden panel is no window of the app's: with only it left, the window is made again.
+    if (BrowserWindow.getAllWindows().filter((w) => !isQuickPanel(w.webContents)).length === 0) createWindow()
   })
 })
 
@@ -1473,6 +2000,12 @@ app.on('before-quit', (e) => {
   // panel while it is prepared, and the quit waits for that.
   const installing = installOnQuit()
   stopLink()
+  // A section's window closed by the quit opens again at the next start.
+  pluginWindowsQuitting()
+  stopAllPlugins()
+  // The edge menu's keys held anywhere on the Mac, given back, and the quick prompt's panel closed.
+  releaseEdgeKeys()
+  closeQuickPrompt()
   for (const s of sessions.values()) s.kill()
   if (refreshTimer) clearTimeout(refreshTimer)
   if (sweepTimer) clearInterval(sweepTimer)

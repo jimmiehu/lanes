@@ -13,7 +13,8 @@ import {
   type Follow
 } from './Runs'
 import { parseNote, sliceHeading, type NoteBlock } from '@shared/doc'
-import { mediaKind } from '@shared/artifacts'
+import { isWeb, wikiMedia, type MediaRef } from '@shared/media'
+import { mountMedia } from '../lib/media'
 import type { Run } from '@shared/blocks'
 import { offsetAtPoint, plainToRaw } from '../lib/sourceAt'
 import { classify } from '@shared/mdLive'
@@ -294,55 +295,19 @@ function EmbedShell({
 }
 
 /**
- * `![[photo.jpg]]` / `![[voice.m4a]]` — a picture, or a sound to play, from the
- * vault: as the phone keeps them, in `attachments/` beside the note. Read through
- * main's asset guard; a picture comes as a data: address and a sound as a blob:,
- * the two the window's policy lets in.
+ * `![[photo.jpg]]`, `![[voice.m4a]]`, `![[clip.mov]]`, `![a diagram](assets/x.png)`,
+ * `![[report.pdf]]` — the file, drawn where the line is: by the same drawing
+ * WRITE puts under its line (lib/media.ts), so the two never disagree. A
+ * double-click goes to its line in WRITE, as on any other block.
  */
-function MediaEmbed({ target, from }: { target: string; from: string }): React.JSX.Element {
-  const kind = mediaKind(target)
-  const [src, setSrc] = useState<string | null | undefined>(undefined)
-
+function MediaEmbed({ media, from }: { media: MediaRef; from: string }): React.JSX.Element {
+  const box = useRef<HTMLDivElement>(null)
+  const { target, alt, width, web } = media
   useEffect(() => {
-    let live = true
-    let made: string | null = null
-    setSrc(undefined)
-    void window.lanes.noteMedia(target, from).then((got) => {
-      if (!live) return
-      if (!got) return setSrc(null)
-      if (kind === 'image') return setSrc(`data:${got.type};base64,${got.base64}`)
-      const raw = atob(got.base64)
-      const bytes = new Uint8Array(raw.length)
-      for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-      made = URL.createObjectURL(new Blob([bytes], { type: got.type }))
-      setSrc(made)
-    })
-    return () => {
-      live = false
-      if (made) URL.revokeObjectURL(made)
-    }
-  }, [target, from, kind])
-
-  const label = target.slice(target.lastIndexOf('/') + 1)
-  if (src === undefined) return <EmbedShell muted>{t('Loading {label}…', { label })}</EmbedShell>
-  if (src === null) return <EmbedShell muted>{t('Could not find “{label}”.', { label })}</EmbedShell>
-  if (kind === 'audio') {
-    return (
-      <div data-embed="1" style={{ margin: '4px 0' }}>
-        <audio controls preload="metadata" src={src} style={{ width: '100%', maxWidth: 420, height: 36 }} />
-      </div>
-    )
-  }
-  return (
-    <div data-embed="1" style={{ margin: '6px 0' }}>
-      <img
-        src={src}
-        alt={label}
-        draggable={false}
-        style={{ display: 'block', maxWidth: '100%', maxHeight: 520, borderRadius: 6, boxShadow: 'inset 0 0 0 1px var(--edge)' }}
-      />
-    </div>
-  )
+    if (!box.current) return
+    return mountMedia(box.current, { target, alt, width, web }, { note: from })
+  }, [target, alt, width, web, from])
+  return <div ref={box} data-embed="1" />
 }
 
 /** `![[note]]` / `![[note#Heading]]` — the target's own content, inline. */
@@ -977,8 +942,22 @@ export default function Doc({
                 <div style={{ width: '100%', height: 1, background: 'var(--hr)' }} />
               </div>
             )
-          case 'embed':
-            if (mediaKind(b.target) !== null) return <MediaEmbed key={i} target={b.target} from={path} />
+          case 'image':
+            return (
+              <div key={i} {...hot(b)}>
+                <MediaEmbed media={{ target: b.src, alt: b.alt, width: null, web: isWeb(b.src) }} from={path} />
+              </div>
+            )
+          case 'embed': {
+            // `![[photo.jpg]]`: the file. `![[note]]`: the note, transcluded.
+            const media = wikiMedia(b.target)
+            if (media) {
+              return (
+                <div key={i} {...hot(b)}>
+                  <MediaEmbed media={media} from={path} />
+                </div>
+              )
+            }
             return (
               <Embed
                 key={i}
@@ -989,6 +968,7 @@ export default function Doc({
                 visited={chain}
               />
             )
+          }
           case 'code':
             /*
              * The chip belongs to this WRAPPER and not to the card below it, so

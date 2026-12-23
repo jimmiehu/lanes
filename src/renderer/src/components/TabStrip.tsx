@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TabState } from '../state/pane'
 import GraphGlyph from './GraphGlyph'
+import { usePaper } from '../lib/skin'
+import { PIcon, TTIcon } from './PaperIcon'
+
+/** A plugin's section on its tab: four small squares, a screen of its own. */
+function PluginGlyph({ color }: { color: string }): React.JSX.Element {
+  const sq = { width: 3, height: 3, borderRadius: 0.5, background: color }
+  return (
+    <span style={{ display: 'grid', gridTemplateColumns: '3px 3px', gap: 2, flex: 'none' }}>
+      <span style={sq} />
+      <span style={sq} />
+      <span style={sq} />
+      <span style={sq} />
+    </span>
+  )
+}
 import { t } from '@shared/i18n'
 import { useCopied } from '../lib/useCopied'
 
@@ -46,6 +61,34 @@ interface Props {
    * stays when its head is folded away.
    */
   trail?: React.ReactNode
+  /**
+   * The bars folded away (⌥0): the row is all that is left above the content,
+   * and the window's top bar with it — so it sits higher, and where it is
+   * empty it is what the window is dragged by.
+   */
+  slim?: boolean
+  /** At least this far in from the left, in px: the window's own buttons are over it. */
+  insetLeft?: number
+  /** This strip's pane is the one the keys go to: in Paper, its selected tab's icon is orange. */
+  focused?: boolean
+}
+
+/**
+ * A tab's kind, in Paper: its two-tone icon, or — a thread mid-turn — the
+ * orange pulse. In the focused pane the selected tab's icon is orange: where
+ * the keys go.
+ */
+function PaperKind({ tab, on, focused }: { tab: TabState; on: boolean; focused: boolean }): React.JSX.Element {
+  if (tab.kind === 'chat' && tab.pending)
+    return (
+      <span data-tab-live="1" style={{ width: 14, display: 'flex', justifyContent: 'center', flex: 'none' }}>
+        <span className="paper-live" />
+      </span>
+    )
+  const color = on && focused ? 'var(--accent)' : on ? 'var(--ink2)' : 'var(--faint)'
+  if (tab.kind === 'graph') return <PIcon name="graph" size={14} style={{ color }} />
+  const name = tab.kind === 'note' ? 'note' : tab.kind === 'plugin' ? 'plugin' : tab.kind === 'artifact' ? 'page' : 'thread'
+  return <TTIcon name={name} size={14} color={color} />
 }
 
 /**
@@ -130,14 +173,14 @@ interface Grip {
  * among the others: laid out from the group's first left edge, a gap apart —
  * which is where the row will draw them when the new order is taken.
  */
-function lefts(group: Slot[], from: number, to: number): Map<string, number> {
+function lefts(group: Slot[], from: number, to: number, gap = GAP): Map<string, number> {
   const others = group.filter((_, k) => k !== from)
   const seq = [...others.slice(0, to), group[from], ...others.slice(to)]
   const out = new Map<string, number>()
   let x = group[0]?.left ?? 0
   for (const s of seq) {
     out.set(s.key, x)
-    x += s.width + GAP
+    x += s.width + gap
   }
   return out
 }
@@ -162,8 +205,10 @@ function EdgeDot({ side, at, onClick }: { side: 'left' | 'right'; at: number; on
         alignItems: 'center',
         justifyContent: 'center',
         cursor: 'pointer',
-        zIndex: 3
-      }}
+        zIndex: 3,
+        // Pressed, never dragged by — the row may be what drags the window.
+        WebkitAppRegion: 'no-drag'
+      } as React.CSSProperties}
     >
       <div
         style={{
@@ -210,6 +255,9 @@ function EdgeDot({ side, at, onClick }: { side: 'left' | 'right'; at: number; on
  * Pinned tabs move among pinned ones, the rest among the rest.
  */
 export default function TabStrip(p: Props): React.JSX.Element {
+  const paper = usePaper()
+  // Paper's tabs are chips, which carry their own air: they sit close.
+  const tabGap = paper ? 4 : GAP
   const track = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ i: number; x: number; y: number } | null>(null)
 
@@ -376,7 +424,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
       dragged.current = true
       const to = keep ? g.to : g.from
       const s = g.group[g.from]
-      const landed = (lefts(g.group, g.from, to).get(key) ?? s.left) - s.left
+      const landed = (lefts(g.group, g.from, to, tabGap).get(key) ?? s.left) - s.left
       // Settle into the gap, then take the new order — by then every tab is
       // already drawn where the new order puts it, so nothing jumps.
       setDrag({ key, group: g.group, from: g.from, dx: landed, to, settling: true })
@@ -406,7 +454,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
   }
 
   /** Where each tab of the dragged group is drawn, as an offset from where it stands. */
-  const landing = drag ? lefts(drag.group, drag.from, drag.to) : null
+  const landing = drag ? lefts(drag.group, drag.from, drag.to, tabGap) : null
   const shift = (key: string): React.CSSProperties => {
     if (!drag || !landing) return {}
     const k = drag.group.findIndex((s) => s.key === key)
@@ -444,13 +492,20 @@ export default function TabStrip(p: Props): React.JSX.Element {
   // An edge with more beyond it fades, so a tab half out of sight reads as going on.
   const fade = `linear-gradient(to right, ${view.left ? 'transparent 0, #000 28px' : '#000 0'}, ${view.right ? '#000 calc(100% - 28px), transparent 100%' : '#000 100%'})`
 
+  // What the window is dragged by, with the top bar folded away: the row
+  // where nothing is. Everything on it that is pressed says no-drag.
+  const dragsWindow = p.slim ? ({ WebkitAppRegion: 'drag' } as React.CSSProperties) : null
+  const noDrag = p.slim ? ({ WebkitAppRegion: 'no-drag' } as React.CSSProperties) : null
   return (
     <div
+      data-tabrow-slim={p.slim ? '1' : undefined}
       style={{
         flex: 'none',
         display: 'flex',
         justifyContent: 'center',
-        padding: `15px ${p.padX} 0`
+        padding: `${p.slim ? 7 : 15}px ${p.padX} 0`,
+        ...(p.insetLeft ? { paddingLeft: `max(${p.padX}, ${p.insetLeft}px)` } : null),
+        ...dragsWindow
       }}
     >
       {/* The row: the column the strip stands on. The tabs scroll inside it;
@@ -462,7 +517,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
           maxWidth: p.measure,
           display: 'flex',
           alignItems: 'flex-end',
-          gap: GAP,
+          gap: tabGap,
           position: 'relative'
         }}
       >
@@ -475,12 +530,13 @@ export default function TabStrip(p: Props): React.JSX.Element {
             minWidth: 0,
             display: 'flex',
             alignItems: 'flex-end',
-            gap: GAP,
+            gap: tabGap,
             position: 'relative',
             overflowX: 'auto',
             overflowY: 'hidden',
             userSelect: 'none',
-            maskImage: view.left || view.right ? fade : undefined
+            maskImage: view.left || view.right ? fade : undefined,
+            ...noDrag
           }}
         >
           {order.map(({ t: tb, i }, slot) => {
@@ -513,7 +569,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  maxWidth: mono ? 'none' : 180,
+                  maxWidth: mono ? 'none' : paper ? 240 : 180,
                   // Held at a readable width as the row fills — but a short
                   // title is never padded out to it.
                   minWidth: mono ? 0 : Math.min(TITLE_MIN, Math.round(40 + [...tb.title].length * 6.6)),
@@ -521,13 +577,23 @@ export default function TabStrip(p: Props): React.JSX.Element {
                   // Extra air rather than a rule: spacing is how everything else
                   // in this design groups.
                   marginLeft: slot === firstLoose && anyPinned ? PIN_GAP : 0,
-                  paddingBottom: 7,
-                  borderBottom: `1px solid ${on ? 'var(--ink)' : 'transparent'}`,
+                  ...(paper
+                    ? {
+                        // Paper: the selected tab is a raised chip with a hairline, not a rule under it.
+                        height: 28,
+                        padding: '0 5px 0 9px',
+                        borderRadius: 7,
+                        background: on ? 'var(--raise)' : 'transparent',
+                        boxShadow: on ? '0 0 0 1px var(--edge), 0 1px 2px rgba(31,30,27,.05)' : undefined
+                      }
+                    : { paddingBottom: 7, borderBottom: `1px solid ${on ? 'var(--ink)' : 'transparent'}` }),
                   cursor: 'pointer',
                   ...shift(tb.key)
                 }}
               >
-                {isNote ? (
+                {paper ? (
+                  <PaperKind tab={tb} on={on} focused={p.focused !== false} />
+                ) : isNote ? (
                   <div
                     style={{
                       width: 3,
@@ -540,6 +606,10 @@ export default function TabStrip(p: Props): React.JSX.Element {
                 ) : tb.kind === 'graph' ? (
                   <span data-tab-kind="graph" style={{ display: 'flex' }}>
                     <GraphGlyph tab color={on ? 'var(--ink)' : 'var(--dot)'} />
+                  </span>
+                ) : tb.kind === 'plugin' ? (
+                  <span data-tab-kind="plugin" style={{ display: 'flex' }}>
+                    <PluginGlyph color={on ? 'var(--ink)' : 'var(--dot)'} />
                   </span>
                 ) : tb.kind === 'artifact' ? (
                   // A page in a frame: a square drawn as its edge.
@@ -607,7 +677,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
                     style={{
                       flex: 1,
                       minWidth: 0,
-                      font: `${on || tb.unseen ? 500 : 400} 11.5px var(--sans)`,
+                      font: `${on || tb.unseen ? 500 : 400} ${paper ? 12.5 : 11.5}px var(--sans)`,
                       // A tab with something waiting on it reads a step nearer
                       // than the ones that have nothing.
                       color: on ? 'var(--ink)' : tb.unseen ? 'var(--ink2)' : 'var(--mute)',
@@ -619,6 +689,9 @@ export default function TabStrip(p: Props): React.JSX.Element {
                     {tb.title}
                   </div>
                 )}
+                {paper && tb.unseen && !on ? (
+                  <span data-tab-new="1" style={{ width: 6, height: 6, borderRadius: 99, background: 'var(--accent)', flex: 'none' }} />
+                ) : null}
 
                 {!mono ? (
                   <div
@@ -696,7 +769,8 @@ export default function TabStrip(p: Props): React.JSX.Element {
               font: '500 8.5px var(--mono)',
               letterSpacing: '.08em',
               cursor: 'pointer',
-              flex: 'none'
+              flex: 'none',
+              ...noDrag
             }}
           >
             {p.tabs.length}
@@ -717,7 +791,8 @@ export default function TabStrip(p: Props): React.JSX.Element {
             alignItems: 'center',
             justifyContent: 'center',
             cursor: 'pointer',
-            flex: 'none'
+            flex: 'none',
+            ...noDrag
           }}
         >
           <svg
@@ -736,7 +811,7 @@ export default function TabStrip(p: Props): React.JSX.Element {
         {p.trail ? (
           <>
             <div style={{ flex: 1, minWidth: 0 }} />
-            <div data-tab-trail="1" style={{ display: 'flex', alignItems: 'center', gap: 2, marginBottom: 5, flex: 'none' }}>
+            <div data-tab-trail="1" style={{ display: 'flex', alignItems: 'center', gap: 2, marginBottom: 5, flex: 'none', ...noDrag }}>
               {p.trail}
             </div>
           </>
@@ -936,6 +1011,8 @@ function TabListRow({
         />
       ) : tab.kind === 'graph' ? (
         <GraphGlyph tab color={on ? 'var(--ink)' : 'var(--dot)'} />
+      ) : tab.kind === 'plugin' ? (
+        <PluginGlyph color={on ? 'var(--ink)' : 'var(--dot)'} />
       ) : tab.kind === 'artifact' ? (
         <div
           style={{
@@ -1037,7 +1114,7 @@ function TabMenu({
   y: number
   pinned: boolean
   starred: boolean
-  kind: 'chat' | 'note' | 'artifact' | 'graph'
+  kind: 'chat' | 'note' | 'artifact' | 'graph' | 'plugin'
   home: boolean
   headHidden: boolean
   many: boolean
@@ -1068,12 +1145,12 @@ function TabMenu({
     // same thing to ask for. An artifact is called what its page says, so it
     // is not renamed here; it is starred — a bookmark, in the rail's Starred,
     // the Pages bar and ⌥⌘1–9. The graph has neither: it is the vault's,
-    // and called what it is.
-    ...(kind === 'artifact' || kind === 'graph' ? [] : [{ label: t('Rename…'), act: onRename }]),
+    // and called what it is, and so has a plugin's section.
+    ...(kind === 'artifact' || kind === 'graph' || kind === 'plugin' ? [] : [{ label: t('Rename…'), act: onRename }]),
     { label: pinned ? t('Unpin tab') : t('Pin tab'), act: onPin },
     // An artifact may be home: the page the top bar's house (⌥4) brings back.
     ...(kind === 'artifact' ? [{ label: home ? t('Stop using as home') : t('Use as home'), act: onHome }] : []),
-    ...(kind === 'graph'
+    ...(kind === 'graph' || kind === 'plugin'
       ? []
       : [
           {

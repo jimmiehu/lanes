@@ -69,7 +69,18 @@ ok('a pairing link with no key, a bad port or another scheme is no pairing',
 
 /* ---------- what the phone may ask ---------- */
 
-ok('a send carries words, and is on the go unless it says not', JSON.stringify(L.readSend({ text: '  hi  ' })) === '{"text":"hi","onTheGo":true,"id":null}' && L.readSend({ text: 'x', onTheGo: false }).onTheGo === false)
+ok('a send carries words, and is on the go unless it says not', JSON.stringify(L.readSend({ text: '  hi  ' })) === '{"text":"hi","onTheGo":true,"id":null,"files":[]}' && L.readSend({ text: 'x', onTheGo: false }).onTheGo === false)
+ok('a send names its photos and files by vault path, inside the vault, once each, ten at most',
+  JSON.stringify(L.readSend({ text: 'x', files: ['in/attachments/a.jpg', '/in/attachments/b.pdf', 'in/attachments/a.jpg'] }).files) === '["in/attachments/a.jpg","in/attachments/b.pdf"]' &&
+  L.readSend({ text: 'x', files: ['../etc/passwd', '.lanes/x.png', 'a/../b.jpg', 7, null, 'a\\b.jpg'] }).files.length === 0 &&
+  L.readSend({ text: 'x', files: 'a.jpg' }).files.length === 0 &&
+  L.readSend({ text: 'x', files: Array.from({ length: 14 }, (_, i) => `a/${i}.jpg`) }).files.length === L.PHONE_FILES_MAX)
+ok('a PDF from the phone is kept under the name it came with',
+  L.readAttach({ type: 'application/pdf', data: Buffer.from('%PDF-1.7').toString('base64'), name: 'Invoice March.pdf' })?.name === 'Invoice March.pdf' &&
+  L.attachName('Invoice March.pdf', 'application/pdf') === 'Invoice March.pdf' && L.attachName('Invoice.jpg', 'application/pdf') === null &&
+  /^\d{4}-\d{2}-\d{2} \d{2}\.\d{2}\.\d{2} file\.pdf$/.test(L.attachmentName(L.ATTACH_TYPES['application/pdf'].kind, Date.now(), 'pdf')))
+ok('a photo goes to Claude as a picture only as one of the four the model takes',
+  L.INLINE_IMAGE_TYPES.jpg === 'image/jpeg' && L.INLINE_IMAGE_TYPES.png === 'image/png' && L.INLINE_IMAGE_TYPES.pdf === undefined && L.INLINE_IMAGE_TYPES.heic === undefined)
 ok('a send with no words, too many or none at all is refused', L.readSend({ text: '   ' }) === null && L.readSend({ text: 'x'.repeat(L.MAX_WORDS + 1) }) === null && L.readSend(null) === null && L.readSend({ text: 7 }) === null)
 ok('a new thread names a lane by id, or none', L.readStart({ text: 'x', lane: 'garden' }).lane === 'garden' && L.readStart({ text: 'x', lane: '../etc' }).lane === null)
 ok('an answer is an id and a yes or a no, and nothing looser', L.readAnswer({ id: 'r1', yes: true })?.yes === true && L.readAnswer({ id: 'r1', yes: 'yes' }) === null && L.readAnswer({ yes: true }) === null)
@@ -288,7 +299,7 @@ child.stdout.setEncoding('utf8').on('data', (c) => {
         m.op === 'hello' ? { ok: true, data: { version: 1, mac: 'test' } }
           : m.op === 'say' ? { ok: true, audio: Buffer.from('ID3fake').toString('base64'), type: 'audio/mpeg' }
             : m.op === 'page' ? { ok: true, bytes: Buffer.from('<h1>Plan</h1>').toString('base64'), type: 'text/html; charset=utf-8', headers: { 'Content-Security-Policy': "default-src lanes-page:", 'Set-Cookie': 'x=1', 'Access-Control-Allow-Origin': '*' } }
-            : m.op === 'pages' || m.op === 'threadLinked' || m.op === 'pathThreads' || m.op === 'pageAct' || m.op === 'pageStar' || m.op === 'attach' || m.op === 'noteWrite' || m.op === 'meetingPart' || m.op === 'meeting' ? { ok: true, data: { got: m.op, args: m.args } }
+            : m.op === 'pages' || m.op === 'threadLinked' || m.op === 'pathThreads' || m.op === 'pageAct' || m.op === 'pageStar' || m.op === 'attach' || m.op === 'noteWrite' || m.op === 'meetingPart' || m.op === 'meeting' || m.op === 'recording' || m.op === 'recordingState' ? { ok: true, data: { got: m.op, args: m.args } }
             : m.op === 'send' ? { ok: true, data: { got: m.args } }
               : { ok: false, status: 404, error: 'op' }
       child.stdin.write(JSON.stringify({ t: 'res', id: m.id, ...answer }) + '\n')
@@ -352,6 +363,10 @@ r = await call('POST', '/v1/meetings/part', { key: token, body: { id: MEETING, i
 ok('a 4 MB piece of a meeting reaches main', r.status === 200 && JSON.parse(r.body).got === 'meetingPart', String(r.body).slice(0, 200))
 r = await call('POST', '/v1/meetings', { key: token, body: { id: MEETING, text: 'w '.repeat(200 * 1024) } })
 ok('so does a meeting with a long transcript', r.status === 200 && JSON.parse(r.body).got === 'meeting', String(r.body).slice(0, 200))
+r = await call('POST', '/v1/recordings', { key: token, body: { id: MEETING, kind: 'voice', count: 1 } })
+ok('a recording sent whole reaches main as one', r.status === 200 && JSON.parse(r.body).got === 'recording', String(r.body).slice(0, 200))
+r = await call('GET', `/v1/recordings/state?id=${MEETING}`, { key: token })
+ok('and where it stands is asked by its id', r.status === 200 && JSON.parse(r.body).got === 'recordingState' && JSON.parse(r.body).args?.query?.id === MEETING, String(r.body).slice(0, 200))
 r = await call('POST', '/v1/say', { key: token, body: { text: 'Beds two and four.' } })
 ok('a line said comes back as audio', r.status === 200 && r.type === 'audio/mpeg' && r.body.toString() === 'ID3fake')
 

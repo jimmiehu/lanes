@@ -13,6 +13,8 @@
  *    page it serves, which is how the frame talks to the window.
  */
 
+import { embedKind } from './media.ts'
+
 export const SCHEME = 'lanes-artifact'
 
 /** An artifact is a file with one of these names. */
@@ -42,6 +44,9 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   jpeg: 'image/jpeg',
   gif: 'image/gif',
   webp: 'image/webp',
+  avif: 'image/avif',
+  heic: 'image/heic',
+  heif: 'image/heif',
   svg: 'image/svg+xml',
   ico: 'image/x-icon',
   woff: 'font/woff',
@@ -51,21 +56,25 @@ export const ASSET_TYPES: Readonly<Record<string, string>> = {
   mp3: 'audio/mpeg',
   m4a: 'audio/mp4',
   wav: 'audio/wav',
+  aac: 'audio/aac',
+  ogg: 'audio/ogg',
+  flac: 'audio/flac',
   mp4: 'video/mp4',
+  m4v: 'video/mp4',
+  mov: 'video/quicktime',
   webm: 'video/webm'
 }
 
 /**
  * What a note shows of a file it embeds on a line of its own (`![[photo.jpg]]`,
- * `![[voice.m4a]]`): a picture, a sound to play, or nothing (null), when the
- * embed is a note's and is drawn as one. Photos and recordings made on the phone
- * are kept this way, in `attachments/` beside the note.
+ * `![[voice.m4a]]`, `![[clip.mov]]`): a picture, a sound or a film to play, or
+ * nothing (null), when the embed is a note's and is drawn as one — or a
+ * document, drawn as a card (shared/media.ts). Photos and recordings made on
+ * the phone are kept this way, in `attachments/` beside the note.
  */
-export function mediaKind(path: string): 'image' | 'audio' | null {
-  const ext = extensionOf(path)
-  if (ext === 'png' || ext === 'jpg' || ext === 'jpeg' || ext === 'gif' || ext === 'webp') return 'image'
-  if (ext === 'm4a' || ext === 'mp3' || ext === 'wav') return 'audio'
-  return null
+export function mediaKind(path: string): 'image' | 'audio' | 'video' | null {
+  const k = embedKind(path)
+  return k === 'file' ? null : k
 }
 
 /** A path's extension, lowercased, without the dot — `''` when it has none. */
@@ -200,6 +209,8 @@ export function fenceAllows(url: string, frameUrl: string, web: boolean, devOrig
     return false
   }
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol)) return false
+  // A plugin's screen reaches nothing, whatever the switch says (shared/plugins.ts).
+  if (frameUrl.startsWith('lanes-plugin:')) return false
   const fromArtifact = isArtifactUrl(frameUrl)
   if (devOrigin && !fromArtifact) {
     let d: URL | null = null
@@ -544,6 +555,13 @@ export type AnchorState = 'held' | 'moved' | 'loose'
  *  - `key` — one of the window's own chords ({@link WINDOW_KEYS}) was pressed
  *    with the caret in the page, and the page did not take it for itself.
  *    Heard only while the frame holds the caret, and run as the window's key;
+ *  - `wheel` — a wheel turned sideways over the page: what the window reads
+ *    its two-finger swipe from, which folds the left of the window away and
+ *    brings it back. Its deltas, when it was made (ms since the epoch, so the
+ *    window's clock and the page's agree), and whether the page took it — its
+ *    own handler, or something on it that can still scroll that way. A swipe
+ *    of it is believed only with the pointer over the frame, as main sees
+ *    the pointer, and it folds nothing a person could not fold with ⌥1 or ⌥2;
  *  - `draft` — words the page hands to its thread's composer, unsent, under a
  *    label of its choosing (`window.lanes.draft(label, text)` in the page).
  *    Taken only by the port the window gives the agent (`port`, below), never
@@ -570,6 +588,7 @@ export type AgentMessage =
   | { type: 'commentKey' }
   | { type: 'homeKey' }
   | { type: 'key'; key: WindowKey }
+  | { type: 'wheel'; dx: number; dy: number; at: number; taken: boolean }
   | { type: 'draft'; label: string; text: string }
   | { type: 'act'; seq: number; intent: string }
   | { type: 'stateGet'; seq: number }
@@ -613,6 +632,8 @@ function readRect(v: unknown): Rect | null {
   const h = place(v.h)
   return x === null || y === null || w === null || h === null ? null : { x, y, w, h }
 }
+/** A wheel's delta: any finite number, bounded, fractions kept — a trackpad's are often less than a pixel. */
+const delta = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1e4, Math.min(1e4, v)) : null)
 const STATES: readonly AnchorState[] = ['held', 'moved', 'loose']
 
 /**
@@ -699,6 +720,12 @@ export function readAgentMessage(data: unknown): AgentMessage | null {
       return { type: 'homeKey' }
     case 'key':
       return WINDOW_KEYS.includes(data.key as WindowKey) ? { type: 'key', key: data.key as WindowKey } : null
+    case 'wheel': {
+      const dx = delta(data.dx)
+      const dy = delta(data.dy)
+      const at = typeof data.at === 'number' && Number.isFinite(data.at) ? data.at : null
+      return dx === null || dy === null || at === null ? null : { type: 'wheel', dx, dy, at, taken: data.taken === true }
+    }
     case 'act': {
       // The intent as the agent made it a string — read as an intent by main,
       // which believes nothing of it until then (`readIntent`).
@@ -1158,9 +1185,9 @@ export function fullWith(list: readonly string[], path: string, on: boolean): st
  *    the last; ⌘T a new tab, ⇧⌘T the tab just closed, ⌘N a new note; ⌘[ and
  *    ⌘] back and forward; ⌥⌘1–9 a page starred;
  *  - ⌥1 the rail, ⌥2 the second pane, ⌥3 the page and the whole window, ⌥5
- *    the graph, ⌥6 the Pages bar, ⌥⇥ the other pane — the ⌥ ones not while
- *    the caret is in a field of the page, where ⌥ and a digit type a
- *    character.
+ *    the graph, ⌥6 the Pages bar, ⌥0 the bars folded away, ⌥⇥ the other
+ *    pane — the ⌥ ones not while the caret is in a field of the page, where
+ *    ⌥ and a digit type a character.
  *
  * ⌥4 and ⌥⌘M have words of their own (`homeKey`, `commentKey`). ⌘W, ⌘R and
  * the rest of the menu's keys never needed passing: the menu hears them
@@ -1201,6 +1228,10 @@ export const WINDOW_KEYS = [
   'alt+3',
   'alt+5',
   'alt+6',
+  'alt+7',
+  'alt+8',
+  'alt+9',
+  'alt+0',
   'alt+tab'
 ] as const
 export type WindowKey = (typeof WINDOW_KEYS)[number]
@@ -1238,7 +1269,10 @@ export function windowKeyOf(e: Chord, typing: boolean): WindowKey | null {
   if (e.ctrlKey && !e.metaKey && !e.altKey && tab) return e.shiftKey ? 'ctrl+shift+tab' : 'ctrl+tab'
   if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey && !typing) {
     if (tab) return 'alt+tab'
-    if (digit === '1' || digit === '2' || digit === '3' || digit === '5' || digit === '6') return `alt+${digit}` as WindowKey
+    // ⌥7 to ⌥9: a plugin's section, as its manifest asks (shared/plugins.ts).
+    if (digit === '1' || digit === '2' || digit === '3' || digit === '5' || digit === '6' || digit === '7' || digit === '8' || digit === '9')
+      return `alt+${digit}` as WindowKey
+    if (e.code === 'Digit0') return 'alt+0'
   }
   return null
 }
@@ -1246,7 +1280,7 @@ export function windowKeyOf(e: Chord, typing: boolean): WindowKey | null {
 /** The keydown the window runs for a chord a page passed on: as it would have come, typed in the window. */
 export function windowKeyEvent(k: WindowKey): Chord & { bubbles: true; cancelable: true } {
   const [mods, last] = [k.split('+').slice(0, -1), k.split('+').pop() as string]
-  const digit = /^[1-9]$/.test(last)
+  const digit = /^[0-9]$/.test(last)
   return {
     key: last === 'tab' ? 'Tab' : last,
     code:

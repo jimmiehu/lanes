@@ -1,0 +1,204 @@
+/*
+ * A Guarded question in a thread, and the quiet line its answer leaves
+ * (Pane.tsx, MessageStream.tsx, shared/asks.ts).
+ *
+ * The question is a raised card that says in plain words what Claude wants,
+ * with the command itself one click away; the answer is a single muted line
+ * in the stream, never the reader's bubble. One touch of the accent — the
+ * eyebrow — because this is the one thing on the pane waiting for you.
+ */
+.ask-card {
+  --ask-accent: var(--accent, #c9500f);
+  padding: 14px 16px 12px;
+  border-radius: 12px;
+  background: var(--sheet);
+  box-shadow: 0 0 0 1px var(--edge), 0 1px 2px rgba(31, 30, 27, 0.05), 0 10px 28px rgba(31, 30, 27, 0.1);
+  animation: riseIn 0.16s ease-out;
+}
+[data-theme='dark'] .ask-card {
+  --ask-accent: var(--accent, #f0884e);
+  box-shadow: 0 0 0 1px var(--edge), 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+.ask-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.ask-eb {
+  font: 600 9.5px var(--mono);
+  letter-spacing: 0.17em;
+  color: var(--ask-accent);
+  text-transform: uppercase;
+}
+.ask-kind {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font: 400 11px var(--sans);
+  color: var(--mute);
+}
+.ask-kind svg,
+.ask-scope svg,
+.ask-more svg,
+.quiet-line svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.ask-title {
+  margin-top: 7px;
+  font: 600 14px/1.35 var(--sans);
+  color: var(--ink);
+  letter-spacing: -0.005em;
+}
+.ask-scope {
+  margin-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font: 400 12px/1.4 var(--sans);
+  color: var(--ink3);
+  min-width: 0;
+}
+.ask-scope span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-btns {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.ask-btn {
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 7px;
+  font: 500 12.5px var(--sans);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.ask-btn.yes {
+  background: var(--ink);
+  color: var(--onInk);
+  font-weight: 600;
+}
+.ask-btn.always {
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.ask-btn.no {
+  background: transparent;
+  color: var(--ink2);
+}
+.ask-btn:hover.always {
+  box-shadow: inset 0 0 0 1px var(--ink3);
+}
+.ask-btn:hover.no {
+  background: var(--hov);
+}
+.ask-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.ask-more {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font: 400 12px var(--sans);
+  color: var(--mute);
+  cursor: pointer;
+}
+.ask-more:hover {
+  color: var(--ink2);
+}
+.ask-more svg {
+  transition: transform 0.15s ease;
+}
+.ask-more[data-open='1'] svg {
+  transform: rotate(180deg);
+}
+.ask-cmd {
+  margin-top: 10px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--code);
+  box-shadow: inset 0 0 0 1px var(--div);
+  font: 400 11.5px/1.5 var(--mono);
+  color: var(--ink2);
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 140px;
+  overflow: auto;
+  user-select: text;
+}
+.ask-foot {
+  margin-top: 10px;
+  font: 400 11px/1.45 var(--sans);
+  color: var(--mute);
+}
+.ask-foot code {
+  font: 400 10.5px var(--mono);
+  color: var(--ink3);
+}
+
+/* The answer, in the stream. */
+.quiet-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font: 400 12px/1.5 var(--sans);
+  color: var(--mute);
+  padding: 2px 0;
+  animation: askFade 0.3s ease-out both;
+}
+.quiet-line .ok {
+  color: var(--ok, #2f6b3f);
+}
+[data-theme='dark'] .quiet-line .ok {
+  color: var(--ok, #8fc79b);
+}
+.quiet-line button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  color: var(--mute);
+  text-decoration: underline;
+  text-decoration-color: var(--rule);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.quiet-line button:hover {
+  color: var(--ink2);
+}
+.quiet-line code {
+  flex-basis: 100%;
+  margin-left: 20px;
+  font: 400 11px var(--mono);
+  color: var(--ink3);
+  background: var(--inline);
+  padding: 2px 7px;
+  border-radius: 5px;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+@keyframes askFade {
+  from {
+    opacity: 0;
+  }
+}

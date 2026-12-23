@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { pickVoice, speedOf, type Segment, type SpeechLang, type VoiceLike } from '@shared/speech'
+import { voiceFor } from '@shared/eleven'
 
 /**
  * THE READER: ONE VOICE FOR THE WHOLE WINDOW.
@@ -26,8 +27,10 @@ import { pickVoice, speedOf, type Segment, type SpeechLang, type VoiceLike } fro
  * and played here, the next two asked for while this one plays, so a reading
  * runs on without a gap. Pause is the audio's own, and a new speed is its
  * playback rate. A line ElevenLabs will not say — no key, no credits left, no
- * network — is said by the Mac's voice instead, for the rest of the reading,
- * and the bar says why.
+ * network — is not said by another voice: main asks again through a moment's
+ * trouble (src/main/voice.ts), and when it still fails the reading pauses on
+ * that line, the bar says why, and play asks for it again. Simon, 10 Dec:
+ * "make sure it's always the 11 Labs" — the voice never changes mid-reading.
  *
  * Module state with a hook over it, rather than React state in App: the
  * pane bodies start a reading, the status bar drives it and App's key and
@@ -66,7 +69,7 @@ export interface ReaderState {
   trouble: string | null
   /** Waiting for a line's audio from ElevenLabs. */
   loading: boolean
-  /** Why this reading went over to the Mac's voice: what ElevenLabs answered. */
+  /** Why this reading paused: ElevenLabs could not say the line, in a word. */
   notice: string | null
   /** And ElevenLabs' own words for it — the status and its message — when it gave any. */
   noticeDetail: string | null
@@ -202,7 +205,8 @@ function wordStart(text: string, at: number): number {
 }
 
 function speak(index: number, offset = 0): void {
-  if (cloudVoice(index)) return speakCloud(index)
+  // ElevenLabs is the voice: its line, or a pause that says why — never the Mac's voice instead.
+  if (prefs.engine === 'elevenlabs') return cloudVoice(index) ? speakCloud(index) : cloudFailed(index, 'voice', token)
   const s = synth()
   const job = state.job
   if (!job) return
@@ -307,16 +311,14 @@ let audioAt = -1
 type Refused = { trouble: string; detail?: string }
 let asked = new Map<number, Promise<{ url: string } | Refused>>()
 let askedFor = 0
-/** The reading went over to the Mac's voice: ElevenLabs said no. */
-let macFrom = 0
 
-/** The ElevenLabs voice a segment is read in — its own language's, else the other's — or null for the Mac's. */
+/** The ElevenLabs voice a segment is read in — its own language's, else the other's — or null with none picked. */
 function cloudVoice(index: number): string | null {
   const job = state.job
-  if (prefs.engine !== 'elevenlabs' || !job || macFrom === job.n) return null
+  if (prefs.engine !== 'elevenlabs' || !job) return null
   const seg = job.segments[index]
   if (!seg) return null
-  return prefs.eleven.voices[seg.lang] ?? prefs.eleven.voices.en ?? prefs.eleven.voices.de ?? null
+  return voiceFor(prefs.eleven.voices, seg.lang)
 }
 
 function bridge(): { voiceSay?: (r: unknown) => Promise<{ audio: Uint8Array } | Refused> } {
@@ -352,6 +354,15 @@ function audioOf(index: number): Promise<{ url: string } | Refused> {
           .catch(() => ({ trouble: 'failed' }))
   asked.set(index, p)
   return p
+}
+
+/** The lines from `index` on, asked for again when next wanted: a failed one is not kept as failed. */
+function askAgainFrom(index: number): void {
+  for (const [i, p] of asked) {
+    if (i < index) continue
+    asked.delete(i)
+    void p.then((r) => 'url' in r && URL.revokeObjectURL(r.url))
+  }
 }
 
 /** The audio asked for in a reading before this one: let go. */
@@ -392,7 +403,7 @@ function speakCloud(index: number): void {
   }
   stopAudio()
   ended = false
-  set({ at: index, status: 'playing', waiting: false, trouble: null, loading: true })
+  set({ at: index, status: 'playing', waiting: false, trouble: null, loading: true, notice: null, noticeDetail: null })
   void audioOf(index).then((r) => {
     if (mine !== token || state.job?.n !== job.n) return
     if ('trouble' in r) return cloudFailed(index, r.trouble, mine, r.detail)
@@ -425,13 +436,19 @@ function hear(a: HTMLAudioElement, index: number, mine: number): void {
   }
 }
 
-/** ElevenLabs said no: the rest of this reading in the Mac's voice, and the bar says why. */
+/**
+ * ElevenLabs could not say this line, after main asked again: the reading
+ * pauses on it and the bar says why. Play asks for it again. No other voice
+ * reads it in the meantime.
+ */
 function cloudFailed(index: number, trouble: string, mine: number, detail?: string): void {
   if (mine !== token || !state.job) return
+  token++
+  clearWait()
   stopAudio()
-  macFrom = state.job.n
-  set({ notice: trouble, noticeDetail: detail || null, loading: false })
-  speak(index)
+  askAgainFrom(index)
+  heard = 0
+  set({ at: index, status: 'paused', waiting: false, loading: false, notice: trouble, noticeDetail: detail || null })
 }
 
 /** How far into the segment being read: well under way, ⏮ goes to its own start. */

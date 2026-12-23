@@ -2,6 +2,8 @@ import React from 'react'
 import { paneShell } from './Pane'
 import { t, tn } from '@shared/i18n'
 import type { TabKind } from '../state/pane'
+import { usePaper } from '../lib/skin'
+import { TTIcon } from './PaperIcon'
 
 export interface EmptyRow {
   kind: TabKind
@@ -131,6 +133,7 @@ export function EmptyBody({
   const pendingLabel = isNote
     ? tn(pending, '{n} open task', '{n} open tasks')
     : t('{n} waiting on you', { n: pending })
+  const paper = usePaper()
 
   return (
     <div
@@ -168,6 +171,24 @@ export function EmptyBody({
           load-bearing: the two ghosts are different heights, and without it the
           headline shifts when you compare the two roles.
         */}
+        {paper ? (
+          // Paper: the kind's own two-tone icon, large, on a soft tile.
+          <div
+            data-empty-icon="1"
+            style={{
+              width: 64,
+              height: 64,
+              borderRadius: 16,
+              background: 'var(--card)',
+              boxShadow: '0 0 0 1px var(--hair)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <TTIcon name={isNote ? 'note' : 'thread'} size={34} />
+          </div>
+        ) : (
         <div
           style={{
             width: 132,
@@ -243,8 +264,10 @@ export function EmptyBody({
             </>
           )}
         </div>
+        )}
 
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 9 }}>
+          {paper ? null : (
           <div
             style={{
               font: '600 8.5px var(--mono)',
@@ -254,9 +277,10 @@ export function EmptyBody({
           >
             {isNote ? t('NOTE PANE') : t('THREAD PANE')}
           </div>
+          )}
           <div
             style={{
-              font: '600 19px/1.28 var(--sans)',
+              font: paper ? '600 22px/1.25 var(--title)' : '600 19px/1.28 var(--sans)',
               letterSpacing: '-.022em',
               color: 'var(--ink)',
               textAlign: 'center'
@@ -269,7 +293,7 @@ export function EmptyBody({
           <div
             style={{
               maxWidth: 290,
-              font: '400 11.5px/1.7 var(--sans)',
+              font: paper ? '400 12.5px/1.6 var(--sans)' : '400 11.5px/1.7 var(--sans)',
               color: 'var(--mute)',
               textAlign: 'center',
               textWrap: 'pretty'
@@ -324,7 +348,7 @@ export function EmptyBody({
           >
             <div
               style={{
-                font: '600 8.5px var(--mono)',
+                font: paper ? '500 9.5px var(--mono)' : '600 8.5px var(--mono)',
                 letterSpacing: '.16em',
                 color: 'var(--faint)',
                 padding: '0 8px 8px'
@@ -354,6 +378,7 @@ function ActionChip({
   onClick: () => void
 }): React.JSX.Element {
   const [hov, setHov] = React.useState(false)
+  const paper = usePaper()
   return (
     <div
       onClick={(e) => {
@@ -367,14 +392,18 @@ function ActionChip({
         display: 'flex',
         alignItems: 'center',
         gap: 9,
-        padding: '7px 13px',
-        borderRadius: 7,
-        boxShadow: `inset 0 0 0 1px ${hov ? 'var(--rule)' : 'var(--track)'}`,
-        background: hov ? 'var(--quiet)' : 'transparent',
+        padding: paper ? '7px 12px' : '7px 13px',
+        borderRadius: paper ? 8 : 7,
+        boxShadow: paper
+          ? `0 0 0 1px ${hov ? 'var(--rule)' : 'var(--edge)'}, 0 1px 2px rgba(0,0,0,.04)`
+          : `inset 0 0 0 1px ${hov ? 'var(--rule)' : 'var(--track)'}`,
+        background: paper ? 'var(--raise)' : hov ? 'var(--quiet)' : 'transparent',
         cursor: 'pointer'
       }}
     >
-      <div style={{ font: '400 11.5px var(--sans)', color: 'var(--ink2)' }}>{label}</div>
+      <div style={{ font: paper ? '500 12.5px var(--sans)' : '400 11.5px var(--sans)', color: paper ? 'var(--ink)' : 'var(--ink2)' }}>
+        {label}
+      </div>
       {keyHint ? (
         <div style={{ font: '400 9px var(--mono)', color: 'var(--faint)' }}>{keyHint}</div>
       ) : null}
@@ -391,6 +420,7 @@ function EmptyRowView({
 }): React.JSX.Element {
   const [hov, setHov] = React.useState(false)
   const isNote = row.kind === 'note'
+  const paper = usePaper()
   return (
     <div
       onClick={(e) => {
@@ -415,7 +445,14 @@ function EmptyRowView({
     >
       {/* The app's kind vocabulary, unchanged: notes a short bar, threads a dot
           in the thread's state colour. */}
-      {isNote ? (
+      {paper ? (
+        <TTIcon
+          name={isNote ? 'note' : 'thread'}
+          size={16}
+          color={!isNote && row.waiting ? 'var(--accent)' : undefined}
+          style={{ flex: 'none' }}
+        />
+      ) : isNote ? (
         <div
           style={{ width: 3, height: 11, borderRadius: 1, background: 'var(--faint)', flex: 'none' }}
         />
@@ -434,8 +471,8 @@ function EmptyRowView({
         style={{
           flex: 1,
           minWidth: 0,
-          font: '400 11.5px var(--sans)',
-          color: 'var(--ink2)',
+          font: paper ? '400 12.5px var(--sans)' : '400 11.5px var(--sans)',
+          color: paper ? 'var(--ink)' : 'var(--ink2)',
           whiteSpace: 'nowrap',
           overflow: 'hidden',
           textOverflow: 'ellipsis'
@@ -443,7 +480,7 @@ function EmptyRowView({
       >
         {row.label}
       </div>
-      <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
+      <div style={{ font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
         {row.meta}
       </div>
     </div>

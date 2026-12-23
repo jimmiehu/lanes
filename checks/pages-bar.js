@@ -1,4 +1,4 @@
-// THE PAGES BAR, AND ITS STRIP: THE FEW PAGES YOU KEEP, ON THE RIGHT.
+// THE PAGES BAR: THE FEW PAGES YOU KEEP, ON THE RIGHT.
 //
 //  - ⌥6 brings the bar out from the right edge: a card for each page starred,
 //    in their order, each with its ⌥⌘ key, the page in front ringed; the
@@ -11,20 +11,17 @@
 //    another lands before it. A digit opens the page with that key; esc puts
 //    the bar back.
 //  - ☆ on a page changed lately keeps it: the next card, the next key.
-//  - Pinned, the bar is a strip at the window's edge: a tile per page, in
-//    order, the one in front ringed; a click on a tile brings its page in
-//    front; ☆ under them keeps the page in front when it is no star. The strip
-//    stays with the right pane given the whole window (⌥3), and its tiles work
-//    there.
+//  - No strip at the window's edge any more: the quick menu there (see
+//    edge-menu.js) took its place, and the state file keeps no strip.
 //  - The pages kept stand behind their tabs once shown — five of them, where
 //    four is the most of the others.
 //  - ⌥6 typed with the caret in a page (a real key) brings the bar out too.
-//  - The order and the strip are kept in the state file.
+//  - The order is kept in the state file.
 //
 // Real presses and keys are made by main, through the debugger, at the
 // check's word (`lanes-check:press`, `lanes-check:key`). Wants the `artifact`
 // stand-in CLI, the sample vault and a fresh state. Red before: no bar, no
-// ⌥6, no snapshots, no order but the order starred, no strip.
+// ⌥6, no snapshots, no order but the order starred.
 ;(async () => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   const pane = (i) => document.querySelector(`[data-pane="${i}"]`)
@@ -79,9 +76,6 @@
   const order = () => cards().map((c) => c.path).join(' ')
   const card = (p) => cards().find((c) => c.path === p)
   const row = (p) => bar()?.querySelector(`[data-pages-row="${p}"]`) ?? null
-  const strip = () => document.querySelector('[data-pages-strip="1"]')
-  const tiles = () => [...(strip()?.querySelectorAll('[data-pages-tile]') ?? [])]
-  const tile = (p) => tiles().find((t) => t.getAttribute('data-pages-tile') === p)
   const pressPage = async () => {
     const r = frame()?.getBoundingClientRect()
     if (!r) return false
@@ -199,43 +193,27 @@
   press('Escape', bar())
   log['esc puts it back'] = await waitFor(() => !bar(), 2000)
 
-  /* ---------- the strip ---------- */
+  /* ---------- a fifth page ---------- */
 
-  alt(6)
-  await waitFor(() => Boolean(bar()), 2000)
-  click(bar()?.querySelector('[data-pages-action="pin"]'))
-  log['pinned: the strip at the edge'] = await waitFor(() => Boolean(strip()), 2000)
-  const s = strip()?.getBoundingClientRect()
-  log['…at the window’s right'] = Boolean(s) && window.innerWidth - s.right < 20 && s.width < 60
-  log['…a tile per page, in order'] =
-    tiles().map((t) => t.getAttribute('data-pages-tile')).join(' ') === `${P3} ${P2} ${P1} ${P4}`
-  press('Escape', bar())
-  await waitFor(() => !bar(), 2000)
-  log['the strip stays with the bar put back'] = Boolean(strip())
-  log['the tile of the page in front ringed'] = tile(P2)?.getAttribute('data-on') === '1'
-  click(tile(P1))
-  log['a click on a tile: its page in front'] = await waitFor(() => shown() === P1 && tile(P1)?.getAttribute('data-on') === '1', 3000)
   alt(4, true)
   await waitFor(() => shown() === P4, 6000)
   click(link(P5))
   await waitFor(() => shown() === P5, 8000)
-  log['a page no star keeps: ☆ under the tiles'] = await waitFor(
-    () => strip()?.querySelector('[data-pages-strip-star]')?.getAttribute('data-pages-strip-star') === P5,
+  alt(6)
+  await waitFor(() => Boolean(bar()), 2000)
+  click(row(P5)?.querySelector('[data-pages-star]'))
+  log['☆ on another: the fifth card, ⌥⌘5'] = await waitFor(
+    () => order() === `${P3} ${P2} ${P1} ${P4} ${P5}` && card(P5)?.text.includes('⌥⌘5'),
     2000
   )
-  click(strip()?.querySelector('[data-pages-strip-star]'))
-  log['…which keeps it: its tile, last'] = await waitFor(
-    () => tiles().map((t) => t.getAttribute('data-pages-tile')).join(' ') === `${P3} ${P2} ${P1} ${P4} ${P5}` && !strip()?.querySelector('[data-pages-strip-star]'),
-    2000
-  )
+  press('Escape', bar())
+  await waitFor(() => !bar(), 2000)
   log['the five kept standing behind their tabs'] =
     (pane(1)?.querySelectorAll('[data-artifact-kept] iframe').length ?? 0) >= 5
+  log['no strip at the edge: the quick menu took its place'] = !document.querySelector('[data-pages-strip]')
 
   alt(3)
-  log['⌥3: the whole window, the strip still there'] = await waitFor(() => whole() && Boolean(strip()), 3000)
-  click(tile(P3))
-  log['a tile then: its page in front, the window still the pane’s'] = await waitFor(() => shown() === P3 && whole(), 3000)
-
+  log['⌥3: the whole window'] = await waitFor(() => whole(), 3000)
   await pressPage()
   await typed('alt+6')
   log['⌥6 typed in a page: the bar out'] = await waitFor(() => Boolean(bar()), 3000)
@@ -248,13 +226,7 @@
 
   const st = await state()
   log['the order kept in the stars'] = (st.marks ?? []).filter((m) => m.endsWith('.html')).join(' ') === `${P3} ${P2} ${P1} ${P4} ${P5}`
-  log['the strip kept'] = st.pagesStrip === true
-  click(document.querySelector('[data-pages-button]'))
-  await waitFor(() => Boolean(bar()), 2000)
-  click(bar()?.querySelector('[data-pages-action="pin"]'))
-  log['unpinned from the bar: the strip gone, and kept so'] =
-    (await waitFor(() => !strip(), 2000)) && (await waitFor(async () => (await state()).pagesStrip === false, 3000))
-  press('Escape', bar())
+  log['no strip in the state file'] = !('pagesStrip' in st)
 
   log.pass = Object.values(log).every((v) => v === true)
   return log

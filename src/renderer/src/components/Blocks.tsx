@@ -5,6 +5,26 @@ import Runs, { ArtifactOpenContext } from './Runs'
 import Doc from './Doc'
 import CopyChip from './CopyChip'
 import { t, tn } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
+import { PIcon, TTIcon, kindOfPath, type PName } from './PaperIcon'
+
+/** Tools that take a file: Paper names the file in a chip. */
+const FILE_TOOLS = new Set(['Read', 'Edit', 'Write', 'MultiEdit', 'NotebookEdit', 'NotebookRead'])
+/** A step's sign in Paper, by the tool that took it. */
+function stepIcon(name: string): PName {
+  if (name === 'Read' || name === 'NotebookRead') return 'eye'
+  if (name === 'Edit' || name === 'Write' || name === 'MultiEdit' || name === 'NotebookEdit') return 'pencil'
+  if (name === 'Grep' || name === 'Glob' || name === 'LS') return 'search'
+  if (name === 'WebFetch' || name === 'WebSearch') return 'globe'
+  if (name === 'Task' || name === 'Agent') return 'spark'
+  if (name === 'TodoWrite') return 'list'
+  return 'term'
+}
+/** A file's name as a chip says it: the last part, without `.md`. */
+function fileWord(path: string): string {
+  const base = path.split('/').filter(Boolean).pop() ?? path
+  return base.replace(/\.md$/i, '')
+}
 
 /* Every value here is lifted from the prototype markup and is deliberate. */
 
@@ -50,7 +70,7 @@ function RuleView({ label, text }: { label: string; text: string }): React.JSX.E
         gap: 4,
         background: 'var(--sheet)',
         borderRadius: 6,
-        boxShadow: 'inset 2px 0 0 var(--ink)',
+        boxShadow: 'var(--sideRule, inset 2px 0 0 var(--ink))',
         padding: '8px 11px',
         margin: '2px 0'
       }}
@@ -85,7 +105,7 @@ function QuoteView({
           gap: 4,
           background: 'var(--div2)',
           borderRadius: 6,
-          boxShadow: 'inset 2px 0 0 var(--edge)',
+          boxShadow: 'var(--sideRule, inset 2px 0 0 var(--edge))',
           padding: '7px 10px',
           margin: '2px 0'
         }}
@@ -105,7 +125,7 @@ function QuoteView({
         gap: 4,
         background: 'var(--div2)',
         borderRadius: 6,
-        boxShadow: 'inset 2px 0 0 var(--edge)',
+        boxShadow: 'var(--sideRule, inset 2px 0 0 var(--edge))',
         padding: '7px 10px',
         margin: '2px 0'
       }}
@@ -194,6 +214,11 @@ const WROTE = new Set(['Write', 'Edit', 'MultiEdit'])
 
 function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const paper = usePaper()
+  const isFile = FILE_TOOLS.has(block.name) && Boolean(block.cmd)
+  // Paper says what a command is FOR, in Claude's own words, when it gave
+  // them; the command itself is one click away, above its output.
+  const words = paper && !isFile && block.desc ? block.desc : ''
   const artifact = useContext(ArtifactOpenContext)
   const [gone, setGone] = useState(false)
   /*
@@ -223,6 +248,31 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
         className="tool-row"
         style={S.toolRow}
       >
+        {paper ? (
+          // Paper: a step is a sign in a small tile, the tool's word, and — a
+          // file — a chip with the file's own icon and name.
+          <>
+            <span
+              data-step-icon={block.name}
+              style={{
+                width: 22,
+                height: 22,
+                borderRadius: 6,
+                background: 'var(--chip)',
+                color: 'var(--ink3)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flex: 'none'
+              }}
+            >
+              {block.running ? <span className="paper-live" /> : <PIcon name={stepIcon(block.name)} size={13} />}
+            </span>
+            <span style={{ flex: 'none', font: '400 12.5px var(--sans)', color: block.isError ? 'var(--ink)' : 'var(--ink3)' }}>
+              {block.name}
+            </span>
+          </>
+        ) : (
         <div
           style={{
             flex: 'none',
@@ -234,11 +284,37 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
         >
           {block.name}
         </div>
+        )}
+        {paper && isFile ? (
+          <span
+            data-step-chip="1"
+            title={block.cmd}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              height: 24,
+              padding: '0 9px 0 7px',
+              borderRadius: 7,
+              background: 'var(--raise)',
+              boxShadow: block.running ? '0 0 0 1.5px var(--accent)' : '0 0 0 1px var(--edge)',
+              font: '400 12px var(--sans)',
+              color: 'var(--ink2)',
+              minWidth: 0,
+              maxWidth: '70%',
+              flex: '0 1 auto'
+            }}
+          >
+            <TTIcon name={kindOfPath(block.cmd)} size={13} />
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{fileWord(block.cmd)}</span>
+          </span>
+        ) : null}
         <div
           style={{
+            display: (paper && isFile) || words ? 'none' : undefined,
             flex: 1,
             minWidth: 0,
-            font: `${block.isError ? 600 : 400} 9.5px var(--mono)`,
+            font: `${block.isError ? 600 : 400} ${paper ? '11.5px' : '9.5px'} var(--mono)`,
             // A failure is the one thing a quieted row still has to say out
             // loud, and it says it by weight: monotonic by contrast, the same
             // ladder `~blocked` and `~active` use.
@@ -250,7 +326,16 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
         >
           {block.cmd}
         </div>
-        {block.running ? (
+        {words ? (
+          <div
+            data-step-words="1"
+            style={{ flex: 1, minWidth: 0, font: '400 12.5px var(--sans)', color: 'var(--ink2)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+          >
+            {words}
+          </div>
+        ) : null}
+        {paper && isFile ? <div style={{ flex: 1 }} /> : null}
+        {block.running && !paper ? (
           <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>···</div>
         ) : null}
         {page ? (
@@ -284,6 +369,14 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
       </div>
       {open ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 0 6px' }}>
+          {words ? (
+            <div
+              data-step-command="1"
+              style={{ font: '400 11.5px/1.6 var(--mono)', color: 'var(--ink3)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: '0 2px' }}
+            >
+              {block.cmd}
+            </div>
+          ) : null}
           <div className="copy-host" style={{ position: 'relative', minWidth: 0 }}>
             {/* Only where there is something to take: `running…` and `no
                 output` are this app's words, not the tool's. */}
@@ -358,6 +451,7 @@ function ToolView({ block }: { block: ToolBlock }): React.JSX.Element {
  */
 function ToolGroupView({ tools }: { tools: ToolBlock[] }): React.JSX.Element {
   const [open, setOpen] = useState(false)
+  const paper = usePaper()
   const [touched, setTouched] = useState(false)
 
   const running = tools.filter((t) => t.running).length
@@ -378,25 +472,44 @@ function ToolGroupView({ tools }: { tools: ToolBlock[] }): React.JSX.Element {
         className="tool-row"
         style={S.toolRow}
       >
+        {paper ? (
+          <span
+            style={{
+              width: 22,
+              height: 22,
+              borderRadius: 6,
+              background: 'var(--chip)',
+              color: 'var(--ink3)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              flex: 'none'
+            }}
+          >
+            {running ? <span className="paper-live" /> : <PIcon name="list" size={13} />}
+          </span>
+        ) : null}
         <div
           style={{
             flex: 'none',
-            font: '600 8.5px var(--mono)',
-            letterSpacing: '.13em',
-            color: 'var(--mute)',
+            font: paper ? '500 12.5px var(--sans)' : '600 8.5px var(--mono)',
+            letterSpacing: paper ? 'normal' : '.13em',
+            color: paper ? 'var(--ink3)' : 'var(--mute)',
             whiteSpace: 'nowrap'
           }}
         >
-          {tn(tools.length, '{n} STEP', '{n} STEPS')}{running ? ` · ${t('RUNNING')}` : ''}
+          {paper
+            ? tn(tools.length, '{n} step', '{n} steps')
+            : `${tn(tools.length, '{n} STEP', '{n} STEPS')}${running ? ` · ${t('RUNNING')}` : ''}`}
         </div>
         <div
           style={{
             flex: 1,
             minWidth: 0,
-            font: '400 9.5px var(--mono)',
-            letterSpacing: '.08em',
-            color: 'var(--ink3)',
-            textTransform: 'uppercase',
+            font: paper ? '400 12.5px var(--sans)' : '400 9.5px var(--mono)',
+            letterSpacing: paper ? 'normal' : '.08em',
+            color: paper ? 'var(--mute)' : 'var(--ink3)',
+            textTransform: paper ? 'none' : 'uppercase',
             whiteSpace: 'nowrap',
             overflow: 'hidden',
             textOverflow: 'ellipsis'

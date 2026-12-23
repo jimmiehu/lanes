@@ -1,6 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type { VaultGraph } from '../shared/graph'
 import type { LinkStatus } from '../shared/link'
+import type { RecordingsOverview } from '../shared/recordings'
+import type { PhoneStarted } from '../shared/fromPhone'
+import type { PluginInfo, PluginWindowLook, RitualStatus } from '../shared/plugins'
+import type { EdgeKeyItem } from '../shared/edge'
+import type { QuickSend, QuickShow, QuickWhere } from '../shared/quick'
 import type {
   AppState,
   ArtifactEntry,
@@ -31,9 +36,19 @@ import type {
   ThreadHit,
   ThreadSummary
 } from '../shared/types'
+
+/** A key pressed while one is being recorded, as main hands it over. */
+export interface EdgeRecKey {
+  code: string
+  key: string
+  altKey: boolean
+  ctrlKey: boolean
+  shiftKey: boolean
+  metaKey: boolean
+}
 import type { UpdateCheck, UpdateLanded, UpdateState } from '../shared/update'
 import type { Lang, LanguageId } from '../shared/i18n'
-import type { AuthLook, FolderLook, SetupAnswers, SetupInfo, SetupPlan } from '../shared/setup'
+import type { AuthLook, FolderLook, FoundVault, SetupAnswers, SetupInfo, SetupPlan } from '../shared/setup'
 import type { Acted, ActsAnswer, ArtifactComments, CommentOp, StateGot, StateSet } from '../shared/artifacts'
 import type { Elsewhere, Phone } from '../shared/elsewhere'
 
@@ -48,6 +63,14 @@ const api = {
     auth: (): Promise<AuthLook> => ipcRenderer.invoke('lanes:setup:auth'),
     language: (id: LanguageId): Promise<boolean | null> => ipcRenderer.invoke('lanes:setup:language', id),
     pick: (): Promise<FolderLook | null> => ipcRenderer.invoke('lanes:setup:pick'),
+    place: (where: string, name: string, choose = false): Promise<{ path: string; shown: string } | null> =>
+      ipcRenderer.invoke('lanes:setup:place', where, name, choose),
+    vaults: (): Promise<FoundVault[]> => ipcRenderer.invoke('lanes:setup:vaults'),
+    choose: (i: number): Promise<FolderLook | null> => ipcRenderer.invoke('lanes:setup:choose', i),
+    install: (): Promise<{ ok: boolean; said: string }> => ipcRenderer.invoke('lanes:setup:install'),
+    signin: (): Promise<boolean> => ipcRenderer.invoke('lanes:setup:signin'),
+    access: (): Promise<boolean> => ipcRenderer.invoke('lanes:setup:access'),
+    notify: (title: string, body: string): Promise<boolean> => ipcRenderer.invoke('lanes:setup:notify', title, body),
     sample: (): Promise<boolean> => ipcRenderer.invoke('lanes:setup:sample'),
     plan: (answers: SetupAnswers): Promise<SetupPlan | null> => ipcRenderer.invoke('lanes:setup:plan', answers),
     finish: (answers: SetupAnswers): Promise<{ ok: boolean; wrote?: string[] }> =>
@@ -132,8 +155,8 @@ const api = {
   /** Drops a chat's process when its tab closes; the transcript is untouched. */
   close: (sessionId: string): Promise<boolean> => ipcRenderer.invoke('lanes:close', sessionId),
   /** Guarded: carries the reader's yes or no back to the refused tool call. */
-  answer: (request: PermissionRequest, approved: boolean): Promise<boolean> =>
-    ipcRenderer.invoke('lanes:answer', request, approved),
+  answer: (request: PermissionRequest, approved: boolean, always = false): Promise<boolean> =>
+    ipcRenderer.invoke('lanes:answer', request, approved, always),
   note: (path: string): Promise<Note | null> => ipcRenderer.invoke('lanes:note', path),
   /**
    * `base` is the mtime the app last read or wrote the note at. Given, a file
@@ -186,9 +209,16 @@ const api = {
     ipcRenderer.invoke('lanes:noteTrash', path),
   resolveLink: (target: string): Promise<string | null> =>
     ipcRenderer.invoke('lanes:resolveLink', target),
-  /** A picture or a sound a note embeds, found beside the note `from` too: its type and bytes as base64. */
-  noteMedia: (target: string, from: string | null): Promise<{ type: string; base64: string } | null> =>
-    ipcRenderer.invoke('lanes:noteMedia', target, from),
+  /**
+   * A picture, a sound, a film or a document the note `from` embeds: where it
+   * is, what it is, and the `lanes-media:` address it is drawn from (null for
+   * a document, which is opened instead). Null when it is nowhere.
+   */
+  mediaFind: (
+    target: string,
+    from: string | null
+  ): Promise<{ path: string; kind: 'image' | 'audio' | 'video' | 'file'; url: string | null; size: number } | null> =>
+    ipcRenderer.invoke('lanes:mediaFind', target, from),
   /** Names a thread from its opening exchange. Null when it could not. */
   title: (ask: string, reply: string): Promise<string | null> =>
     ipcRenderer.invoke('lanes:title', ask, reply),
@@ -218,8 +248,59 @@ const api = {
   artifactInfo: (path: string): Promise<ArtifactInfo | null> => ipcRenderer.invoke('lanes:artifactInfo', path),
   /** The newest mtime of an artifact's page and of every file main served for it: the reload's one number. */
   artifactMtime: (path: string): Promise<number | null> => ipcRenderer.invoke('lanes:artifactMtime', path),
+  /** Where the pointer is in the window's page, or null when it is not over the window: what a swipe a page passed on is believed by. */
+  pointer: (): Promise<{ x: number; y: number } | null> => ipcRenderer.invoke('lanes:pointer'),
   /** Every artifact in the vault, for ⌘K. */
   artifactsList: (): Promise<ArtifactEntry[]> => ipcRenderer.invoke('lanes:artifactsList'),
+  /**
+   * The edge menu's shortcuts, handed to main (main/edgeKeys.ts): the
+   * Shortcuts menu made from them, each key its item's accelerator, and the
+   * keys whose globe is on registered with the Mac. Answers the ids the Mac
+   * refused, and each shortcut's accelerator.
+   */
+  edgeKeys: (list: EdgeKeyItem[]): Promise<{ refused: string[]; menu: Record<string, string | null> } | null> =>
+    ipcRenderer.invoke('lanes:edgeKeys', list),
+  /** A key being recorded for a shortcut, or no longer: every key then goes to the recorder, not the menu. */
+  edgeRecording: (on: boolean): Promise<{ refused: string[] } | null> => ipcRenderer.invoke('lanes:edgeRecording', on),
+  /*
+   * THE QUICK PROMPT (shared/quick.ts, main/quickPrompt.ts). From the app's
+   * window: the thread open in it, each time that changes, and the words the
+   * panel sent, taken once. From the panel's page: its words sent, it put
+   * away, its height.
+   */
+  quickTarget: (id: string | null, title: string): Promise<boolean | null> => ipcRenderer.invoke('lanes:quickTarget', id, title),
+  quickTake: (): Promise<QuickSend | null> => ipcRenderer.invoke('lanes:quickTake'),
+  quickSend: (text: string, where: QuickWhere): Promise<boolean | null> => ipcRenderer.invoke('lanes:quickSend', text, where),
+  quickHide: (): Promise<boolean | null> => ipcRenderer.invoke('lanes:quickHide'),
+  quickSize: (height: number): Promise<boolean | null> => ipcRenderer.invoke('lanes:quickSize', height),
+  /** The checks' door to the quick prompt: up, what it shows, keys typed in it, a picture. Development captures only. */
+  devQuick: (op: 'open' | 'probe' | 'type' | 'shot' | 'target', arg?: string): Promise<unknown> => ipcRenderer.invoke('lanes:devQuick', op, arg),
+  /** Plugins (main/plugins.ts): the list, and Settings → Plugins' own buttons. */
+  pluginList: (): Promise<PluginInfo[]> => ipcRenderer.invoke('lanes:pluginList'),
+  pluginAdd: (): Promise<{ ok: true; id: string } | { ok: false; why: string } | null> => ipcRenderer.invoke('lanes:pluginAdd'),
+  pluginSet: (id: string, patch: { enabled?: boolean; threads?: boolean }): Promise<boolean> => ipcRenderer.invoke('lanes:pluginSet', id, patch),
+  pluginTrust: (id: string): Promise<boolean> => ipcRenderer.invoke('lanes:pluginTrust', id),
+  pluginRemove: (id: string): Promise<boolean> => ipcRenderer.invoke('lanes:pluginRemove', id),
+  pluginLog: (id: string): Promise<boolean> => ipcRenderer.invoke('lanes:pluginLog', id),
+  /** A plugin's rituals: how they stand, one run now, a schedule switched (its screen asks, after a press there). */
+  pluginRituals: (id: string): Promise<RitualStatus[]> => ipcRenderer.invoke('lanes:pluginRituals', id),
+  pluginRitualRun: (id: string, ritual: string): Promise<{ ok: true } | { ok: false; why: string }> =>
+    ipcRenderer.invoke('lanes:pluginRitualRun', id, ritual),
+  pluginRitualSchedule: (id: string, ritual: string, on: boolean): Promise<boolean> => ipcRenderer.invoke('lanes:pluginRitualSchedule', id, ritual, on),
+  /** A screen's `tools/call` or `resources/read`, passed to its engine; the answer as JSON-RPC's result or error. */
+  pluginCall: (plugin: string, method: string, params: unknown): Promise<{ result?: unknown; error?: { code: number; message: string } } | null> =>
+    ipcRenderer.invoke('lanes:pluginCall', plugin, method, params),
+  /** A section in a window of its own (main/pluginWindows.ts): opened, brought forward, which are open. */
+  pluginDetach: (plugin: string, section: string): Promise<boolean> => ipcRenderer.invoke('lanes:pluginDetach', plugin, section),
+  pluginWindowFocus: (plugin: string, section: string): Promise<boolean> => ipcRenderer.invoke('lanes:pluginWindowFocus', plugin, section),
+  pluginWindowsOpen: (): Promise<string[]> => ipcRenderer.invoke('lanes:pluginWindowsOpen'),
+  /** In a section's window: the app's look, and what it asks of the app's window (back, close, words, a thread, a new thread, a page). */
+  pluginWindowLook: (): Promise<PluginWindowLook> => ipcRenderer.invoke('lanes:pluginWindowLook'),
+  pluginWindowAsk: (op: 'back' | 'close' | 'message' | 'thread' | 'start' | 'page', arg?: string): Promise<boolean> =>
+    ipcRenderer.invoke('lanes:pluginWindowAsk', op, arg),
+  /** The checks' door to a section's window (development captures only). */
+  devPluginWindow: (op: 'probe' | 'press' | 'size' | 'say' | 'shot', plugin: string, section: string, a?: number | string, b?: number): Promise<unknown> =>
+    ipcRenderer.invoke('lanes:devPluginWindow', op, plugin, section, a, b),
   /** An artifact's page, opened as text in the Mac's text editor — read, never run. */
   artifactSource: (path: string): Promise<boolean> => ipcRenderer.invoke('lanes:artifactSource', path),
   /**
@@ -356,11 +437,41 @@ const api = {
     ipcRenderer.on('lanes:link', handler)
     return () => ipcRenderer.off('lanes:link', handler)
   },
+  /** Settings → iPhone → Recordings: what writes them up, where they go, the newest few (src/main/recordings.ts). */
+  recordings: (): Promise<RecordingsOverview | null> => ipcRenderer.invoke('lanes:recordings'),
+  /** Look for whisper.cpp again, and try whatever waited on it. */
+  recordingsCheck: (): Promise<RecordingsOverview | null> => ipcRenderer.invoke('lanes:recordingsCheck'),
+  onRecordings: (fn: () => void): (() => void) => {
+    const handler = (): void => fn()
+    ipcRenderer.on('lanes:recordings', handler)
+    return () => ipcRenderer.off('lanes:recordings', handler)
+  },
+  /** Threads the phone started that are not opened here yet (src/main/fromPhone.ts). */
+  fromPhone: (): Promise<PhoneStarted[]> => ipcRenderer.invoke('lanes:fromPhone'),
+  /** Opened from the card, or let go: off the list. */
+  fromPhoneDone: (ids: string[]): Promise<PhoneStarted[]> => ipcRenderer.invoke('lanes:fromPhoneDone', ids),
+  onFromPhone: (fn: (l: PhoneStarted[]) => void): (() => void) => {
+    const handler = (_e: unknown, payload: PhoneStarted[]): void => fn(payload)
+    ipcRenderer.on('lanes:fromPhone', handler)
+    return () => ipcRenderer.off('lanes:fromPhone', handler)
+  },
+  /** You came back to the Mac: the window in front again, the screen unlocked, the Mac woken, back from a while idle. */
+  onBack: (fn: (why: string) => void): (() => void) => {
+    const handler = (_e: unknown, payload: string): void => fn(payload)
+    ipcRenderer.on('lanes:back', handler)
+    return () => ipcRenderer.off('lanes:back', handler)
+  },
   /** A thread the phone started, filed into a lane: the window's state takes it too. */
   onFiled: (fn: (n: { sessionId: string; lane: string }) => void): (() => void) => {
     const handler = (_e: unknown, payload: { sessionId: string; lane: string }): void => fn(payload)
     ipcRenderer.on('lanes:filed', handler)
     return () => ipcRenderer.off('lanes:filed', handler)
+  },
+  /** A thread main named (one the phone started or wrote into): the window's state and tabs take the name. */
+  onNamed: (fn: (n: { sessionId: string; title: string }) => void): (() => void) => {
+    const handler = (_e: unknown, payload: { sessionId: string; title: string }): void => fn(payload)
+    ipcRenderer.on('lanes:named', handler)
+    return () => ipcRenderer.off('lanes:named', handler)
   },
   /** The stars, changed from the phone: the window's state takes them too. */
   onMarks: (fn: (marks: string[]) => void): (() => void) => {
@@ -445,6 +556,84 @@ const api = {
     const handler = (_e: unknown, path: string): void => fn(path)
     ipcRenderer.on('lanes:openArtifact', handler)
     return () => ipcRenderer.off('lanes:openArtifact', handler)
+  },
+  /** A shortcut's key, pressed in the menu bar's Shortcuts menu or anywhere on the Mac: open it (`_menu` the edge menu, `_edit` its panel). */
+  onEdgeGo: (fn: (id: string) => void): (() => void) => {
+    const handler = (_e: unknown, id: string): void => fn(id)
+    ipcRenderer.on('lanes:edgeGo', handler)
+    return () => ipcRenderer.off('lanes:edgeGo', handler)
+  },
+  /** A key pressed while one is being recorded, taken from the menu and handed here. */
+  onEdgeRecKey: (fn: (k: EdgeRecKey) => void): (() => void) => {
+    const handler = (_e: unknown, k: EdgeRecKey): void => fn(k)
+    ipcRenderer.on('lanes:edgeRecKey', handler)
+    return () => ipcRenderer.off('lanes:edgeRecKey', handler)
+  },
+  /** Pushed when a plugin is added, changed, removed, or its engine starts or stops. */
+  onPlugins: (fn: (list: PluginInfo[]) => void): (() => void) => {
+    const handler = (_e: unknown, payload: PluginInfo[]): void => fn(payload)
+    ipcRenderer.on('lanes:plugins', handler)
+    return () => ipcRenderer.off('lanes:plugins', handler)
+  },
+  /** The sections in windows of their own, whenever one opens or closes. */
+  onPluginWindows: (fn: (open: string[]) => void): (() => void) => {
+    const handler = (_e: unknown, open: string[]): void => fn(open)
+    ipcRenderer.on('lanes:pluginWindows', handler)
+    return () => ipcRenderer.off('lanes:pluginWindows', handler)
+  },
+  /** A section's window put back: open it here, in a pane. */
+  onPluginOpenHere: (fn: (id: string) => void): (() => void) => {
+    const handler = (_e: unknown, id: string): void => fn(id)
+    ipcRenderer.on('lanes:pluginOpenHere', handler)
+    return () => ipcRenderer.off('lanes:pluginOpenHere', handler)
+  },
+  /** Words a section's window asked to put in a thread's composer. */
+  onPluginDraft: (fn: (d: { id: string; text: string }) => void): (() => void) => {
+    const handler = (_e: unknown, d: { id: string; text: string }): void => fn(d)
+    ipcRenderer.on('lanes:pluginDraft', handler)
+    return () => ipcRenderer.off('lanes:pluginDraft', handler)
+  },
+  /** A ritual's thread a section's window asked for. */
+  onPluginThread: (fn: (sessionId: string) => void): (() => void) => {
+    const handler = (_e: unknown, id: string): void => fn(id)
+    ipcRenderer.on('lanes:pluginThread', handler)
+    return () => ipcRenderer.off('lanes:pluginThread', handler)
+  },
+  /** A new thread a section's window started (its "Work on this with Claude"). */
+  onPluginStart: (fn: (d: { id: string; text: string; title: string }) => void): (() => void) => {
+    const handler = (_e: unknown, d: { id: string; text: string; title: string }): void => fn(d)
+    ipcRenderer.on('lanes:pluginStart', handler)
+    return () => ipcRenderer.off('lanes:pluginStart', handler)
+  },
+  /** In the quick prompt's panel: it is coming up, and which thread is open in Lanes. */
+  onQuickShow: (fn: (show: QuickShow) => void): (() => void) => {
+    const handler = (_e: unknown, show: QuickShow): void => fn(show)
+    ipcRenderer.on('lanes:quickShow', handler)
+    return () => ipcRenderer.off('lanes:quickShow', handler)
+  },
+  /** In the quick prompt's panel: it was put away. */
+  onQuickHide: (fn: () => void): (() => void) => {
+    const handler = (): void => fn()
+    ipcRenderer.on('lanes:quickHide', handler)
+    return () => ipcRenderer.off('lanes:quickHide', handler)
+  },
+  /** In the app's window: the quick prompt sent words, waiting to be taken (`quickTake`). */
+  onQuickPrompt: (fn: () => void): (() => void) => {
+    const handler = (): void => fn()
+    ipcRenderer.on('lanes:quickPrompt', handler)
+    return () => ipcRenderer.off('lanes:quickPrompt', handler)
+  },
+  /** In a section's window: the app's look, changed. */
+  onLook: (fn: (look: PluginWindowLook) => void): (() => void) => {
+    const handler = (_e: unknown, look: PluginWindowLook): void => fn(look)
+    ipcRenderer.on('lanes:look', handler)
+    return () => ipcRenderer.off('lanes:look', handler)
+  },
+  /** What a plugin's engine said on its own (an MCP notification), for its screens. */
+  onPluginNote: (fn: (note: { plugin: string; method: string; params: unknown }) => void): (() => void) => {
+    const handler = (_e: unknown, payload: { plugin: string; method: string; params: unknown }): void => fn(payload)
+    ipcRenderer.on('lanes:pluginNote', handler)
+    return () => ipcRenderer.off('lanes:pluginNote', handler)
   },
   /** Pushed with the sweep when the vault's artifacts moved. */
   onArtifacts: (fn: (list: ArtifactEntry[]) => void): (() => void) => {

@@ -423,6 +423,11 @@ Support/Lanes/`**:
   Settings → iPhone has been switched on: 32 random bytes, encrypted with
   `safeStorage` like the ElevenLabs key. *Pair another iPhone* replaces it;
   *Forget the iPhone and switch off* deletes it.
+- **`phone-started.json`** — the threads your iPhone started that you have
+  not opened on the Mac yet, so the Mac can offer them when you come back:
+  each one's session id, when it was started and the first line of what you
+  said (sixty characters at most). A thread comes off when it is opened here
+  or let go with *Not now*, and after two weeks; it holds twelve at most.
 - **`Voice Cache/`** — the audio of lines read in an ElevenLabs voice, as
   MP3, one file per line, named by a hash of the words, the voice and the
   model, so a line heard again costs nothing. **The words can be heard back

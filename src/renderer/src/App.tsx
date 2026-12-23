@@ -18,14 +18,19 @@ import ContextMenu, { type CtxTarget } from './components/ContextMenu'
 import EmptyPane, { type EmptyRow, type EmptySurface } from './components/EmptyPane'
 import MoveNote from './components/MoveNote'
 import NotePeek from './components/NotePeek'
+import FromPhone from './components/FromPhone'
+import { offersOf, type PhoneStarted } from '@shared/fromPhone'
 import NewMenu from './components/NewMenu'
 import Palette, { type OpenMark, type PalKind } from './components/Palette'
 import PathMenu, { type PathTarget } from './components/PathMenu'
 import FileMenu, { type FileTarget } from './components/FileMenu'
 import Pane from './components/Pane'
 import GraphGlyph from './components/GraphGlyph'
-import PagesBar, { PagesStrip, type BarPage, type PageShot } from './components/PagesBar'
+import PagesBar, { type BarPage, type PageShot } from './components/PagesBar'
+import EdgeMenu, { type EdgeItem } from './components/EdgeMenu'
+import { defaultPins, targetOf, type KnownKey } from '@shared/edge'
 import { graphViewIn, sameGraph, type VaultGraph } from '@shared/graph'
+import { readSectionTabId, sectionTabId, type PluginInfo, type PluginSection } from '@shared/plugins'
 import { shapeOf } from '@shared/graphShape'
 import { RailMemo, RailShell, type RailRow } from './components/Rail'
 import type { Fact, LinkRow } from './components/PaneHeader'
@@ -45,6 +50,7 @@ import { limitIn } from '@shared/limit'
 import type { UpdateLanded, UpdateState } from '@shared/update'
 import UpdateStatus from './components/UpdateStatus'
 import { mergeUsage } from '@shared/usage'
+import { applyPatch } from '@shared/patch'
 import { k, langOf, locale, setLang, t, tn, type Lang } from '@shared/i18n'
 import { findComments, reviewPrompt } from '@shared/comments'
 import { startOptions } from '@shared/options'
@@ -52,10 +58,13 @@ import type { Elsewhere, Phone } from '@shared/elsewhere'
 import { runOf } from '@shared/prompts'
 import { firstWords, UNTITLED } from '@shared/noteTitle'
 import { age, ago, folderLabel, isReadOnly, laneOfPath, sizeLabel } from './lib/format'
-import { laneLabel } from '@shared/lanes'
-import { paneWidth } from './lib/layout'
-import { applyHighlight, applyTheme, cycleTheme, onSystemThemeChange, stepText } from './lib/theme'
+import { laneLabel, openFolders } from '@shared/lanes'
+import { APP_PAD, GUTTER, LEFT_RAIL, LIGHTS_END, paneWidth, RAIL_STRIP, SLIM_RAIL_TOP } from './lib/layout'
+import { PaneSlot, usePaneSlide } from './components/PaneSlot'
+import { charCount, countSaid, readingMinutes, wordCount } from './lib/wordCount'
+import { applyHighlight, applyLinks, applySkin, applyTheme, cycleTheme, onSystemThemeChange, stepText } from './lib/theme'
 import { giveTypingBack, holdTyping } from './lib/typeAhead'
+import { PAGE_WHEEL, SIDEWAYS, scrollsSideways, swipeReader, type PageWheel, type Wheel } from './lib/swipe'
 import {
   activeTab,
   canGo,
@@ -84,6 +93,7 @@ import type { ActsSummary, AnchorState, ArtifactComment, ArtifactComments, Comme
 import {
   fullWith,
   isArtifactPath,
+  monogramsOf,
   movePageStar,
   quoteLine,
   reviewArtifactPrompt,
@@ -170,15 +180,8 @@ function step(e: StreamEvent) {
         return { pending: { verb: e.verb, started: e.at }, error: null }
       case 'message':
         return { messages: [...s.messages, e.message] }
-      case 'patch': {
-        const at = s.messages.findIndex((m) => m.id === e.messageId)
-        return {
-          messages:
-            at === -1
-              ? [...s.messages, e.message]
-              : s.messages.map((m, k) => (k === at ? e.message : m))
-        }
-      }
+      case 'patch':
+        return { messages: applyPatch(s.messages, e) }
       case 'context':
         return { context: e.context }
       case 'done':
@@ -233,6 +236,17 @@ const saidBy = (m: Message): string =>
 const nameOfPath = (path: string): string =>
   (path.split('/').pop() ?? path).replace(/\.md$/, '')
 
+/** A plugin's section, by its tab id (`<plugin>/<section>`), among the plugins that are on: or null. */
+function sectionOf(list: PluginInfo[], id: string): { plugin: PluginInfo; section: PluginSection } | null {
+  const at = readSectionTabId(id)
+  if (!at) return null
+  const plugin = list.find((p) => p.id === at.plugin)
+  const section = plugin?.sections.find((s) => s.id === at.section)
+  return plugin && section ? { plugin, section } : null
+}
+/** A section's title, by its tab id, or null while the plugins are not in. */
+const sectionNamed = (list: PluginInfo[], id: string): string | null => sectionOf(list, id)?.section.title ?? null
+
 /** The tools whose landing may have changed a file an artifact is drawn from. */
 const WRITERS = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'Bash'])
 /** Home never asked for, for every artifact tab but home's: one value, so its pane's effect is not run again. */
@@ -250,7 +264,7 @@ const NO_LANES: LaneDef[] = []
  */
 function newNoteHome(s: AppState | null | undefined): string {
   const set = (s?.newNoteFolder ?? '').trim().replace(/^\/+|\/+$/g, '')
-  return isReadOnly(set, s?.readOnlyFolders) ? '' : set
+  return isReadOnly(set, s?.readOnlyFolders, openFolders(s)) ? '' : set
 }
 
 /**
@@ -502,6 +516,14 @@ export default function App(): React.JSX.Element {
   const [graphAim, setGraphAim] = useState<{ path: string; n: number } | null>(null)
   /** Every artifact in the vault, for ⌘K: listed at launch, pushed with the sweep. */
   const [allArtifacts, setAllArtifacts] = useState<ArtifactEntry[]>([])
+  /** The plugins added in Settings → Plugins, as main tells them: listed at launch, pushed when one changes. */
+  const [plugins, setPlugins] = useState<PluginInfo[]>([])
+  /** The sections in windows of their own (`plugin/section`), as main says them. */
+  const [sectionWindows, setSectionWindows] = useState<string[]>([])
+  const pluginsRef = useRef(plugins)
+  pluginsRef.current = plugins
+  /** Each plugin section's reload asked (⌘R on it), counted, by its tab id. */
+  const [pluginReloads, setPluginReloads] = useState<Record<string, number>>({})
   /** Each open artifact's comments, as main keeps them, by its path. */
   const [artifactNotes, setArtifactNotes] = useState<Record<string, ArtifactComments>>({})
   const artifactNotesRef = useRef(artifactNotes)
@@ -1145,6 +1167,12 @@ export default function App(): React.JSX.Element {
         }
       }
       if (kind === 'graph') return { ...blank, kind: 'graph', title: t('Graph'), started: Date.now() }
+      // A plugin's section: its title from its manifest, or its id until the list is in.
+      if (kind === 'plugin') {
+        const at = readSectionTabId(id)
+        if (!at) return null
+        return { ...blank, kind: 'plugin', title: sectionNamed(pluginsRef.current, id) ?? at.section, started: Date.now() }
+      }
       if (kind === 'artifact') {
         const [a, notes] = await Promise.all([window.lanes.artifactInfo(id), window.lanes.artifactComments(id)])
         if (!a) return null
@@ -1401,7 +1429,6 @@ export default function App(): React.JSX.Element {
     const since = held?.since ?? Date.now()
     const wait = Math.max(0, Math.min(500, since + 3000 - Date.now()))
     saves.current.set(path, { body, since, timer: setTimeout(() => void flushSave(path), wait) })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   /*
@@ -1522,7 +1549,6 @@ export default function App(): React.JSX.Element {
       if (flights.current.get(path) === run) flights.current.delete(path)
     })
     return run
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const saveNote = useCallback(
@@ -1746,7 +1772,6 @@ export default function App(): React.JSX.Element {
     })
     void window.lanes.notesList().then(setAllNotes)
     setIndexVersion((v) => v + 1)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   /**
@@ -2594,13 +2619,42 @@ export default function App(): React.JSX.Element {
       })
       void window.lanes.artifactsList().then(setAllArtifacts)
     })()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   // The vault is not only ours to change: a turn writes notes, and so does
   // anything else with the folder open. Main pushes when it notices.
   useEffect(() => window.lanes.onNotes(setAllNotes), [])
   useEffect(() => window.lanes.onArtifacts(setAllArtifacts), [])
+  // The plugins, and each change to one: added, switched, its engine started or stopped.
+  useEffect(() => {
+    void window.lanes.pluginList().then(setPlugins)
+    return window.lanes.onPlugins(setPlugins)
+  }, [])
+  // The sections in windows of their own, as main says them.
+  useEffect(() => {
+    void window.lanes.pluginWindowsOpen().then(setSectionWindows)
+    return window.lanes.onPluginWindows(setSectionWindows)
+  }, [])
+  // A section's tab is called what its manifest calls it, once the list says so.
+  useEffect(() => {
+    setPanes((prev) => {
+      let moved = false
+      const next = prev.map((pane) => {
+        let changed = false
+        const tabs = pane.tabs.map((tb) => {
+          if (tb.kind !== 'plugin') return tb
+          const title = sectionNamed(plugins, tb.id)
+          if (!title || title === tb.title) return tb
+          changed = true
+          return { ...tb, title }
+        })
+        if (!changed) return pane
+        moved = true
+        return { ...pane, tabs }
+      }) as [PaneState, PaneState]
+      return moved ? next : prev
+    })
+  }, [plugins])
   // Counted from the same index the note list comes from, so it refreshes on
   // the same signal and cannot say a number the palette's Tasks filter won't.
   useEffect(() => {
@@ -2632,6 +2686,8 @@ export default function App(): React.JSX.Element {
   }, [state?.theme, state?.textScale, state?.measure, state])
 
   useEffect(() => applyHighlight(state?.highlight), [state?.highlight])
+  useEffect(() => applyLinks(state?.links), [state?.links])
+  useEffect(() => applySkin(state?.skin), [state?.skin])
 
   // `auto` defers to the system, so the system flipping at dusk has to reach
   // the document. Without this subscription auto would only ever be read once,
@@ -2822,6 +2878,20 @@ export default function App(): React.JSX.Element {
   // ask which pane it is looking at.
   const noteTab = activeTab(panes[1])
   const note = noteTab?.kind === 'note' ? (noteCache[noteTab.id] ?? null) : null
+  /*
+   * How long it is, for its details: the words and the characters, with and
+   * without the spaces, and the minutes it takes to read. Counted when the
+   * window has nothing better to do, as the head's own count is (Pane.tsx).
+   */
+  const countedNote = useDeferredValue(note?.body ?? '')
+  const noteCounts = useMemo(
+    () => {
+      if (!countedNote) return null
+      const words = wordCount(countedNote)
+      return { words, chars: charCount(countedNote), solid: charCount(countedNote, false), minutes: readingMinutes(words) }
+    },
+    [countedNote]
+  )
   useEffect(() => {
     if (!focusedId) return
     let live = true
@@ -3767,6 +3837,61 @@ export default function App(): React.JSX.Element {
     [placeRun]
   )
   /*
+   * STARTED ON YOUR IPHONE, offered when you are back (components/FromPhone.tsx).
+   * Main keeps the threads the phone started until each is opened here, and
+   * says when you come back to the Mac (src/main/fromPhone.ts). Coming back
+   * with any on the list raises the card; opening the app is coming back too.
+   * The card goes once the list is empty — opened, from it or from anywhere,
+   * or let go — and comes up again only at the next return with something on
+   * the list, so a thread started while you sit here waits for that.
+   */
+  const [phoneList, setPhoneList] = useState<PhoneStarted[]>([])
+  const phoneListRef = useRef<PhoneStarted[]>([])
+  const [phonePing, setPhonePing] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const take = (l: PhoneStarted[]): void => {
+      phoneListRef.current = l
+      setPhoneList(l)
+      if (!l.length) setPhonePing(false)
+    }
+    void window.lanes.fromPhone().then((l) => {
+      if (!alive) return
+      take(l)
+      if (l.length) setPhonePing(true)
+    })
+    const offList = window.lanes.onFromPhone(take)
+    const offBack = window.lanes.onBack(() => {
+      if (phoneListRef.current.length) setPhonePing(true)
+    })
+    return () => {
+      alive = false
+      offList()
+      offBack()
+    }
+  }, [])
+  const phoneOffers = useMemo(
+    () => (phonePing ? offersOf(phoneList, named, Date.now()) : []),
+    [phonePing, phoneList, named]
+  )
+  /** Off the card at once, and off main's list: opened from it, or let go. */
+  const phoneDone = useCallback((ids: string[]) => {
+    const left = phoneListRef.current.filter((x) => !ids.includes(x.id))
+    phoneListRef.current = left
+    setPhoneList(left)
+    if (!left.length) setPhonePing(false)
+    void window.lanes.fromPhoneDone(ids)
+  }, [])
+  /** Each in a tab of its own in the thread pane, the oldest first, so the newest is the one in front. */
+  const openFromPhone = useCallback(
+    async (ids: string[]) => {
+      phoneDone(ids)
+      for (const id of [...ids].reverse()) await openIn(0, 'chat', id, { newTab: true })
+    },
+    [phoneDone, openIn]
+  )
+
+  /*
    * A thread the phone started into a lane (src/main/link.ts). Main has kept
    * the lane already; it is merged in here so the next patch from this window,
    * made from what the window holds, does not drop it.
@@ -3778,6 +3903,40 @@ export default function App(): React.JSX.Element {
       ),
     []
   )
+  /*
+   * A thread main named (src/main/index.ts `nameFromPhone`): one the phone
+   * started or wrote into, which no tab here was there to name. Merged in as a
+   * filing is, so this window's next patch keeps it, and a tab it is open in
+   * takes the name; `naming` holds it, so the window does not name it again.
+   *
+   * Held until this window's state has it, too. A name told while the window
+   * is still booting lands on no state, and the state the boot then sets was
+   * read before main kept the name — so the next title this window patched
+   * would have been made without it, and taken it off the disk again.
+   */
+  const toldNames = useRef(new Map<string, string>())
+  useEffect(
+    () =>
+      window.lanes.onNamed(({ sessionId, title }) => {
+        naming.current.add(sessionId)
+        toldNames.current.set(sessionId, title)
+        patchThread(sessionId, () => ({ title, provisional: false }))
+        setState((prev) =>
+          prev ? { ...prev, titleOverrides: { ...prev.titleOverrides, [sessionId]: title } } : prev
+        )
+      }),
+    [patchThread]
+  )
+  useEffect(() => {
+    if (!state || !toldNames.current.size) return
+    const missing: Record<string, string> = {}
+    for (const [id, title] of toldNames.current) {
+      if (state.titleOverrides?.[id] !== title) missing[id] = title
+      toldNames.current.delete(id)
+    }
+    if (Object.keys(missing).length)
+      setState((prev) => (prev ? { ...prev, titleOverrides: { ...prev.titleOverrides, ...missing } } : prev))
+  }, [state])
   useEffect(
     () =>
       window.lanes.onMarks((marks) => {
@@ -3938,6 +4097,263 @@ export default function App(): React.JSX.Element {
     else if (right.tabs.length > 1) selectTab(1, right.active === 0 ? 1 : right.active - 1)
   }, [split, focus, openGraph, closeTabIn, selectTab])
 
+  /* ---------- a plugin's sections ---------- */
+
+  /**
+   * A plugin's section, on the right in a tab of its own — or the tab it has.
+   * And its key (⌥7 to ⌥9, as its manifest asks): shown, or put away, the
+   * errand ⌥5 runs for the graph. A pinned section is not closed by its key;
+   * the tab beside it comes forward instead.
+   */
+  const openSection = useCallback(
+    (id: string, here = false) => {
+      const at = readSectionTabId(id)
+      const inPane = (): void => {
+        setFocus(1)
+        void openIn(1, 'plugin', id, { newTab: true })
+      }
+      // In a window of its own already: that window comes forward, and the pane stays as it is.
+      if (here || !at || !sectionWindows.includes(id)) return inPane()
+      void window.lanes.pluginWindowFocus(at.plugin, at.section).then((there) => {
+        if (!there) inPane()
+      })
+    },
+    [openIn, sectionWindows]
+  )
+  /**
+   * A section into a window of its own — its screen's own button, or ⇧ and its
+   * key: the window opens (or comes forward), and its tab here closes, so the
+   * section has one place at a time. Put back from the window, it opens here again.
+   */
+  const detachSection = useCallback(
+    (id: string) => {
+      const at = readSectionTabId(id)
+      if (!at) return
+      void window.lanes.pluginDetach(at.plugin, at.section).then((ok) => {
+        if (!ok) return
+        for (const i of [0, 1] as PaneIndex[]) {
+          const ti = panesRef.current[i].tabs.findIndex((x) => x.kind === 'plugin' && x.id === id)
+          if (ti >= 0) closeTabIn(i, ti)
+        }
+      })
+    },
+    [closeTabIn]
+  )
+  const toggleSection = useCallback(
+    (id: string) => {
+      const right = panesRef.current[1]
+      const front = activeTab(right)
+      const shown = split || focus === 1
+      if (front?.kind !== 'plugin' || front.id !== id || !shown) {
+        openSection(id)
+        return
+      }
+      if (sectionWindows.includes(id)) {
+        // In its window too (opened there after this tab): the window is where it lives.
+        openSection(id)
+        return
+      }
+      if (!front.pinned) closeTabIn(1, right.active)
+      else if (right.tabs.length > 1) selectTab(1, right.active === 0 ? 1 : right.active - 1)
+    },
+    [split, focus, openSection, closeTabIn, selectTab, sectionWindows]
+  )
+  /** The section a key opens: the first plugin that is on and asks for it. */
+  const sectionForKey = useCallback((key: string): string | null => {
+    for (const p of pluginsRef.current) {
+      if (!p.enabled) continue
+      const sec = p.sections.find((x) => x.key === key)
+      if (sec) return sectionTabId(p.id, sec.id)
+    }
+    return null
+  }, [])
+  /**
+   * Words a section's screen handed over (`ui/message`): put in the thread
+   * pane's composer, after what is there, never sent — the person reads them
+   * and sends them, or not. With no thread in front, a new one holds them.
+   */
+  const draftFromPlugin = useCallback(
+    (id: string, text: string) => {
+      const i = paneFor('chat')
+      const title = sectionNamed(pluginsRef.current, id) ?? id
+      const front = activeTab(panesRef.current[i])
+      if (!front || front.kind !== 'chat' || front.pending) {
+        const fresh = emptyTab()
+        fresh.title = t('New thread · {title}', { title })
+        fresh.composer = text
+        const { pane, closed } = placeTab(panesRef.current[i], 'chat', fresh.id, true, () => fresh)
+        flushSync(() =>
+          setPanes((prev) => {
+            const next = prev.slice() as [PaneState, PaneState]
+            next[i] = pane
+            dropSessions(closed, next)
+            return next
+          })
+        )
+      } else {
+        flushSync(() =>
+          setPanes((prev) => {
+            const pane = prev[i]
+            const tab = pane.tabs[pane.active]
+            if (!tab || tab.kind !== 'chat') return prev
+            const next = prev.slice() as [PaneState, PaneState]
+            const tabs = pane.tabs.slice()
+            tabs[pane.active] = { ...tab, composer: tab.composer.trim() ? `${tab.composer.trimEnd()}\n\n${text}` : text }
+            next[i] = { ...pane, tabs }
+            return next
+          })
+        )
+      }
+      setStage(false)
+      setFocus(i)
+      setFreshChat((was) => ({ id: activeTab(panesRef.current[i])?.id ?? '', n: (was?.n ?? 0) + 1 }))
+    },
+    [dropSessions]
+  )
+
+  /**
+   * A thread a section's screen started (`lanes/thread-new`, its "Work on
+   * this with Claude"): a new thread in the threads' pane, named as the
+   * screen asked, its words sent as the first message at once — the person
+   * pressed for exactly this, on the screen, a moment ago.
+   */
+  const threadFromPlugin = useCallback(
+    (id: string, text: string, title: string) => {
+      const i = paneFor('chat')
+      const fresh = emptyTab()
+      fresh.title = title || t('New thread · {title}', { title: sectionNamed(pluginsRef.current, id) ?? id })
+      // the screen's name stands, rather than the opening words; a name Haiku or the CLI gives it later still wins
+      if (title) fresh.provisional = false
+      fresh.composer = text
+      const { pane, closed } = placeTab(panesRef.current[i], 'chat', fresh.id, true, () => fresh)
+      flushSync(() =>
+        setPanes((prev) => {
+          const next = prev.slice() as [PaneState, PaneState]
+          next[i] = pane
+          dropSessions(closed, next)
+          return next
+        })
+      )
+      setStage(false)
+      setFocus(i)
+      send(i)
+    },
+    [dropSessions, send]
+  )
+
+  /*
+   * What a section's own window hands this one: put it back in a pane; words
+   * for a thread's composer (its Ask Claude); a ritual's thread in front; a
+   * thread it started.
+   */
+  useEffect(() => {
+    const offs = [
+      window.lanes.onPluginOpenHere((id) => openSection(id, true)),
+      window.lanes.onPluginDraft((d) => draftFromPlugin(d.id, d.text)),
+      window.lanes.onPluginThread((sessionId) => openThread(sessionId, paneFor('chat'))),
+      window.lanes.onPluginStart((d) => threadFromPlugin(d.id, d.text, d.title))
+    ]
+    return () => offs.forEach((off) => off())
+  }, [openSection, draftFromPlugin, openThread, threadFromPlugin])
+
+  /*
+   * THE QUICK PROMPT (shared/quick.ts): the panel its key brings up over any
+   * app, and this window, which does the sending.
+   *
+   * Main is told which thread is open here — the thread pane's tab in front,
+   * once it has been sent to — each time that changes, so the panel can name
+   * it as it comes up without asking.
+   */
+  const quickFront = activeTab(panes[paneFor('chat')])
+  const quickId = quickFront?.kind === 'chat' && !quickFront.fresh ? quickFront.id : null
+  const quickTitle = quickId ? (quickFront?.title ?? '') : ''
+  useEffect(() => {
+    void window.lanes.quickTarget(quickId, quickTitle)
+  }, [quickId, quickTitle])
+
+  /**
+   * Words for a thread that is open in a tab, sent as its own composer would
+   * send them — but past the composer, which may hold a draft of its own that
+   * these words are no part of. A thread running elsewhere (the phone) takes
+   * nothing: the words wait in its composer, and the note over it says why.
+   */
+  const sendWords = useCallback(
+    (i: PaneIndex, ti: number, text: string) => {
+      const tab = panesRef.current[i].tabs[ti]
+      if (!tab || tab.kind !== 'chat') return
+      const keep = (): void => {
+        const now = panesRef.current[i].tabs.findIndex((x) => x.kind === 'chat' && x.id === tab.id)
+        if (now < 0) return
+        const was = panesRef.current[i].tabs[now].composer
+        patchTabAt(i, now, { composer: was.trim() ? `${was.trimEnd()}\n\n${text}` : text })
+        nudgeAway(tab.id)
+      }
+      if (awayRef.current.has(tab.id)) {
+        keep()
+        return
+      }
+      void window.lanes.send(optionsFor(tab.id, { fresh: false }), text).then((id) => {
+        if (id === null) keep()
+      })
+    },
+    [patchTabAt, nudgeAway, optionsFor]
+  )
+
+  /**
+   * The words the panel sent, taken from main once. `new`: a thread of their
+   * own in the threads' pane, sent at once — the person pressed ↵ on exactly
+   * this a moment ago. `open`: the thread the panel named, wherever its tab
+   * now stands; closed meanwhile, it is opened again first.
+   */
+  const fromQuick = useCallback(async () => {
+    const q = await window.lanes.quickTake()
+    if (!q) return
+    const i = paneFor('chat')
+    const tabOf = (): number => panesRef.current[i].tabs.findIndex((x) => x.kind === 'chat' && x.id === q.thread)
+    if (q.where === 'open' && q.thread) {
+      let ti = tabOf()
+      if (ti < 0) {
+        await openThread(q.thread, i, { newTab: true })
+        ti = tabOf()
+      }
+      if (ti >= 0 && !panesRef.current[i].tabs[ti].fresh) {
+        flushSync(() =>
+          setPanes((prev) => {
+            const next = prev.slice() as [PaneState, PaneState]
+            next[i] = { ...prev[i], active: ti }
+            return next
+          })
+        )
+        setStage(false)
+        setFocus(i)
+        sendWords(i, ti, q.text)
+        return
+      }
+    }
+    const fresh = emptyTab()
+    fresh.composer = q.text
+    const { pane, closed } = placeTab(panesRef.current[i], 'chat', fresh.id, true, () => fresh)
+    flushSync(() =>
+      setPanes((prev) => {
+        const next = prev.slice() as [PaneState, PaneState]
+        next[i] = pane
+        dropSessions(closed, next)
+        return next
+      })
+    )
+    setStage(false)
+    setFocus(i)
+    send(i)
+  }, [openThread, sendWords, dropSessions, send])
+  useEffect(() => window.lanes.onQuickPrompt(() => void fromQuick()), [fromQuick])
+  // A window made again for the words (it was closed) takes them once its state is in.
+  const quickReady = Boolean(state)
+  useEffect(() => {
+    if (!quickReady) return
+    const n = window.setTimeout(() => void fromQuick(), 400)
+    return () => window.clearTimeout(n)
+  }, [quickReady])
+
   /** Whether home is what the right pane is showing, on screen. */
   const homeShown = (() => {
     const front = activeTab(panes[1])
@@ -3985,6 +4401,12 @@ export default function App(): React.JSX.Element {
     const right = panesRef.current[1]
     const front = activeTab(right)
     let path: string | null = front?.kind === 'artifact' && front.id ? front.id : null
+    // A plugin's section in front takes the whole window as a page does.
+    if (front?.kind === 'plugin') {
+      setFocus(1)
+      setStage(true)
+      return
+    }
     if (!path) {
       const home = stateRef.current?.homeArtifact
       const near = right.tabs
@@ -4009,6 +4431,10 @@ export default function App(): React.JSX.Element {
     if (stageRef.current) setStage(false)
     else void stageOn()
   }, [stageOn])
+  /** ⌥0, and the sign at the end of every tab row: the bars folded away, or brought back. */
+  const toggleSlim = useCallback(() => {
+    patch({ slimBars: !stateRef.current?.slimBars })
+  }, [patch])
   /*
    * BOOKMARKS: THE PAGES STARRED. A page is starred as a note is — ☆ in its
    * head, *Star this page* on its tab, ☆ in the Pages bar — in the one store
@@ -4131,7 +4557,6 @@ export default function App(): React.JSX.Element {
       live = false
     }
     // Asked again only when the pages kept change.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keptPaths])
   // A kept page come forward, or said hello: a moment to settle, then taken.
   const frontPage = (() => {
@@ -4173,6 +4598,16 @@ export default function App(): React.JSX.Element {
 
   /** The whole window given to the right pane, on screen now: it has a tab to show. */
   const staged = stage && panes[1].tabs.length > 0
+  /*
+   * The thread pane folding away beside the note pane, and coming back, slid
+   * rather than cut (PaneSlot.tsx). Said as what is on screen, the same way
+   * `shown` says it below: a hook, so it is asked before the first render's
+   * early return.
+   */
+  const fold = usePaneSlide(
+    staged ? 'page' : split ? '0,1' : String(focus),
+    Math.min(0.8, Math.max(0.2, state?.splitRatio ?? 0.5))
+  )
   // The right pane's last tab closed: nothing to give the window to.
   useEffect(() => {
     if (stage && panes[1].tabs.length === 0) setStage(false)
@@ -4246,8 +4681,15 @@ export default function App(): React.JSX.Element {
         const t = activeTab(panesRef.current[i])
         return t?.kind === 'artifact' && t.id ? t.id : null
       }
+      // A plugin's section in front is loaded again as a page is.
+      const section = (i: PaneIndex): string | null => {
+        const t = activeTab(panesRef.current[i])
+        return t?.kind === 'plugin' ? t.id : null
+      }
       const path = pick(focus) ?? pick(1)
+      const sec = path ? null : (section(focus) ?? section(1))
       if (path) setArtifactReloads((prev) => ({ ...prev, [path]: (prev[path] ?? 0) + 1 }))
+      else if (sec) setPluginReloads((prev) => ({ ...prev, [sec]: (prev[sec] ?? 0) + 1 }))
       else window.location.reload()
     })
   }, [focus])
@@ -4272,76 +4714,160 @@ export default function App(): React.JSX.Element {
   /* ---------- the trackpad ---------- */
 
   /**
-   * A two-finger swipe opens and closes the browser rail: right pulls it in
-   * from the left edge, left pushes it back out. On macOS that gesture arrives
-   * as a `wheel` with horizontal delta, so the whole job is telling it apart
-   * from the scrolling it looks exactly like.
+   * The order the rail and the thread pane were folded in, the latest last,
+   * however each was folded — a swipe, ⌥1, ⌥2, a button. A swipe right brings
+   * back the top of it, so the window comes back the way it went.
+   */
+  const foldOrder = useRef<Array<'rail' | 'threads'>>([])
+  const railFolded = Boolean(state?.hideLeft)
+  const threadsFolded = !split && focus === 1
+  useEffect(() => {
+    foldOrder.current = [...foldOrder.current.filter((p) => p !== 'rail'), ...(railFolded ? ['rail' as const] : [])]
+  }, [railFolded])
+  useEffect(() => {
+    // A page given the whole window puts everything away at once; that is not
+    // a fold of the thread pane, and the order stands as it was.
+    if (staged) return
+    foldOrder.current = [...foldOrder.current.filter((p) => p !== 'threads'), ...(threadsFolded ? ['threads' as const] : [])]
+  }, [threadsFolded, staged])
+
+  /**
+   * A two-finger swipe folds the left of the window away and brings it back,
+   * one part per swipe. Left folds the part under the pointer — the rail, or
+   * the thread pane — and from anywhere else the part next to the note pane:
+   * the thread pane first, then the rail. Right brings back the part folded
+   * last, so the parts come back in the reverse of the order they went in,
+   * and with one of them open, the next swipe opens the other; over the
+   * folded rail's strip, it is the rail. On macOS that gesture arrives as a
+   * `wheel` with horizontal delta, so the whole job is telling it apart from
+   * the scrolling it looks exactly like.
    *
-   * Three guards, and each one is a thing that would otherwise be stolen:
+   * The thread pane folds only into the note pane beside it: with both on
+   * screen and the note pane holding something, the split closes and the note
+   * pane is the one left. A thread pane standing alone, or beside an empty
+   * note pane, has nowhere to go, so the swipe folds the rail instead. Folded,
+   * the thread pane is the note pane alone (`split` off, `focus` on 1), and it
+   * comes back as `⌥2` brings it, beside you rather than in your place. With
+   * the page given the whole window (⌥3) everything is folded already, and
+   * the swipe right gives the window back, as `⌥1` does there.
    *
-   * - ANYTHING THAT CAN SCROLL SIDEWAYS keeps its gesture. The tab strip, a wide
-   *   code block, a table — walked up from whatever is under the pointer, and
-   *   only while it still has somewhere to go in that direction, so a strip
-   *   already at its end hands the swipe back rather than swallowing it.
-   * - IT HAS TO BE HORIZONTAL. Trackpads leak a little sideways delta into
-   *   every vertical scroll, so a gesture is only this one when it is mostly
-   *   sideways.
-   * - AND DELIBERATE. Deltas accumulate within a gesture and have to reach a
-   *   distance no flick of noise reaches; the moment one fires, a latch closes
-   *   until the gesture is over, so one swipe is one toggle rather than five.
+   * What makes a run of wheel events a swipe — sideways, far enough, one
+   * swipe one step however long its glide, and a second swipe straight after
+   * the first a step of its own — is the reader's (lib/swipe.ts, checked by
+   * checks/swipe.mjs). Here it is fed: every wheel the window hears, by the
+   * event's own time stamp, and every one a page passes on — a page is a frame
+   * of its own, and the wheel turned over it never reaches the window
+   * otherwise (agent.ts, `wheel`). What takes a wheel for itself keeps it: a
+   * surface that scrolls sideways with room to go that way (`scrollsSideways`),
+   * the graph, which moves under two fingers, and a page that takes it.
    */
   useEffect(() => {
-    const SIDEWAYS = 1.6
-    const FAR_ENOUGH = 90
-    const GESTURE_GAP = 220
-    const LATCH = 420
-    let sum = 0
-    let last = 0
-    let until = 0
+    // One reader for the window's own wheels and one for the pages': a swipe
+    // goes on where it began, so the two never take turns within one, and a
+    // page saying wheels of its own spoils only its own.
+    const readWindow = swipeReader()
+    const readPage = swipeReader()
 
-    /** Something under the pointer that can still scroll the way you swiped. */
-    const scrolls = (from: EventTarget | null, dx: number): boolean => {
-      let el = from instanceof Element ? from : null
-      while (el && el !== document.body) {
-        const room = el.scrollWidth - el.clientWidth
-        if (room > 1) {
-          const how = getComputedStyle(el).overflowX
-          if (how === 'auto' || how === 'scroll') {
-            const at = el.scrollLeft
-            if (dx < 0 ? at > 1 : at < room - 1) return true
-          }
-        }
-        el = el.parentElement
-      }
-      return false
+    /** Which part the pointer is over: the rail (open or its strip), the thread pane, or neither. */
+    const under = (from: EventTarget | null): 'rail' | 'threads' | null => {
+      const el = from instanceof Element ? from : null
+      if (el?.closest('[data-rail-shell]')) return 'rail'
+      if (el?.closest('[data-pane-slot], [data-pane="0"], [data-pane-empty="chat"]')) return 'threads'
+      return null
     }
 
+    /** One step: `show` brings a part back, otherwise one folds. */
+    const step = (show: boolean, at: EventTarget | null): void => {
+      const notes = panesRef.current[1].tabs.length > 0
+      if (stageRef.current && notes) {
+        if (show) setStage(false)
+        return
+      }
+      const railShown = !stateRef.current?.hideLeft
+      const threadsShut = !splitRef.current && focusRef.current === 1
+      const fold = (part: 'rail' | 'threads'): void => {
+        if (part === 'rail') patch({ hideLeft: true })
+        else {
+          setSplit(false)
+          setFocus(1)
+        }
+      }
+      const pointed = under(at)
+      if (show) {
+        const shut = (part: 'rail' | 'threads'): boolean => (part === 'rail' ? !railShown : threadsShut)
+        // Over the rail's strip, the rail; otherwise the part folded last,
+        // and with nothing remembered, the outer one first.
+        const part =
+          pointed === 'rail' && !railShown
+            ? 'rail'
+            : ([...foldOrder.current].reverse().find(shut) ?? (!railShown ? 'rail' : threadsShut ? 'threads' : null))
+        if (part === 'rail') patch({ hideLeft: false })
+        else if (part === 'threads') setSplit(true)
+        return
+      }
+      const threadsFold = splitRef.current && notes
+      if (pointed === 'rail' && railShown) fold('rail')
+      else if (threadsFold) fold('threads')
+      else if (railShown) fold('rail')
+    }
+
+    /**
+     * One wheel, from the window or from a page: told to the reader, and a
+     * step taken when it says the swipe is one. Behind a palette, a menu or a
+     * settings sheet nothing is folded — the gesture would fold a part of the
+     * window nobody can see — though the wheel still counts as heard.
+     */
+    const hear = (read: typeof readWindow, w: Wheel): ReturnType<typeof readWindow> => {
+      const hidden = Boolean(palette || settingsOpen || newMenu || pagesBar || moving)
+      return read({ ...w, taken: w.taken || hidden })
+    }
+    // Natural scrolling: fingers to the right move the content right, which
+    // is a negative delta — and pulling the left of the window back in from
+    // its edge is what that gesture should mean.
+    const take = (swipe: ReturnType<typeof readWindow>, at: EventTarget | null): void => {
+      if (swipe) step(swipe === 'show', at)
+    }
     const onWheel = (e: WheelEvent): void => {
-      const now = Date.now()
-      if (now - last > GESTURE_GAP) sum = 0
-      last = now
-      if (now < until) return
-      // Nothing behind a palette, a menu or a settings sheet: the gesture would
-      // move a rail nobody can see.
-      if (palette || settingsOpen || newMenu || pagesBar || moving) return
-      // A surface that took the wheel for itself keeps it: the graph moves
-      // under two fingers, sideways as much as up and down.
-      if (e.defaultPrevented) return
-      if (Math.abs(e.deltaX) <= Math.abs(e.deltaY) * SIDEWAYS) return
-      if (scrolls(e.target, e.deltaX)) return
-      sum += e.deltaX
-      if (Math.abs(sum) < FAR_ENOUGH) return
-      // Natural scrolling: fingers to the right move the content right, which
-      // is a negative delta — and pulling the rail in from the left edge is
-      // what that gesture should mean.
-      const show = sum < 0
-      sum = 0
-      until = now + LATCH
-      if (show === Boolean(stateRef.current?.hideLeft)) patch({ hideLeft: !show })
+      const sideways = Math.abs(e.deltaX) > Math.abs(e.deltaY) * SIDEWAYS
+      // A wheel over a page that the window hears itself, on the frame — as
+      // it does while the page's pane moves under the pointer, a fold sliding
+      // it over — is the same swipe the page was passing on: the page's
+      // reader's, so the rest of a swipe that fired there is not a new one.
+      const swipe = hear(
+        e.target instanceof HTMLIFrameElement ? readPage : readWindow,
+        {
+          dx: e.deltaX,
+          dy: e.deltaY,
+          at: performance.timeOrigin + e.timeStamp,
+          // Only a sideways one is worth the walk up from the pointer.
+          taken: sideways && (e.defaultPrevented || scrollsSideways(e.target, e.deltaX))
+        }
+      )
+      take(swipe, e.target)
+    }
+    /**
+     * A page's, handed over by its frame (ArtifactPane, `wheel`): believed
+     * only with the pointer over that frame, as main sees it — a page can say
+     * whatever it likes, and a wheel is turned where the pointer is.
+     */
+    const onPage = (e: Event): void => {
+      const w = (e as CustomEvent<PageWheel>).detail
+      const f = e.target
+      if (!w || !(f instanceof Element)) return
+      const swipe = hear(readPage, w)
+      if (!swipe) return
+      void window.lanes.pointer().then((p) => {
+        const r = f.getBoundingClientRect()
+        if (p && f.isConnected && p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom) take(swipe, f)
+      })
     }
 
     window.addEventListener('wheel', onWheel, { passive: true })
-    return () => window.removeEventListener('wheel', onWheel)
+    window.addEventListener(PAGE_WHEEL, onPage)
+    return () => {
+      window.removeEventListener('wheel', onWheel)
+      window.removeEventListener(PAGE_WHEEL, onPage)
+    }
   }, [patch, palette, settingsOpen, newMenu, pagesBar, moving])
 
   /* ---------- keyboard ---------- */
@@ -4616,6 +5142,24 @@ export default function App(): React.JSX.Element {
         togglePagesBar()
         return
       }
+      // ⌥7 to ⌥9: a plugin's section, as its manifest asks — shown, or put away.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && /^Digit[789]$/.test(e.code)) {
+        const id = sectionForKey(`⌥${e.code.slice(5)}`)
+        if (id) {
+          e.preventDefault()
+          // ⇧ with it: the section in a window of its own.
+          if (e.shiftKey) detachSection(id)
+          else toggleSection(id)
+          return
+        }
+      }
+      // ⌥0: the bars folded away — the top bar, and every head but a note's
+      // title — or brought back. Zero: nothing above the content but its tabs.
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'Digit0') {
+        e.preventDefault()
+        toggleSlim()
+        return
+      }
       // ⌥4: home, the artifact made home — brought forward, never put away.
       if (e.altKey && !e.metaKey && e.code === 'Digit4') {
         e.preventDefault()
@@ -4651,6 +5195,10 @@ export default function App(): React.JSX.Element {
     toggleSplit,
     toggleStage,
     toggleGraph,
+    toggleSection,
+    detachSection,
+    sectionForKey,
+    toggleSlim,
     goHome,
     writeOn,
     setWriting,
@@ -4722,18 +5270,18 @@ export default function App(): React.JSX.Element {
    * WRITE, or gets it back — rather than at the next launch. Not on the first
    * list: that is the one every note held was read under.
    */
-  const readOnlyKey = state ? JSON.stringify(state.readOnlyFolders ?? []) : null
+  const readOnlyKey = state ? JSON.stringify([state.readOnlyFolders ?? [], openFolders(state)]) : null
   const readOnlyWas = useRef<string | null>(null)
   useEffect(() => {
     if (readOnlyKey === null) return
     const was = readOnlyWas.current
     readOnlyWas.current = readOnlyKey
     if (was === null || was === readOnlyKey) return
-    const folders = JSON.parse(readOnlyKey) as string[]
+    const [folders, open] = JSON.parse(readOnlyKey) as [string[], string[]]
     setNoteCache((prev) => {
       let next: Record<string, Note> | null = null
       for (const [path, n] of Object.entries(prev)) {
-        const ro = isReadOnly(path, folders)
+        const ro = isReadOnly(path, folders, open)
         if (Boolean(n.readOnly) === ro) continue
         next ??= { ...prev }
         next[path] = { ...n, readOnly: ro }
@@ -4753,6 +5301,8 @@ export default function App(): React.JSX.Element {
       if (!id) return ''
       if (lanes.length) {
         const lane = laneOf(id)
+        // Paper writes the lane as it is named, in the head's quiet line.
+        if (state?.skin === 'paper') return lane ? lane.name : t('No lane')
         return lane ? laneLabel(lane) : t('UNASSIGNED')
       }
       const home = state?.attachments[rootOf(id)] ?? state?.attachments[id]
@@ -4961,7 +5511,6 @@ export default function App(): React.JSX.Element {
     }
     patch({ tabs: shape, activeTab: active, split })
     // `patch` and `state` would re-fire this on every keystroke elsewhere.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [panes, split])
 
 
@@ -5090,6 +5639,136 @@ export default function App(): React.JSX.Element {
     [railShowing]
   )
 
+  /*
+   * THE QUICK MENU AT THE RIGHT EDGE (EdgeMenu.tsx): everything a shortcut
+   * can be, each list in its order — the plugins' sections and rituals; the
+   * pages, the starred first in their order (⌥⌘1–9), home, then the newest;
+   * the notes, the starred first, then the newest; and the things to do. And
+   * what a shortcut opens, which is the app's: the same doors ⌥7, ⌥⌘1, ⌘K
+   * and the rest go through.
+   */
+  const edgeStarredNotes = useMemo(() => (state?.marks ?? []).filter((m) => notePaths.has(m)), [state?.marks, notePaths])
+  const edgeHome = state?.homeArtifact && pagePaths.has(state.homeArtifact) ? state.homeArtifact : null
+  const edgeItems = useMemo((): EdgeItem[] => {
+    const out: EdgeItem[] = []
+    for (const pl of plugins) {
+      if (!pl.enabled) continue
+      for (const sec of pl.sections) {
+        out.push({ id: `plugin:${pl.id}/${sec.id}`, kind: 'plugin', group: 'plugin', title: sec.title, sub: pl.name, lanesKey: sec.key ?? undefined })
+      }
+      for (const r of pl.rituals) {
+        out.push({ id: `ritual:${pl.id}/${r.id}`, kind: 'ritual', group: 'plugin', title: r.title, sub: t('{plugin} · runs in a thread of its own', { plugin: pl.name }) })
+      }
+    }
+    const byPath = new Map(allArtifacts.map((a) => [a.path, a]))
+    const order = [
+      ...starredPages,
+      ...(edgeHome && !starredPages.includes(edgeHome) ? [edgeHome] : []),
+      ...[...allArtifacts]
+        .sort((a, b) => b.edited - a.edited)
+        .map((a) => a.path)
+        .filter((path) => !starredPages.includes(path) && path !== edgeHome)
+    ]
+    const titles = order.map((path) => artifactCache[path]?.title ?? byPath.get(path)?.title ?? path.slice(path.lastIndexOf('/') + 1))
+    const monos = apartOf(monogramsOf(titles), titles)
+    order.forEach((path, i) => {
+      const n = starredPages.indexOf(path)
+      const folder = byPath.get(path)?.folder ?? path.split('/').slice(0, -1).join('/')
+      out.push({
+        id: `page:${path}`,
+        kind: 'page',
+        group: 'page',
+        title: titles[i],
+        sub: !folder || folder === '.' ? t('Vault') : folder,
+        mono: monos[i],
+        ink: inkIndexOf(path),
+        lanesKey: n >= 0 && n < STARRED_KEYS ? `⌥⌘${n + 1}` : path === edgeHome ? '⌥4' : undefined
+      })
+    })
+    const notes = new Map(allNotes.map((x) => [x.path, x]))
+    const noteOrder = [
+      ...edgeStarredNotes.map((path) => notes.get(path)).filter((x): x is NoteEntry => Boolean(x)),
+      ...[...allNotes].sort((a, b) => b.edited - a.edited).filter((x) => !edgeStarredNotes.includes(x.path))
+    ]
+    for (const n of noteOrder) {
+      out.push({ id: `note:${n.path}`, kind: 'note', group: 'note', title: n.title, sub: !n.folder || n.folder === '.' ? t('Vault') : n.folder, mono: noteMonoOf(n) })
+    }
+    const act = (name: string, title: string, sub: string, lanesKey?: string): void => {
+      out.push({ id: `action:${name}`, kind: 'action', group: 'action', title, sub, lanesKey })
+    }
+    act('thread', t('New thread'), t('In the thread pane, ready to type into'))
+    act('note', t('New note'), t('Untitled, with the caret in its title'), '⌘N')
+    act('search', t('Search'), t('Threads, notes, tasks and comments'), '⌘K')
+    act('open-page', t('Open a page'), t('Any page of the vault, by name'), '⌘O')
+    act('pages', t('Pages bar'), t('The pages you keep, with their snapshots'), '⌥6')
+    act('graph', t('Graph'), t('Your notes and how they link'), '⌥5')
+    if (edgeHome) act('home', t('Home'), artifactCache[edgeHome]?.title ?? byPath.get(edgeHome)?.title ?? edgeHome, '⌥4')
+    act('read', t('Read aloud'), t('The note or the reply in front'), '⌥⌘R')
+    return out
+  }, [plugins, allArtifacts, artifactCache, starredPages, edgeHome, allNotes, edgeStarredNotes])
+  const edgeDefaults = useMemo(
+    () =>
+      defaultPins({
+        sections: plugins.filter((pl) => pl.enabled).flatMap((pl) => pl.sections.map((sec) => sectionTabId(pl.id, sec.id))),
+        home: edgeHome,
+        pages: starredPages,
+        notes: edgeStarredNotes
+      }),
+    [plugins, edgeHome, starredPages, edgeStarredNotes]
+  )
+  /** The plugins' section keys, which a shortcut's key would take from them. */
+  const edgeExtraKeys = useMemo((): KnownKey[] => {
+    const out: KnownKey[] = []
+    for (const pl of plugins) {
+      if (!pl.enabled) continue
+      for (const sec of pl.sections) {
+        if (!sec.key) continue
+        out.push({ combo: sec.key, what: k('opens a plugin’s section') }, { combo: `⇧${sec.key}`, what: k('opens a plugin’s section in a window of its own') })
+      }
+    }
+    return out
+  }, [plugins])
+  const [edgeEditAsk, setEdgeEditAsk] = useState(0)
+  const openEdge = useCallback(
+    (it: EdgeItem): string | void => {
+      const what = targetOf(it.id)
+      if (it.kind === 'plugin') {
+        openSection(what)
+        return
+      }
+      if (it.kind === 'ritual') {
+        const at = readSectionTabId(what)
+        if (!at) return
+        void window.lanes.pluginRitualRun(at.plugin, at.section)
+        return t('{name} started. It runs in a thread of its own.', { name: it.title })
+      }
+      if (it.kind === 'page') {
+        openPage(what)
+        return
+      }
+      if (it.kind === 'note') {
+        setFocus(1)
+        void openIn(1, 'note', what, { newTab: true })
+        return
+      }
+      if (what === 'thread') newTabIn(paneFor('chat'))
+      else if (what === 'note') void makeUntitled()
+      else if (what === 'search') setPalette({ newTab: false })
+      else if (what === 'open-page') setPalette({ newTab: false, kind: 'artifacts' })
+      else if (what === 'pages') togglePagesBar()
+      else if (what === 'graph') openGraph()
+      else if (what === 'home') void goHome()
+      else if (what === 'read') readOrToggle(focus)
+    },
+    [openSection, openPage, openIn, newTabIn, makeUntitled, togglePagesBar, openGraph, goHome, focus]
+  )
+  /** What the right pane shows in front, as a shortcut's address: its tile's dot. */
+  const edgeShowing = (() => {
+    const front = activeTab(panes[1])
+    if (!front?.id || !(split || focus === 1 || stage)) return null
+    return front.kind === 'artifact' ? `page:${front.id}` : front.kind === 'note' ? `note:${front.id}` : front.kind === 'plugin' ? `plugin:${front.id}` : null
+  })()
+
   if (!state) return <div style={{ height: '100vh', background: 'var(--desk)' }} />
 
   /**
@@ -5153,6 +5832,17 @@ export default function App(): React.JSX.Element {
    * LINKED: the hubs, which are the notes the picture is drawn round, one
    * click from being read.
    */
+  /** A plugin section's facts, for the details panel: whose it is, its version, its engine. */
+  const pluginFacts = (id: string): Fact[] => {
+    const at = sectionOf(plugins, id)
+    if (!at) return []
+    return [
+      { label: k('Plugin'), value: at.plugin.name },
+      ...(at.plugin.version ? [{ label: k('Version'), value: at.plugin.version }] : []),
+      { label: k('Engine'), value: at.plugin.status },
+      ...(at.section.key ? [{ label: k('Key'), value: at.section.key }] : [])
+    ]
+  }
   const graphFacts: Fact[] =
     vaultGraph && graphDegrees
       ? [
@@ -5294,6 +5984,15 @@ export default function App(): React.JSX.Element {
         { label: k('File'), value: note.path.slice(note.path.lastIndexOf('/') + 1), whole: true },
         { label: k('Created'), value: new Date(note.created).toLocaleDateString(locale()) },
         { label: k('Edited'), value: ago(note.edited) },
+        // How long it is: what a writer is held to, whatever it is for.
+        ...(noteCounts
+          ? [
+              { label: k('Words'), value: countSaid(noteCounts.words) },
+              { label: k('Characters'), value: countSaid(noteCounts.chars) },
+              { label: k('Without spaces'), value: countSaid(noteCounts.solid) },
+              ...(noteCounts.minutes ? [{ label: k('Reading time'), value: t('{n} min', { n: noteCounts.minutes }) }] : [])
+            ]
+          : []),
         { label: k('Backlinks'), value: String(noteBacklinks.back.length) },
         ...(() => {
           // Tasks as a proportion: how much of this note is actually done.
@@ -5343,6 +6042,21 @@ export default function App(): React.JSX.Element {
 
   // With the whole window given to a page, its pane is the one shown.
   const shown: PaneIndex[] = staged ? [1] : split ? [0, 1] : [focus]
+  /** What is drawn: what is shown, and the thread pane while it slides away. */
+  const drawn: PaneIndex[] = fold.drawn && !shown.includes(0) ? [0, ...shown] : shown
+  /*
+   * THE BARS FOLDED AWAY (⌥0). No top bar — the search, the session clock,
+   * the layout chips: each has its key — and in each pane only its tab row
+   * above what it shows. The window's own buttons (close, minimise, zoom)
+   * float over its top left whatever is drawn there, so what is leftmost
+   * keeps clear of them: the rail sits a strip lower, with the buttons on
+   * that strip; a pane that is leftmost starts its tab row past them (the
+   * thread pane while it slides away still counts: it is still leftmost).
+   */
+  const slim = Boolean(state.slimBars)
+  const railOut = !state.hideLeft && !staged
+  const lightsFor = (i: PaneIndex): number =>
+    slim && !railOut && i === drawn[0] ? LIGHTS_END - APP_PAD - (staged ? 0 : RAIL_STRIP + GUTTER) : 0
   /** The page in front on the right, while the right pane is on screen: the bar's and the strip's ring. */
   const pageInFront = frontPage && shown.includes(1) ? frontPage : null
 
@@ -5352,12 +6066,34 @@ export default function App(): React.JSX.Element {
   // tab — one pair for the window, not one per pane.
   const ratio = Math.min(0.8, Math.max(0.2, state.splitRatio))
   /** Each pane measures its own width: the seam can be anywhere between them. */
+  /**
+   * Whether a pane is drawn as one of two. The thread pane on its way out is,
+   * though the split has already closed: it leaves as it stood, at its width,
+   * seated beside the note pane that now has the focus.
+   */
+  const paired = (i: PaneIndex): boolean => (split && !staged) || (i === 0 && !shown.includes(0))
   const paneWof = (i: PaneIndex): number =>
     paneWidth(vw, {
       hideLeft: state.hideLeft || staged,
-      split: split && !staged,
+      split: paired(i),
       share: i === 0 ? ratio : 1 - ratio
     })
+  /*
+   * The row's grow factors. Beside each other the note pane grows 1 and the
+   * thread pane r/(1−r) — the same r : (1−r) as the seam's, but adding up to
+   * at least one, which is what lets the thread pane's share slide all the way
+   * down to nothing and back without the note pane falling short of the edge.
+   */
+  const growOf = (i: PaneIndex): number => (i === 0 && paired(0) ? ratio / (1 - ratio) : 1)
+  /** The thread pane goes in its slot, which is the part of the row that slides. */
+  const slotted = (i: PaneIndex, el: React.JSX.Element): React.JSX.Element =>
+    i === 0 ? (
+      <PaneSlot key={0} slot={fold.slot} slide={fold.slide} grow={growOf(0)} estimate={paneWof(0)}>
+        {el}
+      </PaneSlot>
+    ) : (
+      el
+    )
   // Back and forward are keyboard-only between S1 and S5: they left the top
   // bar with the v2 chrome and their designed home is a pair of carets in the
   // pane head, which S5 builds. ⌘[ and ⌘] are unchanged throughout.
@@ -5385,8 +6121,24 @@ export default function App(): React.JSX.Element {
         38px, sitting on the desk with no surface of its own. The left padding
         clears the traffic lights: the window is `hiddenInset`, so they float
         over our own chrome from x=14 and would otherwise land on the wordmark.
+
+        Not drawn at all with the bars folded away (⌥0). What the window is
+        dragged by then is the desk's edge above the panes, the strip above
+        the rail, and each tab row where it is empty.
       */}
+      {slim ? (
+        <>
+          <div aria-hidden style={{ position: 'fixed', top: 0, left: 0, right: 0, height: APP_PAD, WebkitAppRegion: 'drag' } as React.CSSProperties} />
+          {railOut ? (
+            <div
+              aria-hidden
+              style={{ position: 'fixed', top: 0, left: 0, width: APP_PAD + LEFT_RAIL + GUTTER, height: SLIM_RAIL_TOP + APP_PAD, WebkitAppRegion: 'drag' } as React.CSSProperties}
+            />
+          ) : null}
+        </>
+      ) : (
       <div
+        data-topbar="1"
         style={{
           height: 38,
           flex: 'none',
@@ -5489,6 +6241,7 @@ export default function App(): React.JSX.Element {
           </TopChip>
         </div>
       </div>
+      )}
 
       {/* One gutter value everywhere: rail↔pane, pane↔pane, row↔status bar. */}
       <div
@@ -5504,7 +6257,7 @@ export default function App(): React.JSX.Element {
             the page has the window at once — and kept, so the rail comes back
             as it was left. */}
         <div style={{ display: staged ? 'none' : 'contents' }}>
-        <RailShell hidden={state.hideLeft} onShow={() => patch({ hideLeft: false })}>
+        <RailShell hidden={state.hideLeft} onShow={() => patch({ hideLeft: false })} top={slim ? SLIM_RAIL_TOP : 0}>
           <RailMemo
             // What the rail shows lags the rest of the window by a render when
             // the window is busy: opening a note is drawn first, the row that
@@ -5576,19 +6329,19 @@ export default function App(): React.JSX.Element {
         </RailShell>
         </div>
 
-        {shown.map((i) => {
+        {drawn.map((i) => {
           const pane = panes[i]
           const tab = activeTab(pane)
           // An empty pane is a destination, not a failure. It names the kind it
           // holds and offers somewhere to go, so it renders instead of a Pane
           // rather than forcing the strip to keep a last tab hostage.
           if (!tab)
-            return (
+            return slotted(i,
               <EmptyPane
                 key={i}
-                focused={split && !staged ? focus === i : true}
-                split={split}
-                grow={split ? (i === 0 ? ratio : 1 - ratio) : 1}
+                focused={paired(i) ? focus === i : true}
+                split={paired(i)}
+                grow={i === 0 ? 1 : growOf(i)}
                 lift={state.flags.paneLift}
                 {...emptyFor(i)}
                 dropping={dropPane === i}
@@ -5618,23 +6371,24 @@ export default function App(): React.JSX.Element {
           const chatId = tab.kind === 'chat' ? tab.id : null
           const cfg = settingsFor(chatId)
           const at = visibleOrder.findIndex((e) => e.kind === tab.kind && e.id === tab.id)
-          return (
+          return slotted(i,
             <Pane
               key={i}
               pane={pane}
               keepPages={i === 1 ? keptPaths : undefined}
               tab={tab}
               index={i}
-              split={split && !staged}
+              split={paired(i)}
               // Not `focus === i`: with the split closed there is one pane and
               // it is by definition the focused one — it is the one `focus`
               // names, and a lone pane draws no focus ring either way.
-              focused={split && !staged ? focus === i : true}
+              focused={paired(i) ? focus === i : true}
               vw={vw}
               lift={state.flags.paneLift}
               empty={emptyFor(i)}
               paneW={paneWof(i)}
-              grow={split && !staged ? (i === 0 ? ratio : 1 - ratio) : 1}
+              // Inside its slot the thread pane fills it; the slot has the share.
+              grow={i === 0 ? 1 : growOf(i)}
               onRatio={setRatio}
               textScale={state.textScale}
               composerH={state.composerH}
@@ -5698,7 +6452,9 @@ export default function App(): React.JSX.Element {
                 })
               }
               facts={
-                tab.kind === 'graph'
+                tab.kind === 'plugin'
+                  ? pluginFacts(tab.id)
+                  : tab.kind === 'graph'
                   ? graphFacts
                   : tab.kind === 'artifact'
                   ? artifactFacts(artifactCache[tab.id] ?? null)
@@ -5728,7 +6484,9 @@ export default function App(): React.JSX.Element {
                     ? t('COMMENTS')
                     : tab.kind === 'graph'
                       ? t('MOST LINKED')
-                      : t('LINKED FROM')
+                      : tab.kind === 'plugin'
+                        ? ''
+                        : t('LINKED FROM')
               }
               links={
                 tab.kind === 'chat'
@@ -5737,7 +6495,9 @@ export default function App(): React.JSX.Element {
                     ? noteLinkRows
                     : tab.kind === 'graph'
                       ? graphLinkRows
-                      : artifactCommentRows(tab.id)
+                      : tab.kind === 'plugin'
+                        ? []
+                        : artifactCommentRows(tab.id)
               }
               canBack={canGo(tab.hist, -1)}
               canForward={canGo(tab.hist, 1)}
@@ -5904,10 +6664,37 @@ export default function App(): React.JSX.Element {
               artifactFull={tab.kind === 'artifact' && ((i === 1 && staged) || state.fullArtifacts.includes(tab.id))}
               artifactStaged={i === 1 && staged}
               onArtifactStage={toggleStage}
+              slim={slim}
+              onToggleSlim={toggleSlim}
+              lightsInset={lightsFor(i)}
               headHiddenOf={(t) => t.kind === 'artifact' && state.fullArtifacts.includes(t.id)}
               onToggleHeadTab={(at) => {
                 const t = panesRef.current[i].tabs[at]
                 if (t?.kind === 'artifact' && t.id) headFor(t.id, !state.fullArtifacts.includes(t.id))
+              }}
+              // Each section's own, by its tab id: the one in front, and those standing behind their tabs.
+              pluginFor={(id) => {
+                const at = sectionOf(plugins, id)
+                const [plugin, section] = id.split('/')
+                return {
+                  plugin: at?.plugin.id ?? plugin ?? '',
+                  section: at?.section.id ?? section ?? '',
+                  title: at?.section.title ?? section ?? id,
+                  status: at ? at.plugin.status : null,
+                  error: at ? at.plugin.error : t('no plugin has this section — see Settings → Plugins'),
+                  staged: i === 1 && staged,
+                  reloadAsked: pluginReloads[id] ?? 0,
+                  onKey: keyFromPage,
+                  onMessage: (text: string) => draftFromPlugin(id, text),
+                  onNewThread: (text: string, title: string) => threadFromPlugin(id, text, title),
+                  onOpenPage: (path: string) => openArtifactLink(path),
+                  onStage: toggleStage,
+                  onOpenThread: (sessionId: string) => openThread(sessionId, paneFor('chat')),
+                  onWindow: (to: 'own' | 'back') => {
+                    if (to === 'own') detachSection(id)
+                  },
+                  meta: at ? [at.plugin.name, at.plugin.version].filter(Boolean).join(' ') : ''
+                }
               }}
               // Each page's own, by its path: the one in front, and those kept
               // standing behind their tabs.
@@ -6019,11 +6806,11 @@ export default function App(): React.JSX.Element {
               onImages={(next) => patchTab(i, { images: next })}
               onComposer={(v) => patchTab(i, { composer: v })}
               onSend={() => send(i)}
-              onAnswer={(approved) => {
+              onAnswer={(approved, always) => {
                 const ask = tab.ask
                 if (!ask) return
                 patchTab(i, { ask: null })
-                void window.lanes.answer(ask, approved)
+                void window.lanes.answer(ask, approved, always === true)
                 if (approved) patchTab(i, { pending: { verb: t('Steeping'), started: Date.now() } })
               }}
               onStop={() => {
@@ -6048,31 +6835,6 @@ export default function App(): React.JSX.Element {
           )
         })}
 
-        {/* The Pages bar kept at the edge: a tile for each page starred. */}
-        {state.pagesStrip ? (
-          <PagesStrip
-            pages={starredPages.map(barPageOf)}
-            home={state.homeArtifact && pagePaths.has(state.homeArtifact) && !starredPages.includes(state.homeArtifact) ? barPageOf(state.homeArtifact) : null}
-            homePath={state.homeArtifact}
-            showing={pageInFront}
-            starrable={pageInFront && !starredPages.includes(pageInFront) && pageInFront !== state.homeArtifact ? barPageOf(pageInFront) : null}
-            barOpen={pagesBar}
-            onOpen={(path) => {
-              setPagesBar(false)
-              openPage(path)
-            }}
-            onHome={() => {
-              setPagesBar(false)
-              void goHome()
-            }}
-            onStar={(path) => {
-              starPage(path)
-              shootSoon(0, 150)
-            }}
-            onMove={movePage}
-            onBar={togglePagesBar}
-          />
-        ) : null}
 
         {/*
           The note navigator is gone. It was the whole vault of notes in a
@@ -6249,7 +7011,6 @@ export default function App(): React.JSX.Element {
             .map((a) => barPageOf(a.path))}
           shots={shots}
           showing={pageInFront}
-          pinned={state.pagesStrip}
           onOpen={(path) => {
             closePagesBar()
             if (path !== pageInFront) openPage(path)
@@ -6264,10 +7025,23 @@ export default function App(): React.JSX.Element {
             setPagesBar(false)
             setPalette({ newTab: false, kind: 'artifacts' })
           }}
-          onPin={(on) => patch({ pagesStrip: on })}
           onClose={closePagesBar}
         />
       ) : null}
+
+      {/* The quick menu at the right edge, over everything but the sheets. */}
+      <EdgeMenu
+        prefs={state.edgeMenu}
+        onPrefs={(edgeMenu) => patch({ edgeMenu })}
+        items={edgeItems}
+        defaults={edgeDefaults}
+        showing={edgeShowing}
+        extraKeys={edgeExtraKeys}
+        blocked={settingsOpen || moreSettings || palette !== null || pagesBar || moving !== null}
+        slim={slim}
+        editAsk={edgeEditAsk}
+        onOpen={openEdge}
+      />
 
       {newMenu ? (
         <NewMenu
@@ -6288,7 +7062,7 @@ export default function App(): React.JSX.Element {
           title={noteCache[moving]?.title ?? moving}
           from={noteCache[moving]?.folder ?? moving.split('/').slice(0, -1).join('/')}
           folders={[...new Set(allNotes.map((n) => (n.folder === '.' ? '' : n.folder)))]
-            .filter((f) => !isReadOnly(f, state.readOnlyFolders))
+            .filter((f) => !isReadOnly(f, state.readOnlyFolders, openFolders(state)))
             .sort()}
           onMove={(folder) => {
             const id = moving
@@ -6311,6 +7085,17 @@ export default function App(): React.JSX.Element {
         />
       ) : null}
 
+      <FromPhone
+        offers={phoneOffers}
+        low={staged}
+        onOpen={(id) => void openFromPhone([id])}
+        onOpenAll={() => void openFromPhone(phoneOffers.map((o) => o.id))}
+        onLetGo={() => {
+          phoneDone(phoneOffers.map((o) => o.id))
+          setPhonePing(false)
+        }}
+      />
+
       {palette ? (
         <Palette
           // Asked for again on another list (⌘O over ⌘K): opened anew on it.
@@ -6328,7 +7113,7 @@ export default function App(): React.JSX.Element {
                 ? t('runs in a new thread')
                 : kind === 'comment'
                   ? t('opens in the note pane, at it')
-                  : kind === 'artifact' || kind === 'graph'
+                  : kind === 'artifact' || kind === 'graph' || kind === 'plugin'
                     ? t('opens on the right')
                     : t('opens in the note pane')
           }
@@ -6366,6 +7151,9 @@ export default function App(): React.JSX.Element {
           }}
           defaultNewTab={palette.newTab}
           openOf={(kind, id) => openMarks.get(`${kind}:${id}`) ?? null}
+          sections={plugins
+            .filter((x) => x.enabled)
+            .flatMap((x) => x.sections.map((sec) => ({ id: sectionTabId(x.id, sec.id), title: sec.title, plugin: x.name, key: sec.key })))}
           initialKind={palette.kind}
           contentHits={palContent}
           taskHits={palTasks}
@@ -6422,6 +7210,7 @@ export default function App(): React.JSX.Element {
             setPalette(null)
             // The graph opens as ⌥3 opens it, centred on the note in front.
             if (kind === 'graph') openGraph()
+            else if (kind === 'plugin') openSection(id)
             else void openIn(targetPane(), kind, id, { newTab })
           }}
         />
@@ -6465,6 +7254,10 @@ export default function App(): React.JSX.Element {
           onOpenThread={(sessionId) => {
             setMoreSettings(false)
             void openIn(paneFor('chat'), 'chat', sessionId)
+          }}
+          onEdgeKeys={() => {
+            setMoreSettings(false)
+            setEdgeEditAsk((n) => n + 1)
           }}
           onClose={() => setMoreSettings(false)}
         />
@@ -6518,7 +7311,9 @@ function restoreTabs(
           ? (st.id.split('/').pop() ?? st.id)
           : st.kind === 'graph'
             ? t('Graph')
-            : (st.id.split('/').pop() ?? st.id).replace(/\.md$/, ''),
+            : st.kind === 'plugin'
+              ? (st.id.split('/').pop() ?? st.id)
+              : (st.id.split('/').pop() ?? st.id).replace(/\.md$/, ''),
     hist: { stack: [{ kind: st.kind, id: st.id, title: titles.get(st.id) ?? st.id }], i: 0 }
   })
 
@@ -6562,4 +7357,34 @@ function restoreTabs(
   // The chat pane is never empty at rest: with nothing to restore it opens on
   // a new chat, which is what ⌘T would have given you anyway.
   return [chats.tabs.length ? chats : emptyPane(), build(1)]
+}
+
+/** A page's tile colour on the edge, 0–7: the same page, the same colour, every time. */
+function inkIndexOf(path: string): number {
+  let h = 0
+  for (let i = 0; i < path.length; i++) h = (h * 31 + path.charCodeAt(i)) >>> 0
+  return h % 8
+}
+
+/** A note's letters on its tile: a daily note's day, else its title's first letter. */
+function noteMonoOf(n: NoteEntry): string {
+  const day = /(\d{4})-(\d{2})-(\d{2})/.exec(n.path.slice(n.path.lastIndexOf('/') + 1))
+  if (day) return String(Number(day[3]))
+  return (/[\p{L}\p{N}]/u.exec(n.title)?.[0] ?? '·').toUpperCase()
+}
+
+/**
+ * Letters that tell tiles apart: where two titles gave the same letters
+ * (Page one, Page two: PO, PT, but Page two, Page three: PT, PT), the later
+ * ones take their last word's first two instead (Tw, Th), when that helps.
+ */
+function apartOf(monos: string[], titles: string[]): string[] {
+  const seen = new Map<string, number>()
+  for (const m of monos) seen.set(m, (seen.get(m) ?? 0) + 1)
+  return monos.map((m, i) => {
+    if ((seen.get(m) ?? 0) < 2) return m
+    const words = titles[i].replace(/\.html?$/i, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    const last = words[words.length - 1] ?? ''
+    return last.length > 1 && words.length > 1 ? last[0].toUpperCase() + last[1].toLowerCase() : m
+  })
 }

@@ -1,4 +1,6 @@
 import React from 'react'
+import { usePaper } from '../lib/skin'
+import { PIcon } from './PaperIcon'
 import type { ThemeId } from '@shared/types'
 import { ago } from '../lib/format'
 import { clockAt } from '@shared/limit'
@@ -91,6 +93,7 @@ const G = {
 
 /** Panel with a sidebar — the rail. */
 export function BrowseGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="rail" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15">
       <rect x="1.9" y="2.7" width="10.2" height="8.6" rx="1.5" />
@@ -101,6 +104,7 @@ export function BrowseGlyph(): React.JSX.Element {
 
 /** A small house: the artifact made home, brought back by ⌥4. */
 export function HomeGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="home" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15" strokeLinejoin="round">
       <path d="M2.4 6.6 L7 2.6 L11.6 6.6" />
@@ -112,6 +116,7 @@ export function HomeGlyph(): React.JSX.Element {
 
 /** A bookmark ribbon over a page: the pages kept, and the way to the rest. */
 export function PagesGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="pages" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15" strokeLinejoin="round">
       <path d="M3 2.4 H11 V11.6 H3 Z" />
@@ -122,6 +127,7 @@ export function PagesGlyph(): React.JSX.Element {
 
 /** Panel divided down the middle — the split. */
 export function SplitGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="split" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15">
       <rect x="1.9" y="2.7" width="10.2" height="8.6" rx="1.5" />
@@ -136,6 +142,8 @@ export function SplitGlyph(): React.JSX.Element {
  * the `--chip` fill the way an active chip does.
  */
 export function AppearanceGlyph({ theme }: { theme: ThemeId }): React.JSX.Element {
+  const paper = usePaper()
+  if (paper && theme !== 'auto') return <PIcon name={theme === 'dark' ? 'moon' : 'sun'} size={16} />
   if (theme === 'dark')
     return (
       <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.2">
@@ -163,6 +171,7 @@ export function AppearanceGlyph({ theme }: { theme: ThemeId }): React.JSX.Elemen
  * two adjacent chips must never resolve to the same shape.
  */
 export function CogGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="sliders" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.15">
       <path d="M11.15 7.14 L12.58 7.88 L11.57 10.32 L10.04 9.83 L9.83 10.04 L10.32 11.57 L7.88 12.58 L7.14 11.15 L6.86 11.15 L6.12 12.58 L3.68 11.57 L4.17 10.04 L3.96 9.83 L2.43 10.32 L1.42 7.88 L2.85 7.14 L2.85 6.86 L1.42 6.12 L2.43 3.68 L3.96 4.17 L4.17 3.96 L3.68 2.43 L6.12 1.42 L6.86 2.85 L7.14 2.85 L7.88 1.42 L10.32 2.43 L9.83 3.96 L10.04 4.17 L11.57 3.68 L12.58 6.12 L11.15 6.86 Z" />
@@ -172,6 +181,7 @@ export function CogGlyph(): React.JSX.Element {
 }
 
 export function PlusGlyph(): React.JSX.Element {
+  if (usePaper()) return <PIcon name="plus" size={16} />
   return (
     <svg width="14" height="14" viewBox="0 0 14 14" {...G} strokeWidth="1.4">
       <path d="M7 3.2v7.6M3.2 7h7.6" />
@@ -577,6 +587,7 @@ function UsageCard({
  */
 export function SearchPill({ onClick }: { onClick: () => void }): React.JSX.Element {
   const [hov, setHov] = React.useState(false)
+  const paper = usePaper()
   return (
     <div
       onClick={onClick}
@@ -592,27 +603,31 @@ export function SearchPill({ onClick }: { onClick: () => void }): React.JSX.Elem
           alignItems: 'center',
           gap: 8,
           padding: '0 12px',
-          borderRadius: 15,
-          background: 'var(--sheet)',
-          boxShadow: hov ? 'var(--sh1h)' : 'var(--sh1)',
+          borderRadius: paper ? 9 : 15,
+          background: paper ? 'var(--raise)' : 'var(--sheet)',
+          boxShadow: paper ? (hov ? '0 0 0 1px var(--rule)' : '0 0 0 1px var(--edge)') : hov ? 'var(--sh1h)' : 'var(--sh1)',
           cursor: 'text',
           WebkitAppRegion: 'no-drag'
         } as React.CSSProperties
       }
     >
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 14 14"
-        fill="none"
-        stroke="var(--mute)"
-        strokeWidth="1.3"
-        strokeLinecap="round"
-        style={{ flex: 'none' }}
-      >
-        <circle cx="6.2" cy="6.2" r="4" />
-        <path d="M9.2 9.2l2.6 2.6" />
-      </svg>
+      {paper ? (
+        <PIcon name="search" size={14} style={{ color: 'var(--mute)' }} />
+      ) : (
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 14 14"
+          fill="none"
+          stroke="var(--mute)"
+          strokeWidth="1.3"
+          strokeLinecap="round"
+          style={{ flex: 'none' }}
+        >
+          <circle cx="6.2" cy="6.2" r="4" />
+          <path d="M9.2 9.2l2.6 2.6" />
+        </svg>
+      )}
       <div
         style={{
           flex: 1,
@@ -653,13 +668,17 @@ export function StatusBar({
   sweptAt: number
   /** Said at the right, before the freshness: an update ready, or just put in (UpdateStatus). */
   right?: React.ReactNode
-}): React.JSX.Element {
+}): React.JSX.Element | null {
   const [, tick] = React.useState(0)
+  const paper = usePaper()
   React.useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 30_000)
     return () => clearInterval(t)
   }, [])
   const synced = Date.now() - sweptAt < 45_000 ? t('synced just now') : t('synced {ago}', { ago: ago(sweptAt) })
+  // Paper has one footer, the rail's, which already counts threads and notes:
+  // the window's bar comes up only to say something new, an update.
+  if (paper && !right) return null
   return (
     <div
       data-statusbar="1"

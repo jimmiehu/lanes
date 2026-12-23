@@ -2,6 +2,7 @@ import {
   CharCategory,
   EditorSelection,
   EditorState,
+  Facet,
   Prec,
   StateEffect,
   StateField,
@@ -52,6 +53,8 @@ import {
 } from '../../../shared/comments'
 import { t } from '../../../shared/i18n'
 import { linkText, shortestTarget } from './noteLink'
+import { mediaLine, type MediaRef } from '../../../shared/media'
+import { mountMedia } from './media'
 
 /**
  * THE LIVE LAYER — what turns a CodeMirror document into a note you write in.
@@ -720,6 +723,122 @@ function regions(view: EditorView): Map<number, string> {
   return out
 }
 
+/* ---------- a file the note embeds ---------- */
+
+/**
+ * The note being written in — where `![[photo.jpg]]` beside it is found from.
+ * Asked when a file is drawn, not when the editor is made: a note renamed
+ * while open still finds its own attachments.
+ */
+const noteOf = Facet.define<() => string, () => string>({ combine: (v) => v[0] ?? (() => '') })
+
+/** What each drawn file was taken down by. */
+const unmount = new WeakMap<HTMLElement, () => void>()
+
+/**
+ * `![[photo.jpg]]` or `![a picture](photo.jpg)`, drawn under its line — by the
+ * drawing READ draws it with (lib/media.ts), so ⌘E shows the same picture in
+ * the same place. A click on a picture puts the caret on its line, which
+ * opens the line to change or delete; a film's and a sound's own controls
+ * are theirs.
+ */
+class MediaWidget extends WidgetType {
+  constructor(readonly ref: MediaRef) {
+    super()
+  }
+  eq(o: MediaWidget): boolean {
+    return o.ref.target === this.ref.target && o.ref.alt === this.ref.alt && o.ref.width === this.ref.width
+  }
+  get estimatedHeight(): number {
+    return 240
+  }
+  toDOM(view: EditorView): HTMLElement {
+    const box = document.createElement('div')
+    box.className = 'cm-md-media-block'
+    const inner = document.createElement('div')
+    box.append(inner)
+    const stop = mountMedia(inner, this.ref, {
+      note: view.state.facet(noteOf)(),
+      onSize: () => view.requestMeasure(),
+      onPick: (e) => {
+        e.preventDefault()
+        let at: number
+        try {
+          at = view.posAtDOM(box)
+        } catch {
+          return
+        }
+        const line = view.state.doc.lineAt(Math.max(0, Math.min(at, view.state.doc.length)))
+        view.dispatch({ selection: EditorSelection.cursor(line.to), scrollIntoView: false })
+        view.focus()
+      }
+    })
+    unmount.set(box, stop)
+    return box
+  }
+  destroy(dom: HTMLElement): void {
+    unmount.get(dom)?.()
+    unmount.delete(dom)
+  }
+}
+
+/** Whether line `l` (0-based) is in a run READ draws as a block of its own — code, a table, a fold's tag. */
+function inRun(rs: readonly BlockRun[], l: number): boolean {
+  const m = new Map<number, string>()
+  paint(rs, l, l, m)
+  return m.has(l + 1)
+}
+
+/**
+ * The file under every line that embeds one — READ's lines, so not one in a
+ * fence, a table or a fold's tags. One pass over the note's lines, which a
+ * line without `![` leaves at that.
+ */
+function mediaDecos(state: EditorState): DecorationSet {
+  const out: Range<Decoration>[] = []
+  const rs = state.field(runs)
+  let pos = 0
+  let l = 0
+  for (const text of state.doc.iterLines()) {
+    if (text.indexOf('![') !== -1) {
+      const ref = mediaLine(text)
+      if (ref && !inRun(rs, l)) {
+        out.push(Decoration.widget({ widget: new MediaWidget(ref), block: true, side: 1 }).range(pos + text.length))
+      }
+    }
+    pos += text.length + 1
+    l += 1
+  }
+  return Decoration.set(out)
+}
+
+/** A line an edit touched that can change which lines embed a file: one, or a run's edge. */
+const TOUCHY = /!\[|```|<\/?details|<summary|\|/
+
+/**
+ * The drawn files, as block widgets — which only a state field may give the
+ * editor, since they change how tall the note is. Kept, and moved with the
+ * text, through every edit that touches no line where a file is or a run
+ * starts; read again from the note when one does.
+ */
+const mediaBlocks = StateField.define<DecorationSet>({
+  create: (s) => mediaDecos(s),
+  update: (was, tr) => {
+    if (!tr.docChanged) return was
+    let again = false
+    tr.changes.iterChangedRanges((fa, ta, fb, tb) => {
+      if (again) return
+      const a = tr.startState.doc
+      const b = tr.state.doc
+      const before = a.sliceString(a.lineAt(fa).from, a.lineAt(ta).to)
+      const after = b.sliceString(b.lineAt(fb).from, b.lineAt(tb).to)
+      if (TOUCHY.test(before) || TOUCHY.test(after)) again = true
+    })
+    return again ? mediaDecos(tr.state) : was.map(tr.changes)
+  },
+  provide: (f) => EditorView.decorations.from(f)
+})
+
 /** One inline token's decorations, and its children's. */
 const hideMark = Decoration.mark({ class: 'cm-md-hide' })
 
@@ -946,6 +1065,13 @@ function draw(view: EditorView): { deco: DecorationSet; hidden: DecorationSet } 
       const text = line.text
       const c = classify(text)
       const here = touches(sel, line.from, line.to)
+      // A line that embeds a file: the file is drawn under it (`mediaBlocks`),
+      // and the line, how it is written, folds away unless the caret is on it.
+      if (c.k === 'para' && text.indexOf('![') !== -1 && mediaLine(text)) {
+        classes.push(here ? 'cm-md-media' : 'cm-md-media cm-md-media-off')
+        out.push(Decoration.line({ class: classes.join(' '), attributes: { spellcheck: 'false' } }).range(line.from))
+        continue
+      }
       let body = line.from
       switch (c.k) {
         case 'blank':
@@ -1083,6 +1209,8 @@ export interface Hooks {
   resolve: (target: string) => Promise<string | null>
   /** esc: leave WRITE — asking first, when that would throw away what was written. */
   escape: () => void
+  /** The note's path: where a picture it embeds is found from. */
+  note?: () => string
 }
 
 /** Every token of a line, the ones inside another included — a link's words can hold a bold one. */
@@ -3250,6 +3378,8 @@ export function liveMarkdown(hooks: Hooks): Extension {
     copyWhole,
     runs,
     live,
+    noteOf.of(hooks.note ?? (() => '')),
+    mediaBlocks,
     metaHeld,
     keys(hooks),
     keepKeys,

@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { BlockView, ToolGroup } from './Blocks'
+import { QuietLine } from './AskCard'
 import Doc from './Doc'
 import { t } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
 import { InThread, WikiContext, type Follow } from './Runs'
 import PathTicks, { type PathMark } from './PathTicks'
 import type { Message, MessageBlock, Seam, ToolBlock } from '@shared/types'
@@ -235,7 +237,11 @@ function MessageView({
   onEdit: () => void
   onAgain: () => void
 }): React.JSX.Element {
+  // An answer to a Guarded question: one quiet line, not the reader's bubble.
+  if (m.quiet) return <QuietLine q={m.quiet} />
   const you = m.role === 'you'
+  // Paper: Claude's answer stands on the paper, under its label — no hairline down the side.
+  const paper = usePaper()
   /*
    * Two shapes, so the speaker is legible from across the room.
    *
@@ -280,10 +286,10 @@ function MessageView({
           minWidth: 0,
           alignSelf: you ? 'flex-end' : 'stretch',
           maxWidth: you ? (split ? '82%' : '68%') : '100%',
-          padding: you ? '11px 15px' : '0 0 0 18px',
+          padding: you ? '11px 15px' : paper ? 0 : '0 0 0 18px',
           background: you ? 'var(--bubble)' : 'transparent',
-          borderRadius: you ? 11 : 0,
-          boxShadow: you ? 'none' : 'inset 1px 0 0 var(--hair)'
+          borderRadius: you ? (paper ? 12 : 11) : 0,
+          boxShadow: you || paper ? 'none' : 'inset 1px 0 0 var(--hair)'
         }}
       >
         {m.text ? (
@@ -333,7 +339,7 @@ function MessageView({
             font: '400 9px var(--mono)',
             letterSpacing: '.06em',
             color: 'var(--mute)',
-            paddingLeft: you ? 0 : 18
+            paddingLeft: you || paper ? 0 : 18
           }}
         >
           {m.meta}
@@ -483,6 +489,20 @@ function SeamRow({
  * you have been waiting, which a blinking dot cannot.
  */
 function Processing({ verb, elapsed }: { verb: string; elapsed: string }): React.JSX.Element {
+  const paper = usePaper()
+  if (paper)
+    // Paper: the orange pulse and the time it has been at it — the one place
+    // in a thread that says "now".
+    return (
+      <div data-turn="1" data-working="1" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div style={{ font: '600 9px var(--mono)', letterSpacing: '.17em', color: 'var(--mute)' }}>CLAUDE</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, font: '400 12.5px var(--sans)', color: 'var(--mute)' }}>
+          <span className="paper-live" />
+          <span style={{ color: 'var(--accent)', fontWeight: 500 }}>{verb}</span>
+          <span style={{ fontVariantNumeric: 'tabular-nums' }}>{elapsed}</span>
+        </div>
+      </div>
+    )
   return (
     <div data-turn="1" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>

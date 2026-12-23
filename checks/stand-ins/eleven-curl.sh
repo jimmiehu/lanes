@@ -13,6 +13,10 @@
 #   a line, voice Spent 401, "quota_exceeded"
 #   a line that says     422, as ElevenLabs refuses a request it cannot take
 #   "Unprocessable line"
+#   a line that says     429 system_busy the first time it is asked, then the
+#   "Busy once"          tone, as a moment's trouble clears (10 Dec)
+#   a line that says     429 too_many_concurrent_requests, every time; each try
+#   "Always busy"        is counted in $TMPDIR/lanes-eleven-tries-<words>
 #   any other line      eleven-tone.mp3, a second of tone, after a moment
 #   a wrong key         401
 #   anywhere else       nothing, status 0, as a refused connection
@@ -47,6 +51,25 @@ case "$url" in
       *'Unprocessable line'*)
         printf '{"detail":[{"type":"literal_error","loc":["body","model_id"],"msg":"Input should be a known model","input":"eleven_v9"}]}' > "$out"
         printf 422
+        exit 0
+        ;;
+    esac
+    # One mark per line's words, so "once" is once for each line.
+    words="$(printf '%s\n' "$conf" | grep '^data-binary' | cksum | cut -d' ' -f1)"
+    tries="${TMPDIR:-/tmp}/lanes-eleven-tries-$words"
+    case "$conf" in
+      *'Busy once'*)
+        if [ ! -e "$tries" ]; then
+          printf x > "$tries"
+          printf '{"detail":{"status":"system_busy","message":"Our services are experiencing high traffic."}}' > "$out"
+          printf 429
+          exit 0
+        fi
+        ;;
+      *'Always busy'*)
+        printf x >> "$tries"
+        printf '{"detail":{"status":"too_many_concurrent_requests","message":"Too many concurrent requests."}}' > "$out"
+        printf 429
         exit 0
         ;;
     esac

@@ -154,7 +154,10 @@
   await waitFor(() => shown() === P1 && Boolean(frame()), 8000)
   await sleep(500)
   log['a page in front after it: no bar left over its top'] = !compact()
-  log['the tab row there, and the page’s own head'] = Boolean(row()) && (head()?.innerText ?? '').includes('Page one')
+  // The page's own head: one line since 9 Dec 2026, its kind and when it
+  // changed — its title is its tab's, and the page's.
+  log['the tab row there, and the page’s own head'] =
+    Boolean(row()) && /ARTIFACT/.test(head()?.innerText ?? '') && /updated/.test(head()?.innerText ?? '') && Boolean(tabOf('Page one'))
 
   /* ---------- ☆: in the head, on the tab ---------- */
 

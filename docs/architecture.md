@@ -416,8 +416,8 @@ the artifact agent, which main imports as `…/agent.ts?agent`: a step of the
 build's own (`agentScript` in `electron.vite.config.ts`) bundles it with
 esbuild into one script, handed to main as a string; nothing is fetched. The app lands in
 `dist/mac-arm64/Lanes.app`, or in `$LANES_BUILD_DIR/mac-arm64/Lanes.app` when
-that is set; it is built for Apple Silicon only. There is no Developer ID and
-no notarisation yet, so the app is for the Mac that built it. The signing
+that is set; it is built for Apple Silicon only. That app is for the Mac that
+built it: the download is made by `build/release.sh` (below). The signing
 script signs the helpers and frameworks first and the bundle last, or the outer
 signature is computed over unsigned insides.
 
@@ -439,6 +439,41 @@ a bundle carrying any. So `pack.sh` refuses an output under
 `~/Library/CloudStorage/` or iCloud Drive's `~/Library/Mobile Documents/` and
 asks for `LANES_BUILD_DIR`, a folder outside them —
 `LANES_BUILD_DIR=$HOME/Library/Caches/lanes-build npm run pack` will do.
+
+The download, `Lanes-<version>-arm64.dmg` and `Lanes-<version>-intel.dmg` on
+the releases page, is made by `build/release.sh`, on a Mac of either kind,
+from the version's tag (or any commit with `--test`). It clones the tag into
+the temporary folder, so neither a synced checkout nor anything uncommitted
+reaches it, and runs `npm ci` and the build there, once: Lanes' own code is
+JavaScript with no native modules, so only Electron differs. For each
+processor it has Electron's installer fetch the Electron for it
+(electron-builder packs whatever is in `node_modules/electron/dist`), runs
+electron-builder, and checks that every piece of code in the app is for that
+processor. `--arch arm64` or `--arch intel` makes one image alone; if either
+fails, neither is kept. Then it signs with the one Developer ID Application
+certificate in the keychain (`LANES_RELEASE_IDENTITY` picks among several),
+inside out and without `--deep`: each loose Mach-O file first (found by its
+first bytes, so `chrome_crashpad_handler`, the Electron libraries and
+Squirrel's `ShipIt` are not missed), then the frameworks and helper apps,
+deepest first, then the app — every signature with the hardened runtime and a
+secure timestamp, the apps with `build/entitlements.mac.plist`. The app goes to
+Apple's notary service through `notarytool`, with the same App Store Connect
+API key as `ios/testflight.sh`, and its ticket is stapled; the app then goes
+on a disk image beside an `/Applications` link (`hdiutil`, no Finder), and
+the image is signed, notarised and stapled in turn. Before it keeps the image
+it mounts it with `-nobrowse` and asks `spctl` about the image and the app on
+it, as Gatekeeper would about a download: both must say *Notarized Developer
+ID*. With `--ad-hoc`, for as long as there is no Developer ID certificate,
+it signs the same way with `-` and without the hardened runtime (with it, an
+ad-hoc app may load no library that is not Apple's, its own frameworks
+included), skips the notary service and the image's own signature, and
+checks instead a copy of the image marked as downloaded
+(`com.apple.quarantine`): the app on it must verify strictly, which is the
+difference between macOS's "could not verify" with *Open Anyway* and its
+"damaged"; `spctl`'s refusal is expected and only logged. The release notes
+it writes then start with the *Open Anyway* steps. It never pushes or
+publishes; it ends by printing the `gh release` command that would. `checks/release.mjs` runs it with stand-ins for every
+Apple tool.
 
 `npm run install-app` runs `build/refresh.sh`: it packs again only when
 something that reaches the bundle has changed — `src/`, `build/`,

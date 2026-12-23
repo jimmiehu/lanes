@@ -97,13 +97,25 @@ const folderKey = (p: string): string =>
  * `inbox-old/x.md` is not in `inbox/`, and case aside. None configured, nothing
  * is read only; an empty entry would hold the whole vault, so it holds nothing.
  */
-export function isReadOnly(path: string, folders: readonly string[] | undefined): boolean {
-  const at = folderKey(path)
-  for (const f of folders ?? []) {
-    const key = folderKey(f)
-    if (key && (at === key || at.startsWith(`${key}/`))) return true
+export function isReadOnly(
+  path: string,
+  folders: readonly string[] | undefined,
+  open: readonly string[] | undefined = []
+): boolean {
+  // The deepest folder that holds the path decides: one kept open inside a
+  // read-only one (the iPhone's notes folder, openFolders) is not read only,
+  // and a folder named in both lists stays read only, as main has it.
+  const deepest = (list: readonly string[] | undefined): number => {
+    const at = folderKey(path)
+    let best = -1
+    for (const f of list ?? []) {
+      const key = folderKey(f)
+      if (key && (at === key || at.startsWith(`${key}/`)) && key.length > best) best = key.length
+    }
+    return best
   }
-  return false
+  const shut = deepest(folders)
+  return shut >= 0 && deepest(open) <= shut
 }
 
 /**

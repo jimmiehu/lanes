@@ -7,6 +7,8 @@ import { dirname, isAbsolute, join, relative } from 'node:path'
 import { VAULT } from './config'
 import { artifactPath, assetPath, vaultPath, walked } from './notes'
 import { fold, parseQuery, rank } from '../shared/find'
+import { MEDIA_SCHEME } from '../shared/media.ts'
+import { PLUGIN_SCHEME } from '../shared/plugins'
 import {
   ACTIONS_LOG_MAX,
   ACTS_PER_MINUTE,
@@ -68,7 +70,14 @@ import type { ArtifactInfo, CommentHit } from '../shared/types'
  * server; secure, so a page is not "mixed content" for asking it.
  */
 export function registerArtifactScheme(): void {
-  protocol.registerSchemesAsPrivileged([{ scheme: SCHEME, privileges: { standard: true, secure: true } }])
+  // One call for every scheme: electron takes the list once. The second is a
+  // note's pictures, sounds and films (media.ts), streamed so a film can seek;
+  // the third a plugin's screens (plugins.ts).
+  protocol.registerSchemesAsPrivileged([
+    { scheme: SCHEME, privileges: { standard: true, secure: true } },
+    { scheme: MEDIA_SCHEME, privileges: { standard: true, secure: true, stream: true } },
+    { scheme: PLUGIN_SCHEME, privileges: { standard: true, secure: true } }
+  ])
 }
 
 /**

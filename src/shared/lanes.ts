@@ -76,6 +76,31 @@ export function laneOfPath<T extends LaneLike>(
   return best
 }
 
+/**
+ * Folders kept open inside read-only ones: the iPhone's notes folder (Settings
+ * → iPhone), which the person named for the phone to write into. With
+ * `inbox` read only and the phone's notes going to `inbox/voice-notes`,
+ * the phone's folder stays writable and the rest of the inbox stays read only.
+ */
+export function openFolders(st: { phoneLink?: { notesInto?: string } | null } | null | undefined): string[] {
+  const into = (st?.phoneLink?.notesInto ?? '').trim()
+  return into ? [into] : []
+}
+
+/**
+ * Whether a path is in a read-only folder: in one of `folders`, unless a folder
+ * of `open` holds it deeper. The deepest folder decides, as with lanes, so an
+ * open folder never opens a read-only one inside it, and one named in both
+ * lists stays read only.
+ */
+export function inReadOnly(path: string, folders: readonly string[], open: readonly string[] = [], vault?: string): boolean {
+  const marked = [
+    ...folders.map((folder) => ({ id: 'read-only', name: folder, folder })),
+    ...open.map((folder) => ({ id: 'open', name: folder, folder }))
+  ]
+  return laneOfPath(path, marked, vault)?.id === 'read-only'
+}
+
 /** A name as a skill or an id would spell it: `Kitchen & Co` → `kitchen-co`. */
 export function slug(name: string): string {
   return name

@@ -31,7 +31,7 @@ slides in carries it where that bar's `NOTE` label was — the left edge the pai
 already has — so the switch does not go anywhere as you scroll; back at the top
 there is one pair again. The bar carries the rest of what the head is reached
 for, too: the title, the head's own meta line after it — *edited 4m ago · 812
-words* — and, where the head has them, the way back and forward through the
+words · 4,630 characters* — and, where the head has them, the way back and forward through the
 tab's trail, then the star. A note followed to from a link, read halfway down,
 is one click from the note it came from. And it is **frosted paper** rather than
 a slab of white: the card's warm tone, thinned, over a blur of the words
@@ -328,7 +328,9 @@ ends, so `a == b` is the comparison it is, and it can hold bold, a link, or a
 comment's anchor and its comment whole. The colour is picked in Settings (⌘,):
 yellow, green, blue, pink, purple or grey, each with its own value in the dark.
 The yellow is lemon rather than find's amber, so a find hit in a highlight
-still reads as one.
+still reads as one. Links wear the same pick unless Settings → Links says
+Ink: in its hue, deep enough to read (in the dark, the phone app's amber),
+or on a low band of the marker.
 
 ## The title, typed where it stands
 
@@ -733,6 +735,18 @@ so this one wraps instead. It is selectable, for copying, and it follows a
 rename where it stands: `untitled.md` becomes `kickoff.md` without the panel
 closing. `checks/note-file.js`.
 
+**And how long it is.** The meta — on the head's first line, beside NOTE and
+its folder, since 9 Dec 2026, and no longer a line of its own under the title
+— says the words and the characters: *edited 4m ago · 812 words · 4,630
+characters*. Its details add the characters without spaces and the minutes
+it takes to read, at 230 words a minute. Characters are every one typed,
+spaces and marks too, as a post with a limit counts them; never the line
+ends. Neither count takes in the front matter at the top (`---` to `---`,
+where a phone's quick note keeps its date and place) or a comment. **What is
+selected is counted too**, in WRITE or READ, where the writing bar says
+*double-click to write there*: *25 words · 141 characters selected*.
+`checks/slim-bars.js`.
+
 **A note made and never written in goes when its tab closes.** ⌘N is cheap on
 purpose, and a thought abandoned before its first word should not leave
 `untitled-7.md` in the vault for somebody to find later and wonder about. Only
@@ -852,6 +866,36 @@ lines are set small, mono and faint, as the scaffolding they are, and what is
 between them is written like any other part of the note.
 `checks/details.mjs` holds the parse and its spans, and `checks/fold.js` the
 rest, in the app.
+
+## Pictures, sounds, films and files
+
+A line of its own that embeds a file shows the file, in READ and in WRITE
+alike, written either way:
+
+- `![[2026-12-09 19.00.15 photo.jpg]]` — the phone's way, and Obsidian's.
+  `![[photo.jpg|300]]` is 300 px wide.
+- `![a diagram](../assets/diagram.png)` — markdown's: a path from the note's
+  folder, or from the vault's top with a `/`; `%20` or `<…>` for a space.
+
+A picture (PNG, JPEG, GIF, WebP, AVIF, SVG, and HEIC, which the Mac's own
+`sips` turns into a JPEG once) is drawn in place, as wide as the column at
+most; a sound (M4A, MP3, WAV, AAC, OGG, FLAC) and a film (MP4, MOV, M4V, WebM)
+get a player, which reads the file in pieces, so a long one starts at once and
+seeks. A document (PDF, Word, Excel, Keynote, a ZIP…) is a card that opens it
+in its own app, and so is a picture or film this Mac cannot play. A picture on
+the web is never loaded — Lanes makes no network calls — and is a link that
+opens it in your browser. One that is nowhere says so, quietly.
+
+The file is found as written; then beside the note, in the `attachments/`
+folder beside it (where the phone keeps what it records), in the vault's own
+`attachments/`; and last by its name anywhere in the vault, the copy nearest
+the note first — the way Obsidian finds one. Hidden and skipped folders are
+never looked in, and nothing outside the vault is served.
+
+In WRITE the file is drawn under its line, and the line — how the file is
+written — folds away while the caret is elsewhere, as a fence's does. Click
+the picture (or step onto the line) and the line is back, to change or delete.
+Inside a line of words, or in a fence, an embed stays what it is written as.
 
 ## A note as a PDF
 
@@ -982,9 +1026,13 @@ lines either side so it is spoken as part of a run, and the next two are asked
 for while this one plays, so there is no gap between them; the first takes a
 moment, and the status bar says *getting the voice…* meanwhile. Pause holds
 the line where it is. A line heard once is kept on the Mac and plays from
-there next time, at no cost. If ElevenLabs refuses — the key, no characters
-left, a voice gone — or cannot be reached, the Mac's voice reads on from that
-line and the status bar says why. What is sent, and how, is in
+there next time, at no cost. The voice never changes in the middle of a
+reading: a line that meets a moment's trouble (ElevenLabs busy, no answer) is
+asked for again after a short wait, two lines at a time at most, and if
+ElevenLabs still refuses — the key, no characters left, a voice gone — or
+cannot be reached, the reading pauses on that line, the status bar says why,
+and play asks for it again. A language with no voice of its own picked is
+read in the other language's ElevenLabs voice. The phone reads the same way. What is sent, and how, is in
 [PRIVACY.md](../PRIVACY.md#the-network). `checks/eleven.mjs` holds the
 requests and `checks/read-aloud-eleven.js` drives it against a stand-in for
 ElevenLabs; nothing is sent from either.

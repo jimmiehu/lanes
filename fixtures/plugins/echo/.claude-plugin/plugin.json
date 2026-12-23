@@ -1,0 +1,21 @@
+{
+  "name": "echo",
+  "displayName": "Echo",
+  "version": "0.1.0",
+  "description": "The checks' plugin: one section whose screen asks its engine for the time, counts presses, and says what it heard.",
+  "metadata": {
+    "lanes": {
+      "sections": [{ "id": "board", "title": "Echo", "key": "⌥7", "screen": "ui://echo/board" }],
+      "rituals": [
+        {
+          "id": "tidy",
+          "title": "Tidy",
+          "prompt": "Tidy the echo notes.",
+          "minutes": 2,
+          "schedule": { "days": [0, 1, 2, 3, 4, 5, 6], "time": "06:00", "every": 60, "until": "22:00" }
+        },
+        { "id": "bad", "title": "", "prompt": "" }
+      ]
+    }
+  }
+}

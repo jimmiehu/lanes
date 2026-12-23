@@ -159,7 +159,9 @@
   log['hidden: the tab row stays, with ↻ and ⤢ at its end'] = Boolean(row()) && Boolean(button('reload')) && Boolean(button('whole'))
   log['hidden: every tab’s ✕ still there'] = tabs().length >= 1 && tabs().every((t) => t.querySelector('[data-x="1"]'))
   log['hidden: the page runs from just under the row'] = folded()
-  log['hidden: the page is taller by what went'] = frameHeight() - tallWithHead >= 80
+  // What went is one line since 9 Dec 2026 (the head was four): ARTIFACT,
+  // its folder, *updated …* and comment, show in Finder, open as text.
+  log['hidden: the page is taller by what went'] = frameHeight() - tallWithHead >= 24
   log['hidden: nothing floats over the page’s top'] = !pane(1)?.querySelector('[data-artifact-float]') && !pane(1)?.querySelector('[data-compact="1"]')
   log['hidden: kept in the state, for this page'] = await waitFor(async () => JSON.stringify(await fullList()) === '["full/one.html"]', 3000)
   await sleep(1200)

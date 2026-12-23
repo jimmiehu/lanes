@@ -10,7 +10,7 @@ import { k } from './i18n.ts'
  * named by role, and CLAUDE.md or the vault itself says where.
  */
 
-export type SkillId = 'get-to-know-me' | 'daily-note' | 'inbox-sort' | 'weekly-review' | 'meeting-notes' | 'make-page'
+export type SkillId = 'get-to-know-me' | 'add-source' | 'tidy-up' | 'daily-note' | 'inbox-sort' | 'weekly-review' | 'meeting-notes' | 'make-page'
 
 export interface StarterSkill {
   id: SkillId
@@ -26,6 +26,18 @@ export const SKILLS: readonly StarterSkill[] = [
     id: 'get-to-know-me',
     label: k('Get to know me'),
     note: k('Claude interviews you, one question at a time, and keeps what it learns in about-me.md. Run it again whenever things change.'),
+    for: 'always'
+  },
+  {
+    id: 'add-source',
+    label: k('Add a source'),
+    note: k('Files a PDF, a link or a meeting, writes what matters in it into your notes, and links it.'),
+    for: 'always'
+  },
+  {
+    id: 'tidy-up',
+    label: k('Tidy up'),
+    note: k('Finds broken links, doubles and notes that say different things, and suggests fixes.'),
     for: 'always'
   },
   {
@@ -71,6 +83,12 @@ export interface Where {
   daily: string | null
   people: string | null
   templates: string | null
+  sources?: string | null
+  meetings?: string | null
+  archive?: string | null
+  notes?: string | null
+  topics?: string | null
+  writing?: string | null
 }
 
 const dir = (name: string | null, role: string): string =>
@@ -98,6 +116,39 @@ Interview me so you can help me better, then write what you learned into \`about
 4. After each answer, one line that shows you understood, then the next question. No advice yet.
 5. At the end, list the changes you would make to \`about-me.md\`, then make them: keep my words and the headings, add to them, never remove what I wrote. A line in italics that only says what goes under a heading may be replaced.
 6. Then suggest at most three next steps in Lanes that fit what you learned, such as a lane for a project, a skill, or a note to start.
+
+${LANGUAGE}
+`
+      )
+    case 'add-source':
+      return (
+        head(
+          'add-source',
+          'File a source (a PDF, a web page, a transcript, meeting notes) and work what matters in it into the notes. Use when I hand you a file or a link, or say "add this".'
+        ) +
+        `# Add a source
+
+A source is something I collected: a PDF, an article, a transcript, rough meeting notes. You read it; the notes are where what it says lives.
+
+1. Keep the source as it came${w.sources ? ` in \`${w.sources}/\`` : ''}, with a plain file name. Never change it afterwards.
+2. Read it and tell me in three lines what it is and what is new in it, next to what the notes already say.
+3. Write a short note about it${w.sources ? ` beside it in \`${w.sources}/\`` : ''}: what it is, the points that matter, and a link to the file.
+4. Update the notes it touches (a project, a person, a topic): add what is new, with a link back to the source note. Where it says something different from a note, say so in both places; do not quietly overwrite.
+5. List every note you made or changed, as links.
+
+${LANGUAGE}
+`
+      )
+    case 'tidy-up':
+      return (
+        head('tidy-up', 'Check the notes for broken links, doubles, gaps and notes that disagree, and suggest fixes. Use when I say "tidy up" or "check my notes".') +
+        `# Tidy up
+
+1. Look through the notes${w.archive ? `, leaving \`${w.archive}/\` aside` : ''}. Find: links to notes that are not there; two notes about the same thing; notes that say different things about the same fact; notes nothing links to; names and topics that come up often but have no note of their own.
+2. Show what you found as a short table: what, where, what you suggest. Change nothing yet.
+3. When I say yes (to all, or to the rows I name), make the changes. Merge doubles into one note and keep everything that was in both. ${w.archive ? `Move what is no longer needed to \`${w.archive}/\`; never delete.` : 'Never delete a note; ask me what to do with it.'}
+4. Fix links that pointed to a note you moved or merged.
+5. Say what changed, as links.
 
 ${LANGUAGE}
 `

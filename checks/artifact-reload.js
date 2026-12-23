@@ -42,7 +42,9 @@
   const frame = () => pane(1)?.querySelector('iframe[data-artifact-frame]') ?? null
   /** The page's newest mtime, as main reckons it — none where there is no such question to ask. */
   const mtime = async (p) => (typeof window.lanes.artifactMtime === 'function' ? window.lanes.artifactMtime(p) : null)
-  const head = () => (pane(1)?.querySelector('[data-head="1"]')?.textContent ?? '').replace(/\s+/g, ' ')
+  // What the page is called is its tab's to say (the head is one line with
+  // no title since 9 Dec 2026): the tab follows the page's <title>.
+  const head = () => (pane(1)?.querySelector('[data-tab-on="1"]')?.getAttribute('title') ?? '').replace(/\s+/g, ' ')
   /** What the agent inside the frame has said, as it arrived. */
   const heard = []
   window.addEventListener('message', (e) => {

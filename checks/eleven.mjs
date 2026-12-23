@@ -9,7 +9,9 @@
 //     api.elevenlabs.io over https (checks/no-network.mjs holds that too);
 //   - the voices list is read safely, yours first, then the language's own;
 //   - an answer's status and body say what went wrong in one word;
-//   - a long paragraph is cut at sentences, and a key shows only its tail.
+//   - a long paragraph is cut at sentences, and a key shows only its tail;
+//   - a moment's trouble (busy, no answer) is asked again a few times, a
+//     refusal is not; a language with no voice of its own takes the other's.
 //
 // Red before: there was no src/shared/eleven.ts.
 //
@@ -146,6 +148,16 @@ say(parts.every((p) => p.length <= 1000) && parts.join(' ') === long && parts.ev
 say(JSON.stringify(E.chunks('Short.')) === '["Short."]', 'a paragraph goes whole')
 const h = (s) => String(s.length) + s.slice(0, 3)
 say(E.cacheName({ text: 'a', voiceId: 'V', model: 'm' }, h) !== E.cacheName({ text: 'a', voiceId: 'W', model: 'm' }, h), 'the same words in another voice are another line')
+
+/* ---------- asked again, never another voice (10 Dec) ---------- */
+
+say(E.retryAfter('busy', 1, 0) === 600 && E.retryAfter('busy', 2, 900) === 1500 && E.retryAfter('offline', 3, 3000) === 3500, 'busy or no answer: asked again, waiting longer each time')
+say(E.retryAfter('busy', 4, 6000) === null, 'three tries again at most')
+say(E.retryAfter('offline', 1, 60_000) === null && E.retryAfter('busy', 2, 24_000) === null, 'not again once the reader has waited long (curl gave up after its minute)')
+say(['key', 'quota', 'voice', 'failed', 'off'].every((t) => E.retryAfter(t, 1, 0) === null), 'a refusal is said at once: asking again would not change it')
+say(E.troubleOf(429, '{"detail":{"status":"too_many_concurrent_requests","message":"x"}}') === 'busy' && E.troubleOf(429, '{"detail":{"status":"system_busy","message":"x"}}') === 'busy', 'too many lines at once, or ElevenLabs busy: a moment\'s trouble')
+say(E.voiceFor({ en: 'A', de: 'B' }, 'de') === 'B' && E.voiceFor({ en: 'A' }, 'de') === 'A' && E.voiceFor({ de: 'B' }, 'en') === 'B', 'a language without its own voice takes the other language\'s ElevenLabs voice')
+say(E.voiceFor({}, 'en') === null && E.voiceFor({ en: '' }, 'en') === null, 'no voice picked at all: none, said as such')
 
 console.log(`${pass} pass, ${fail} fail`)
 process.exit(fail ? 1 : 0)

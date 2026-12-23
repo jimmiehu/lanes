@@ -1,14 +1,25 @@
 import React, { useState } from 'react'
 import { t } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
+import { PIcon, TTIcon } from './PaperIcon'
 
 /**
- * The pane head, inside the measure: a kind label and where the thing lives,
- * then the title, then a meta line that is also the disclosure for the details
- * panel.
+ * The pane head, inside the measure: ONE LINE — a kind label, where the thing
+ * lives and the meta that describes it — and the title under it.
  *
- * The meta line IS the control. Clicking the sentence that describes the thing
- * opens the facts behind it — there is no separate button, because a button
- * would be a second thing saying what the sentence already says.
+ * The meta IS the control. Clicking the words that describe the thing opens
+ * the facts behind it — there is no separate button, because a button would be
+ * a second thing saying what the words already say. It used to be a line of
+ * its own under the title; it sits on the kind's line now, so the head is two
+ * lines instead of three (Simon, 9 Dec 2026: the rows above the content took
+ * too much of the pane).
+ *
+ * An artifact draws no title at all (`noTitle`): its tab says it, and its page
+ * says it again in its own type. Its head is that one line, with the page's own
+ * words — comment, show in Finder, open as text — at the line's end (`tail`).
+ *
+ * With the bars folded away (`bare`, ⌥0) only the title is left: a note's
+ * title is the note's own first line, and in WRITE you type into it.
  */
 
 export interface Fact {
@@ -42,6 +53,15 @@ export interface LinkRow {
 }
 
 interface Props {
+  /**
+   * The bars folded away (⌥0): the title alone, no line above it, no details.
+   * A note's title is part of the note; the rest is chrome.
+   */
+  bare?: boolean
+  /** An artifact: no title under the line — its tab and its page both say it. */
+  noTitle?: boolean
+  /** What the line ends with before its signs: an artifact's own words, comment, show in Finder, open as text. */
+  tail?: React.ReactNode
   /** THREAD or NOTE — 9px mono, tracked. Ink for a thread, mute for a note. */
   kindLabel: string
   isNote: boolean
@@ -109,13 +129,16 @@ export function Caret({ dir }: { dir: 'back' | 'forward' }): React.JSX.Element {
  * open to the phone; a click either way flips it.
  */
 export function PhoneButton({ on, onClick, where = 'head' }: { on: boolean; onClick: () => void; where?: 'head' | 'bar' }): React.JSX.Element {
+  const paper = usePaper()
   return (
     <HeadButton
       title={on ? t('On your phone too · click to turn it off') : t('Continue on your phone · opens this thread to the Claude app there')}
       onClick={onClick}
       marks={where === 'head' ? { 'data-head-phone': on ? 'on' : 'off' } : { 'data-bar-phone': on ? 'on' : 'off' }}
     >
+      {paper ? <PIcon name="phone" size={15} style={{ color: on ? 'var(--ink)' : 'var(--mute)' }} /> : null}
       <svg
+        display={paper ? 'none' : undefined}
         width="9"
         height="13"
         viewBox="0 0 9 13"
@@ -144,6 +167,7 @@ export function HeadButton({
   children: React.ReactNode
 }): React.JSX.Element {
   const [hov, setHov] = useState(false)
+  const paper = usePaper()
   return (
     <div
       {...marks}
@@ -155,9 +179,9 @@ export function HeadButton({
       onMouseLeave={() => setHov(false)}
       title={title}
       style={{
-        width: 20,
-        height: 20,
-        borderRadius: 6,
+        width: paper ? 26 : 20,
+        height: paper ? 26 : 20,
+        borderRadius: paper ? 7 : 6,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -172,13 +196,41 @@ export function HeadButton({
 }
 
 export default function PaneHeader(p: Props): React.JSX.Element {
+  const paper = usePaper()
+  const title = p.renaming ? (
+    <RenameField title={p.title} onRename={p.onRename} onCancel={p.onCancelRename} />
+  ) : p.titleEdit ? (
+    <TitleField key={p.titleEdit.id} {...p.titleEdit} />
+  ) : (
+    <div
+      onDoubleClick={p.renamable === false ? undefined : p.onStartRename}
+      title={p.renamable === false ? undefined : t('Double-click to rename')}
+      style={{
+        font: 'var(--headTitle, 600 21px var(--sans))',
+        letterSpacing: '-.022em',
+        lineHeight: 1.24,
+        color: 'var(--ink)',
+        textWrap: 'pretty'
+      }}
+    >
+      {p.title}
+    </div>
+  )
+  if (p.bare)
+    return (
+      // The title alone, and still the head the compact bar watches for.
+      <div data-find-skip="1" data-head-bare="1" style={{ display: 'flex', flexDirection: 'column' }}>
+        <div data-head="1">{title}</div>
+      </div>
+    )
   return (
     // data-find-skip: the head is chrome. ⌘F searches the document, and now
     // that the head scrolls inside the same scrollport it would otherwise match
     // the title and the meta line too.
     <div data-find-skip="1" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-      <div data-head="1" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+      <div data-head="1" style={{ display: 'flex', flexDirection: 'column', gap: p.noTitle ? 0 : 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 20 }}>
+          {paper ? null : (
           <div
             style={{
               font: '600 9px var(--mono)',
@@ -189,6 +241,8 @@ export default function PaneHeader(p: Props): React.JSX.Element {
           >
             {p.kindLabel}
           </div>
+          )}
+          {paper && p.showPlace && p.place ? <TTIcon name="folder" size={15} /> : null}
           {p.showPlace && p.place ? (
             /* A note's place is also where it LIVES, so it is the control for
                moving it: the folder is the fact and the fact is the button. A
@@ -199,10 +253,11 @@ export default function PaneHeader(p: Props): React.JSX.Element {
               className={p.onMove ? 'head-place' : undefined}
               title={p.onMove ? t('Move this note') : undefined}
               style={{
-                font: '400 10.5px var(--sans)',
-                color: 'var(--mute)',
-                flex: 'none',
+                font: paper ? '500 12px var(--sans)' : '400 10.5px var(--sans)',
+                color: paper ? 'var(--ink2)' : 'var(--mute)',
+                flex: '0 1 auto',
                 minWidth: 0,
+                maxWidth: '40%',
                 whiteSpace: 'nowrap',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
@@ -215,7 +270,49 @@ export default function PaneHeader(p: Props): React.JSX.Element {
               {p.place}
             </div>
           ) : null}
-          <div style={{ flex: 1 }} />
+          {p.meta ? (
+            <div
+              data-meta="1"
+              onClick={p.onToggleDetails}
+              title={t('Details')}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                flex: '0 1 auto',
+                minWidth: 0
+              }}
+            >
+              <div
+                style={{
+                  font: paper ? '400 12px var(--sans)' : '400 11px var(--sans)',
+                  color: paper ? 'var(--mute)' : 'var(--ink3)',
+                  whiteSpace: 'nowrap',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  minWidth: 0
+                }}
+              >
+                {p.meta}
+              </div>
+              <svg
+                width="9"
+                height="9"
+                viewBox="0 0 14 14"
+                fill="none"
+                stroke="var(--faint)"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                style={{ flex: 'none', transform: `rotate(${p.detailsOpen ? 180 : 0}deg)` }}
+              >
+                <path d="M3 5.5l4 4 4-4" />
+              </svg>
+            </div>
+          ) : null}
+          <div style={{ flex: 1, minWidth: 0 }} />
+          {p.tail}
           {/* The tab's own trail: a note followed out of by a link comes back
               this way, as a thread does. The compact bar carries the same two. */}
           {p.canBack ? (
@@ -235,6 +332,11 @@ export default function PaneHeader(p: Props): React.JSX.Element {
             onClick={p.onToggleStar}
             marks={{ 'data-head-star': p.starred ? '1' : '0' }}
           >
+            {paper ? (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill={p.starred ? 'var(--ink2)' : 'none'} stroke={p.starred ? 'var(--ink2)' : 'var(--mute)'} strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3.8l2.5 5.1l5.6.8l-4.05 3.95l.95 5.6L12 16.6l-5 2.65l.95-5.6L3.9 9.7l5.6-.8z" />
+              </svg>
+            ) : (
             <svg
               width="12"
               height="12"
@@ -246,11 +348,14 @@ export default function PaneHeader(p: Props): React.JSX.Element {
             >
               <path d="M7 2.1l1.5 3.06 3.38.49-2.44 2.38.57 3.36L7 9.8l-3.01 1.59.57-3.36L2.12 5.65l3.38-.49z" />
             </svg>
+            )}
           </HeadButton>
           )}
           {p.onAction ? (
             <HeadButton title={t('Close this pane · ⌘\\')} onClick={p.onAction}>
+              {paper ? <PIcon name="x" size={15} style={{ color: 'var(--mute)' }} /> : null}
               <svg
+                display={paper ? 'none' : undefined}
                 width="12"
                 height="12"
                 viewBox="0 0 14 14"
@@ -265,68 +370,7 @@ export default function PaneHeader(p: Props): React.JSX.Element {
           ) : null}
         </div>
 
-        {p.renaming ? (
-          <RenameField title={p.title} onRename={p.onRename} onCancel={p.onCancelRename} />
-        ) : p.titleEdit ? (
-          <TitleField key={p.titleEdit.id} {...p.titleEdit} />
-        ) : (
-          <div
-            onDoubleClick={p.renamable === false ? undefined : p.onStartRename}
-            title={p.renamable === false ? undefined : t('Double-click to rename')}
-            style={{
-              font: '600 21px var(--sans)',
-              letterSpacing: '-.022em',
-              lineHeight: 1.24,
-              color: 'var(--ink)',
-              textWrap: 'pretty'
-            }}
-          >
-            {p.title}
-          </div>
-        )}
-
-
-        {p.meta ? (
-          <div
-            data-meta="1"
-            onClick={p.onToggleDetails}
-            title={t('Details')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 7,
-              cursor: 'pointer',
-              alignSelf: 'flex-start',
-              maxWidth: '100%'
-            }}
-          >
-            <div
-              style={{
-                font: '400 11.5px var(--sans)',
-                color: 'var(--ink3)',
-                whiteSpace: 'nowrap',
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                minWidth: 0
-              }}
-            >
-              {p.meta}
-            </div>
-            <svg
-              width="9"
-              height="9"
-              viewBox="0 0 14 14"
-              fill="none"
-              stroke="var(--faint)"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{ flex: 'none', transform: `rotate(${p.detailsOpen ? 180 : 0}deg)` }}
-            >
-              <path d="M3 5.5l4 4 4-4" />
-            </svg>
-          </div>
-        ) : null}
+        {p.noTitle && !p.renaming ? null : title}
       </div>
 
       {p.detailsOpen ? <DetailsPanel facts={p.facts} label={p.linksLabel} links={p.links} /> : null}
@@ -465,7 +509,7 @@ function TitleField(te: TitleEdit): React.JSX.Element {
       }}
       className="note-title"
       style={{
-        font: '600 21px var(--sans)',
+        font: 'var(--headTitle, 600 21px var(--sans))',
         letterSpacing: '-.022em',
         lineHeight: 1.24,
         color: 'var(--ink)',
@@ -532,7 +576,7 @@ function RenameField({
         onRename(e.target.value)
       }}
       style={{
-        font: '600 21px var(--sans)',
+        font: 'var(--headTitle, 600 21px var(--sans))',
         letterSpacing: '-.022em',
         lineHeight: 1.24,
         color: 'var(--ink)',
@@ -560,6 +604,7 @@ export function DetailsPanel({
   // The fact whose action is asking first, if one is.
   const [asking, setAsking] = useState<string | null>(null)
   const ask = facts.find((f) => f.label === asking)?.action
+  const paper = usePaper()
   return (
     <div
       style={{
@@ -568,9 +613,9 @@ export function DetailsPanel({
         gap: 15,
         padding: '16px 18px 18px',
         margin: '0 -18px',
-        borderRadius: 9,
-        background: 'var(--sheet)',
-        boxShadow: 'var(--sh4)',
+        borderRadius: paper ? 12 : 9,
+        background: paper ? 'var(--raise)' : 'var(--sheet)',
+        boxShadow: paper ? '0 0 0 1px var(--edge), var(--sh4)' : 'var(--sh4)',
         animation: 'riseIn .15s ease-out'
       }}
     >
@@ -591,9 +636,9 @@ export function DetailsPanel({
           >
             <div
               style={{
-                width: 88,
+                width: paper ? 108 : 88,
                 flex: 'none',
-                font: '400 11px var(--sans)',
+                font: paper ? '400 12px var(--sans)' : '400 11px var(--sans)',
                 color: 'var(--mute)',
                 ...(f.whole ? { lineHeight: '16px' } : {})
               }}
@@ -628,7 +673,7 @@ export function DetailsPanel({
                 <div
                   style={{
                     minWidth: 0,
-                    font: '400 11.5px var(--sans)',
+                    font: paper ? '400 12.5px var(--sans)' : '400 11.5px var(--sans)',
                     color: 'var(--ink)',
                     whiteSpace: 'nowrap',
                     overflow: 'hidden',
@@ -664,7 +709,7 @@ export function DetailsPanel({
                     style={{
                       width: `${Math.min(100, Math.max(0, Math.round(f.bar * 100)))}%`,
                       height: '100%',
-                      background: 'var(--ink)'
+                      background: paper ? 'var(--ink2)' : 'var(--ink)'
                     }}
                   />
                 </div>
@@ -738,6 +783,53 @@ export function DetailsPanel({
 
 function LinkRowView({ row }: { row: LinkRow }): React.JSX.Element {
   const [hov, setHov] = useState(false)
+  const paper = usePaper()
+  if (paper) {
+    // Paper says the kind with its icon: a note, a comment, else a thread.
+    const comment = row.kind === 'LOOSE' || row.kind === 'SENT' || row.kind === 'OPEN'
+    return (
+      <div
+        data-link-row="1"
+        onClick={(e) => row.onOpen(e.metaKey || e.ctrlKey)}
+        onContextMenu={row.onMenu}
+        onMouseEnter={() => setHov(true)}
+        onMouseLeave={() => setHov(false)}
+        title={row.title}
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 9,
+          padding: '5px 8px',
+          margin: '0 -8px',
+          borderRadius: 7,
+          cursor: 'pointer',
+          background: hov ? 'var(--hov)' : 'transparent'
+        }}
+      >
+        {comment ? (
+          <span style={{ color: 'var(--ink3)', display: 'flex', flex: 'none' }}>
+            <PIcon name="comment" size={16} />
+          </span>
+        ) : (
+          <TTIcon name={row.kind === 'NOTE' ? 'note' : 'thread'} size={16} style={{ flex: 'none' }} />
+        )}
+        <div
+          style={{
+            flex: 1,
+            minWidth: 0,
+            font: '400 12.5px var(--sans)',
+            color: 'var(--ink)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
+          }}
+        >
+          {row.title}
+        </div>
+        <div style={{ font: '400 11px var(--sans)', color: 'var(--mute)', flex: 'none' }}>{row.meta}</div>
+      </div>
+    )
+  }
   return (
     <div
       data-link-row="1"

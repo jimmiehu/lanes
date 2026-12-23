@@ -1,4 +1,5 @@
 @import './tokens.css';
+@import './paper.css';
 
 html,
 body,
@@ -47,6 +48,29 @@ a {
 }
 a:hover {
   text-decoration-color: var(--ink);
+}
+
+/*
+ * A link in a note or a reply — to a note, a file, a page or the web — in
+ * READ and in a thread. Ink with a ruled underline unless Settings → Links
+ * picks the highlight's colour or its marker: the tokens are tokens.css's
+ * `data-links` blocks, and with none set each falls back to the look it had.
+ * WRITE's links (`.cm-md-link` below) read the same tokens.
+ */
+.lanes-link {
+  color: var(--link, var(--ink));
+  text-decoration: underline;
+  text-decoration-color: var(--linkLine, color-mix(in srgb, var(--ink) 35%, transparent));
+  text-underline-offset: 2px;
+  background-image: var(--linkMark, none);
+}
+/* The web's own links kept the page-wide rule's lighter line and its offset. */
+a.lanes-link {
+  text-decoration-color: var(--linkLine, var(--rule));
+  text-underline-offset: 3px;
+}
+a.lanes-link:hover {
+  text-decoration-color: var(--linkLineOn, var(--ink));
 }
 
 /*
@@ -1013,16 +1037,21 @@ a:hover {
 }
 .lanes-ed .cm-md-link,
 .lanes-ed .cm-md-wiki {
-  color: var(--ink);
+  color: var(--link, var(--ink));
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  text-decoration-color: var(--linkLine, color-mix(in srgb, var(--ink) 35%, transparent));
   text-underline-offset: 2px;
+  background-image: var(--linkMark, none);
+}
+/* A path in backticks keeps its code ground, as READ draws it: no marker on it. */
+.lanes-ed .cm-md-codespan.cm-md-wiki {
+  background-image: none;
 }
 /* ⌘ held: a link says it can be followed. Without it, a click is a caret. */
 .lanes-ed .cm-meta .cm-md-link,
 .lanes-ed .cm-meta .cm-md-wiki {
   cursor: pointer;
-  text-decoration-color: var(--ink);
+  text-decoration-color: var(--linkLineOn, var(--ink));
 }
 
 /* ---- find ---- */
@@ -1323,3 +1352,161 @@ html[data-print-page='1'] #root {
   box-shadow: none;
 }
 
+
+/* ---------- started on your iPhone (components/FromPhone.tsx) ----------
+   The card rises a few pixels into place as it appears, and its small phone
+   nods once: the one sign that something came in. Nothing moves after that. */
+.from-phone {
+  animation: from-phone-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+@keyframes from-phone-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.from-phone-glyph {
+  animation: from-phone-nod 0.9s ease-in-out 0.35s 1;
+  transform-origin: 50% 90%;
+}
+@keyframes from-phone-nod {
+  0%,
+  100% {
+    transform: none;
+  }
+  30% {
+    transform: rotate(-9deg);
+  }
+  60% {
+    transform: rotate(6deg);
+  }
+}
+.from-phone-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 5px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  font: 400 11.5px/1.4 var(--sans);
+  color: var(--ink2);
+  cursor: pointer;
+}
+.from-phone-row:hover,
+.from-phone-row:focus-visible {
+  outline: none;
+  background: var(--hov);
+  color: var(--ink);
+}
+@media (prefers-reduced-motion: reduce) {
+  .from-phone,
+  .from-phone-glyph {
+    animation: none;
+  }
+}
+
+/* ---------- a file a note embeds (lib/media.ts) ----------
+   One drawing for READ and WRITE: a picture, a sound, a film, a card for a
+   document, a link to a picture on the web. The picture keeps its own shape,
+   as wide as the column at most and never taller than a screenful. */
+.lanes-media {
+  margin: 6px 0;
+}
+.lanes-media-img {
+  display: block;
+  max-width: 100%;
+  max-height: 520px;
+  height: auto;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
+.lanes-media-video {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  max-width: 100%;
+  border-radius: 6px;
+  background: #000;
+}
+.lanes-media-audio {
+  display: block;
+  width: 100%;
+  max-width: 420px;
+  height: 36px;
+}
+.lanes-media-said {
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  font: 400 10.5px var(--mono);
+  color: var(--mute);
+}
+.lanes-media-file,
+.lanes-media-web {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  color: var(--ink2);
+  font: 400 13px var(--sans);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.lanes-media-file:hover,
+.lanes-media-web:hover {
+  background: var(--hov);
+}
+.lanes-media-kind {
+  font: 600 9.5px var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--mute);
+}
+.lanes-media-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lanes-media-size {
+  font: 400 10.5px var(--mono);
+  color: var(--mute);
+  white-space: nowrap;
+}
+.lanes-media-open {
+  font: 500 11px var(--sans);
+  color: var(--ink3);
+}
+
+/* WRITE: the file is drawn under its line, and the line — `![[photo.jpg]]`,
+   how the file is written — folds away with the caret elsewhere, as a fence
+   line does. Stand on it and it is back, in small mono, to change or delete. */
+.lanes-ed .cm-line.cm-md-media {
+  font: 400 calc(11.5px * var(--s, 1)) / 1.75 var(--mono);
+  color: var(--faint);
+}
+.lanes-ed .cm-line.cm-md-media.cm-md-media-off {
+  font-size: 0;
+  line-height: 0;
+}
+.lanes-ed .cm-md-media-block {
+  padding: 2px 0 6px;
+}
+.lanes-ed .cm-md-media-block .lanes-media {
+  margin: 0;
+}
+.lanes-ed .cm-md-media-block .lanes-media-img {
+  cursor: text;
+}

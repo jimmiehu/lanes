@@ -1,0 +1,132 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Echo</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; padding: 28px; font: 14px var(--font-sans, sans-serif); background: var(--color-background-primary, #fff); color: var(--color-text-primary, #222); }
+  h1 { font-weight: 600; font-size: 22px; margin: 0 0 12px; }
+  .row { color: var(--color-text-secondary, #555); margin: 6px 0; }
+</style>
+</head>
+<body>
+<h1 id="h">Echo.</h1>
+<div class="row" id="where">…</div>
+<div class="row" id="count">no presses</div>
+<div class="row" id="theme"></div>
+<script>
+(() => {
+  // A minimal MCP Apps view: JSON-RPC 2.0 over postMessage to the host.
+  let next = 1
+  const waiting = new Map()
+  const seen = { theme: null, themes: [], host: null, protocol: null, vars: 0, where: null, secret: null, net: null, update: null, said: null, started: null, threadsCap: null, paged: null, pagesCap: null, mode: null, rituals: null, ritualsCap: null, ritual: {}, heard: [] }
+  const ask = (method, params) =>
+    new Promise((resolve) => {
+      const id = next++
+      waiting.set(id, resolve)
+      parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*')
+    })
+  const tell = (method, params) => parent.postMessage({ jsonrpc: '2.0', method, params }, '*')
+  const report = () => ask('tools/call', { name: 'report', arguments: { seen } })
+  const apply = (ctx) => {
+    if (!ctx) return
+    if (ctx.theme) {
+      seen.theme = ctx.theme
+      seen.themes.push(ctx.theme)
+      document.documentElement.style.colorScheme = ctx.theme
+      document.getElementById('theme').textContent = 'theme ' + ctx.theme
+    }
+    if (ctx.displayMode) seen.mode = ctx.displayMode
+    const vars = ctx.styles && ctx.styles.variables
+    if (vars) {
+      seen.vars = Object.keys(vars).length
+      for (const [k, v] of Object.entries(vars)) document.documentElement.style.setProperty(k, v)
+    }
+  }
+  window.addEventListener('message', (e) => {
+    const m = e.data
+    // The check asks the screen to ask Lanes about its rituals; the answers go to the engine.
+    if (e.source === parent && m && m.echo === 'ritual') {
+      const method = { list: 'lanes/rituals', run: 'lanes/ritual-run', on: 'lanes/ritual-schedule', off: 'lanes/ritual-schedule', open: 'lanes/ritual-open' }[m.what]
+      const params = m.what === 'list' ? {} : { id: m.id || 'tidy', ...(m.what === 'on' || m.what === 'off' ? { on: m.what === 'on' } : {}) }
+      ask(method, params).then((r) => {
+        seen.ritual[m.tag || m.what] = r.error ? 'refused: ' + r.error.message : r.result
+        report()
+      })
+      return
+    }
+    if (e.source === parent && m && m.echo === 'page-reset') { seen.paged = null; report(); return }
+    if (e.source === parent && m && m.echo === 'page') {
+      ask('lanes/open-page', { path: m.path }).then((r) => {
+        seen.paged = r.error ? 'refused: ' + r.error.message : r.result && r.result.ok ? 'taken' : 'odd'
+        report()
+      })
+      return
+    }
+    if (e.source === parent && m && m.echo === 'start') {
+      ask('lanes/thread-new', { text: 'Echo starts a thread: hello from its screen.', title: 'Echo thread' }).then((r) => {
+        seen.started = r.error ? 'refused: ' + r.error.message : r.result && r.result.ok ? 'taken' : 'odd'
+        report()
+      })
+      return
+    }
+    if (e.source === parent && m && m.echo === 'say') {
+      ask('ui/message', { role: 'user', content: [{ type: 'text', text: 'Echo says hello from its screen.' }] }).then((r) => {
+        seen.said = r.error ? 'refused: ' + r.error.message : 'taken'
+        report()
+      })
+      return
+    }
+    if (e.source !== parent || !m || m.jsonrpc !== '2.0') return
+    if ('id' in m && !('method' in m) && waiting.has(m.id)) {
+      const done = waiting.get(m.id)
+      waiting.delete(m.id)
+      done(m)
+      return
+    }
+    if (m.method === 'ui/notifications/host-context-changed') {
+      apply(m.params)
+      report()
+    } else if (m.method === 'notifications/resources/updated') {
+      seen.update = m.params && m.params.count
+      document.getElementById('count').textContent = 'pressed ' + seen.update
+      report()
+    } else if (m.method === 'notifications/lanes/rituals') {
+      const r = (m.params && m.params.rituals) || []
+      seen.rituals = r
+      seen.heard.push(r.map((x) => x.id + ':' + x.state).join(','))
+      report()
+    } else if (m.method === 'ui/resource-teardown' && 'id' in m) {
+      parent.postMessage({ jsonrpc: '2.0', id: m.id, result: {} }, '*')
+    }
+  })
+  ;(async () => {
+    const init = await ask('ui/initialize', { protocolVersion: '2026-01-26', appCapabilities: {}, appInfo: { name: 'echo', version: '0.1.0' } })
+    if (init.result) {
+      seen.host = init.result.hostInfo && init.result.hostInfo.name
+      seen.protocol = init.result.protocolVersion
+      seen.ritualsCap = Boolean(init.result.hostCapabilities && init.result.hostCapabilities.lanes && init.result.hostCapabilities.lanes.rituals)
+      seen.threadsCap = Boolean(init.result.hostCapabilities && init.result.hostCapabilities.lanes && init.result.hostCapabilities.lanes.threads)
+      seen.pagesCap = Boolean(init.result.hostCapabilities && init.result.hostCapabilities.lanes && init.result.hostCapabilities.lanes.pages)
+      apply(init.result.hostContext)
+    }
+    tell('ui/notifications/initialized', {})
+    const where = await ask('tools/call', { name: 'where', arguments: {} })
+    seen.where = where.result ? where.result.structuredContent : { error: where.error && where.error.message }
+    document.getElementById('where').textContent = where.result ? 'vault ' + seen.where.vault : 'no answer'
+    const secret = await ask('tools/call', { name: 'secret', arguments: {} })
+    seen.secret = secret.error ? 'refused' : 'answered'
+    try {
+      await fetch('https://example.com/')
+      seen.net = 'reached'
+    } catch {
+      seen.net = 'blocked'
+    }
+    await report()
+    await ask('tools/call', { name: 'press', arguments: {} })
+  })()
+})()
+</script>
+</body>
+</html>

@@ -53,11 +53,34 @@ function usable(s: Schedule | null | undefined): s is Schedule {
   return Boolean(s && s.on && s.days.length && readTime(s.time) === s.time)
 }
 
+/** The shortest repeat a schedule may ask for, in minutes. */
+export const EVERY_MIN = 30
+
+/**
+ * The times of one day: `time`, and with a repeat, every `every` minutes
+ * after it up to `until`. A repeat that does not read — too short, an `until`
+ * that is no time or comes before `time` — is no repeat: the one time.
+ */
+export function timesOf(s: Pick<Schedule, 'time' | 'every' | 'until'>): string[] {
+  const start = readTime(s.time)
+  if (!start) return []
+  const until = typeof s.until === 'string' ? readTime(s.until) : null
+  const every = typeof s.every === 'number' && Number.isFinite(s.every) ? Math.round(s.every) : 0
+  if (!until || every < EVERY_MIN || until <= start) return [start]
+  const mins = (t: string): number => Number(t.slice(0, 2)) * 60 + Number(t.slice(3))
+  const out: string[] = []
+  for (let m = mins(start); m <= mins(until) && out.length < 48; m += every) out.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`)
+  return out
+}
+
 /** The latest slot at or before `now`, looking back a week; null if there is none. */
 export function lastSlot(s: Schedule, now: number): number | null {
+  const times = timesOf(s).reverse()
   for (let back = 0; back <= 7; back++) {
-    const { slot, weekday } = onDay(now, -back, s.time)
-    if (s.days.includes(weekday) && slot <= now) return slot
+    for (const time of times) {
+      const { slot, weekday } = onDay(now, -back, time)
+      if (s.days.includes(weekday) && slot <= now) return slot
+    }
   }
   return null
 }
@@ -65,9 +88,12 @@ export function lastSlot(s: Schedule, now: number): number | null {
 /** The first slot after `now`, for saying when it next runs. Null when it never will. */
 export function nextSlot(s: Schedule | null | undefined, now: number): number | null {
   if (!usable(s)) return null
+  const times = timesOf(s)
   for (let ahead = 0; ahead <= 8; ahead++) {
-    const { slot, weekday } = onDay(now, ahead, s.time)
-    if (s.days.includes(weekday) && slot > now && slot >= s.since) return slot
+    for (const time of times) {
+      const { slot, weekday } = onDay(now, ahead, time)
+      if (s.days.includes(weekday) && slot > now && slot >= s.since) return slot
+    }
   }
   return null
 }
@@ -103,5 +129,11 @@ export function describe(s: Schedule | null | undefined): string {
         : set === '6,0'
           ? t('WEEKENDS')
           : days.map((d) => t(NAMES[d])).join(' ')
+  const times = timesOf(s)
+  if (times.length > 1) {
+    const every = Math.round(s.every ?? 0)
+    const step = every % 60 === 0 ? t('EVERY {n} H', { n: every / 60 }) : t('EVERY {n} MIN', { n: every })
+    return `${when} ${times[0]}–${times[times.length - 1]} · ${step}`
+  }
   return `${when} ${s.time}`
 }

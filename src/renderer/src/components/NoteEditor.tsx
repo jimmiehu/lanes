@@ -321,7 +321,8 @@ export default function NoteEditor(p: {
           else return false
           return true
         },
-        escape: () => latest.current.onEscape()
+        escape: () => latest.current.onEscape(),
+        note: () => latest.current.path
       }),
       EditorView.updateListener.of((u) => {
         if (u.docChanged && u.transactions.some((tr) => tr.docChanged && !tr.isUserEvent('external'))) {

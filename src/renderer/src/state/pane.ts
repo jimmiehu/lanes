@@ -14,7 +14,7 @@ import { t } from '@shared/i18n'
  * every open goes through it.
  */
 
-export type TabKind = 'chat' | 'note' | 'artifact' | 'graph'
+export type TabKind = 'chat' | 'note' | 'artifact' | 'graph' | 'plugin'
 
 /**
  * The graph's tab id. There is one graph — the vault's — so it is one tab:

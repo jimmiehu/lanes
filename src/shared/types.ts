@@ -1,9 +1,11 @@
 /** Types shared across the main process, the preload bridge, and the renderer. */
 
+import type { Quiet } from './asks.ts'
 import type { Usage } from './usage'
 import { k, type LanguageId } from './i18n.ts'
 import type { GraphView } from './graph'
 import type { Phone, Via } from './elsewhere'
+import type { EdgeMenuPrefs } from './edge'
 
 /**
  * A lane's id: stable across renames, so what is filed under it — overrides,
@@ -50,6 +52,33 @@ export const HIGHLIGHTS: { id: HighlightId; name: string }[] = [
   { id: 'pink', name: k('Pink') },
   { id: 'purple', name: k('Purple') },
   { id: 'grey', name: k('Grey') }
+]
+
+/**
+ * How a link in a note or a reply is drawn — Settings (⌘,), under the
+ * highlight. `ink` is the achromatic look links had: ink with a ruled
+ * underline. `colour` draws them in the highlight's own hue, deep enough to be
+ * read; `marker` lays the highlight itself under their lower half.
+ * `data-links` on the root (lib/theme.ts `applyLinks`); styles/tokens.css.
+ */
+export type LinkLookId = 'ink' | 'colour' | 'marker'
+export const LINK_LOOKS: { id: LinkLookId; name: string }[] = [
+  { id: 'ink', name: k('Ink') },
+  { id: 'colour', name: k('Colour') },
+  { id: 'marker', name: k('Marker') }
+]
+
+/**
+ * The skin: what the whole app is drawn in. `classic` is the achromatic look
+ * the app has had; `paper` is the look of the first-run setup carried through
+ * every pane — warm paper and ink, one quiet line under the tabs, icons for
+ * kinds, and an orange that only ever means "now". Settings → Interface.
+ * `data-skin` on the root (lib/theme.ts `applySkin`); styles/paper.css.
+ */
+export type SkinId = 'classic' | 'paper'
+export const SKINS: { id: SkinId; name: string }[] = [
+  { id: 'classic', name: k('Classic') },
+  { id: 'paper', name: k('Paper') }
 ]
 
 export type EffortId = 'low' | 'mid' | 'high' | 'xhigh' | 'max'
@@ -130,6 +159,8 @@ export interface ToolBlock {
   /** Still running — no result has come back yet. */
   running?: boolean
   children: { name: string; cmd: string }[]
+  /** What the call is for, in Claude's own words (a shell call's `description`), when it gave one. */
+  desc?: string
 }
 
 /**
@@ -192,6 +223,11 @@ export interface Message {
   /** "Steeped for 51s" — set once the turn resolves. */
   meta: string | null
   timestamp: number
+  /**
+   * An answer to a Guarded question, not words anyone typed: drawn as one
+   * quiet line rather than the reader's bubble (shared/asks.ts).
+   */
+  quiet?: Quiet
 }
 
 /* ---------- sessions ---------- */
@@ -390,6 +426,11 @@ export interface PermissionRequest {
   summary: string
   /** Shell and network calls need the wider grant than a file edit does. */
   shell: boolean
+  /** What the call is for, in Claude's words, when it said (a shell call's description). */
+  desc?: string
+  /** The one rule that would allow calls like this from now on, and its name on the button (shared/asks.ts `ruleFor`). */
+  rule?: string
+  ruleLabel?: string
 }
 
 /* ---------- live stream events (main → renderer) ---------- */
@@ -397,7 +438,20 @@ export interface PermissionRequest {
 export type StreamEvent =
   | { type: 'started'; sessionId: string; verb: string; at: number }
   | { type: 'message'; sessionId: string; message: Message }
-  | { type: 'patch'; sessionId: string; messageId: string; message: Message }
+  | {
+      type: 'patch'
+      sessionId: string
+      messageId: string
+      message: Message
+      /**
+       * A turn the CLI ran by itself going on in an earlier answer (cli.ts
+       * followUp): what this turn added, alone, under an id of its own. For a
+       * reader that no longer holds the answer by `messageId` — it read the
+       * thread again in between, as the phone does after every turn — so the
+       * addition lands under the answer rather than the whole answer twice.
+       */
+      more?: Message
+    }
   | { type: 'context'; sessionId: string; context: ContextUsage }
   | { type: 'done'; sessionId: string; durationMs: number; meta: string }
   | { type: 'permission'; sessionId: string; request: PermissionRequest }
@@ -456,6 +510,18 @@ export interface PhoneLinkSettings {
   rule: string
   /** The folder a voice note from the phone is written into; empty is the vault's inbox (src/main/link.ts). */
   notesInto: string
+  /**
+   * Where a meeting recorded on the phone is filed, once written up here
+   * (src/main/recordings.ts); empty is a `transcripts` folder beside the
+   * phone's notes when there is one, else the phone's notes folder.
+   */
+  meetingsInto?: string
+  /** A thread is started on each recording once it is filed. Missing is on. */
+  recordingThreads?: boolean
+  /** What that thread is told for a meeting, `{file}` its path; empty lets Lanes say it (shared/recordings.ts autoPrompt). */
+  afterMeeting?: string
+  /** The same, for a long voice note. */
+  afterVoice?: string
 }
 
 /* ---------- persisted app state ---------- */
@@ -576,6 +642,13 @@ export interface Schedule {
    * paused one back on does not make up what it missed.
    */
   since: number
+  /**
+   * Again every so many minutes after `time`, up to `until` (`HH:MM`, the
+   * same day): "every two hours, 9:00 to 17:00". Both or neither; a plugin's
+   * ritual asks for it (a pulse through the day), Settings → Prompts keeps it.
+   */
+  every?: number
+  until?: string
 }
 
 /** How a run went — said on the prompt's card, in words. */
@@ -661,6 +734,10 @@ export interface AppState {
   accent: AccentId
   /** What `==highlighted==` words are drawn in, in READ and WRITE alike. */
   highlight: HighlightId
+  /** How links in notes and replies are drawn (LINK_LOOKS): in the highlight's colour until Ink is picked. */
+  links: LinkLookId
+  /** The skin the app is drawn in (SKINS). Classic until someone picks Paper. */
+  skin: SkinId
   /**
    * The language the app speaks — English or German — or `system`, the Mac's
    * own when it is one of those (src/shared/i18n.ts). Settings → Interface.
@@ -729,6 +806,12 @@ export interface AppState {
   openDirs: string[]
   hideLeft: boolean
   /**
+   * The bars folded away (⌥0): no top bar, and in each pane only its tab row
+   * above what it shows — no head, a note's title aside. Kept, as the rail's
+   * place is: it is how this person likes the window, not a moment's errand.
+   */
+  slimBars: boolean
+  /**
    * When the five-hour usage window resets, as an epoch. Set from the stream —
    * every turn's `rate_limit_event` says when the window ends — and by hand
    * from the clock in the top bar before there is a turn to say it. Null is no
@@ -778,10 +861,11 @@ export interface AppState {
    */
   homeArtifact: string | null
   /**
-   * Whether the Pages bar is kept at the window's right edge as a strip: a
-   * tile for each page starred, a click away (PagesBar.tsx). Off by default.
+   * The quick menu at the window's right edge (EdgeMenu.tsx, shared/edge.ts):
+   * how it comes out, how it looks, its own key, and the shortcuts it keeps,
+   * each with its key. It took the place of the Pages strip.
    */
-  pagesStrip: boolean
+  edgeMenu: EdgeMenuPrefs
   /** Both strips, restored on launch. Contents are not saved — only identity. */
   tabs: [SavedTab[], SavedTab[]]
   activeTab: [number, number]
@@ -822,8 +906,8 @@ export type RailMode = 'recent' | 'lanes' | 'folders'
 
 /** One tab as the state file remembers it — identity only, never its contents. */
 export interface SavedTab {
-  kind: 'chat' | 'note' | 'artifact' | 'graph'
-  /** A session id for a chat, a vault-relative path for a note or an artifact, `vault` for the graph. */
+  kind: 'chat' | 'note' | 'artifact' | 'graph' | 'plugin'
+  /** A session id for a chat, a vault-relative path for a note or an artifact, `vault` for the graph, `<plugin>/<section>` for a plugin's section. */
   id: string
   /** Pinned tabs come back pinned, and in the same place. */
   pinned?: boolean

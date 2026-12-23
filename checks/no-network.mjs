@@ -15,8 +15,10 @@
 //  - THE PAGE has its Content-Security-Policy (src/renderer/index.html): no
 //    source in it names a remote host or a network scheme, and it closes
 //    what `default-src` does not reach — `object-src`, `base-uri` and
-//    `form-action` are `'none'`, and `frame-src` is exactly `lanes-artifact:`,
-//    the one frame the window holds: an artifact's page, served by main.
+//    `form-action` are `'none'`, and `frame-src` is exactly `lanes-artifact:`
+//    and `lanes-plugin:`, the two frames the window holds: an artifact's page
+//    and a plugin's screen, each served by main (a plugin's under a policy
+//    that reaches nothing, src/shared/plugins.ts).
 //    `connect-src` is left to fall back to `default-src 'self'`, which is what
 //    lets Vite's own socket work in development and nothing else. Red before:
 //    the four were not there; and for `frame-src`, it was `'none'`.
@@ -151,17 +153,21 @@ ok("script-src is 'self'", says('script-src') === JSON.stringify(["'self'"]), `s
 for (const name of ['object-src', 'base-uri', 'form-action']) {
   ok(`${name} is 'none'`, says(name) === JSON.stringify(["'none'"]), `${name} ${says(name)}`)
 }
-ok('frame-src is exactly lanes-artifact:', says('frame-src') === JSON.stringify(['lanes-artifact:']), `frame-src ${says('frame-src')}`)
+ok('frame-src is exactly lanes-artifact: lanes-plugin:', says('frame-src') === JSON.stringify(['lanes-artifact:', 'lanes-plugin:']), `frame-src ${says('frame-src')}`)
 ok("connect-src falls back to default-src", !policy.has('connect-src') || says('connect-src') === JSON.stringify(["'self'"]), `connect-src ${says('connect-src')}`)
 // No source anywhere in it reaches off this machine: no host, no wildcard, no
 // network scheme. `data:` (images carried inline) and the quoted keywords are
 // the only things a source may be besides 'self'.
-// And `lanes-artifact:` is the window's only in `frame-src`.
+// And `lanes-artifact:` is the window's only in `frame-src`; `lanes-media:`,
+// main's own scheme for a note's pictures, sounds and films from the vault
+// (src/main/media.ts), is allowed in `img-src` and `media-src` and nowhere else.
 const remote = []
 for (const [name, sources] of policy) {
   for (const s of sources) {
     if (/^'[\w-]+'$/.test(s) || s === 'data:' || s === 'blob:') continue
-    if (name === 'frame-src' && s === 'lanes-artifact:') continue
+    if (name === 'frame-src' && (s === 'lanes-artifact:' || s === 'lanes-plugin:')) continue
+    // A note's pictures, sounds and films: main's own scheme, from the vault.
+    if ((name === 'img-src' || name === 'media-src') && s === 'lanes-media:') continue
     remote.push(`${name} ${s}`)
   }
 }

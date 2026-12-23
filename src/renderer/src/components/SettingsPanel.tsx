@@ -1,15 +1,16 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { HIGHLIGHTS, type AppState, type Flags } from '@shared/types'
+import { HIGHLIGHTS, LINK_LOOKS, SKINS, type AppState, type Flags } from '@shared/types'
 import type { UpdateCheck } from '@shared/update'
 import { MEASURE_DEFAULT } from '../lib/theme'
 import { k, LANGUAGES, t, type Lang, type LanguageId } from '@shared/i18n'
 import { langName } from '../lib/format'
 import { tx } from '../lib/i18n'
+import { usePaper } from '../lib/skin'
 
 /**
  * Settings (⌘,) — a 290px panel under the top bar, not a modal.
  *
- * Three toggles, the highlight colour, and the keyboard map, which is
+ * Three toggles, the highlight colour and how links wear it, and the keyboard map, which is
  * genuinely all most days need.
  * Appearance is NOT here: it lives in the top bar, because it is a view state
  * you flip while working rather than a preference you go and configure.
@@ -103,6 +104,8 @@ export default function SettingsPanel({
   onMore: () => void
   onClose: () => void
 }): React.JSX.Element {
+  const paper = usePaper()
+  const caps = (w: string): string => (paper ? w : w.toUpperCase())
   const wrap = useRef<HTMLDivElement>(null)
   const [hoverMore, setHoverMore] = useState(false)
   const [hoverCheck, setHoverCheck] = useState(false)
@@ -199,6 +202,43 @@ export default function SettingsPanel({
           onClick={() => patch({ measure: wide ? MEASURE_DEFAULT : 860 })}
         />
 
+        {/* The skin: today's look, or Paper. One line, like the language below. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div style={{ font: '500 12.5px var(--sans)', color: 'var(--ink)' }}>{t('Look')}</div>
+            <div style={{ font: '400 11px/1.5 var(--sans)', color: 'var(--ink3)' }}>{t('Classic, or Paper: the look of the new setup.')}</div>
+          </div>
+          <div className="seg-t" style={{ display: 'flex', flex: 'none' }}>
+            {SKINS.map((s, i, all) => {
+              const on = (state.skin ?? 'classic') === s.id
+              return (
+                <div className="seg-i" data-seg-on={on ? '1' : '0'}
+                  key={s.id}
+                  data-panel-skin={s.id}
+                  data-on={on ? '1' : '0'}
+                  onClick={() => patch({ skin: s.id })}
+                  style={{
+                    height: 22,
+                    padding: '0 8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
+                    borderRightWidth: i === all.length - 1 ? 1 : 0,
+                    borderRadius: i === 0 ? '5px 0 0 5px' : i === all.length - 1 ? '0 5px 5px 0' : 0,
+                    background: on ? 'var(--ink)' : 'transparent',
+                    color: on ? 'var(--onInk)' : 'var(--ink3)',
+                    cursor: 'pointer',
+                    font: '500 8.5px var(--mono)',
+                    letterSpacing: '.05em'
+                  }}
+                >
+                  {caps(t(s.name))}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
         {/* The marker `==highlights==` are drawn in. Each swatch is the colour
             itself, in the theme you are in. */}
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 12 }}>
@@ -234,17 +274,63 @@ export default function SettingsPanel({
           </div>
         </div>
 
+        {/* How links are drawn: in ink, in the highlight's colour, or on its
+            marker. The note's own sample wears the pick, in the colour above. */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+            <div style={{ font: '500 12.5px var(--sans)', color: 'var(--ink)' }}>{t('Links')}</div>
+            <div style={{ font: '400 11px/1.5 var(--sans)', color: 'var(--ink3)' }}>
+              {tx('How {links} look.', {
+                links: (
+                  <span className="lanes-link" data-links-sample="1">
+                    {t('links')}
+                  </span>
+                )
+              })}
+            </div>
+          </div>
+          <div className="seg-t" style={{ display: 'flex', flex: 'none' }}>
+            {LINK_LOOKS.map((l, i, all) => {
+              const on = (state.links ?? 'colour') === l.id
+              return (
+                <div className="seg-i" data-seg-on={on ? '1' : '0'}
+                  key={l.id}
+                  data-links-pick={l.id}
+                  data-on={on ? '1' : '0'}
+                  onClick={() => patch({ links: l.id })}
+                  style={{
+                    height: 22,
+                    padding: '0 8px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
+                    borderRightWidth: i === all.length - 1 ? 1 : 0,
+                    borderRadius: i === 0 ? '5px 0 0 5px' : i === all.length - 1 ? '0 5px 5px 0' : 0,
+                    background: on ? 'var(--ink)' : 'transparent',
+                    color: on ? 'var(--onInk)' : 'var(--ink3)',
+                    cursor: 'pointer',
+                    font: '500 8.5px var(--mono)',
+                    letterSpacing: '.05em'
+                  }}
+                >
+                  {caps(t(l.name))}
+                </div>
+              )
+            })}
+          </div>
+        </div>
+
         {/* The language too, though it is set once: it is the one setting
             someone who cannot read the window's language has to find, so it
             is here where ⌘, lands rather than a page further in — one line,
             each named in itself. Settings → Interface has the same three. */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <div style={{ flex: 1, minWidth: 0, font: '500 12.5px var(--sans)', color: 'var(--ink)' }}>{t('Language')}</div>
-          <div style={{ display: 'flex', flex: 'none' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: paper ? 'wrap' : undefined, rowGap: 6 }}>
+          <div style={{ flex: 1, minWidth: paper ? 'max-content' : 0, font: '500 12.5px var(--sans)', color: 'var(--ink)' }}>{t('Language')}</div>
+          <div className="seg-t" style={{ display: 'flex', flex: 'none' }}>
             {LANGUAGES.map((l, i, all) => {
               const on = (state.language ?? 'system') === l.id
               return (
-                <div
+                <div className="seg-i" data-seg-on={on ? '1' : '0'}
                   key={l.id}
                   data-panel-language={l.id}
                   data-on={on ? '1' : '0'}
@@ -265,7 +351,7 @@ export default function SettingsPanel({
                     letterSpacing: '.05em'
                   }}
                 >
-                  {(l.id === 'system' ? t('System') : l.name).toUpperCase()}
+                  {caps(l.id === 'system' ? t('System') : l.name)}
                 </div>
               )
             })}

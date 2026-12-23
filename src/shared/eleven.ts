@@ -138,6 +138,37 @@ export function troubleOf(status: number, body: string): ElevenTrouble | null {
 }
 
 /**
+ * ASKED AGAIN, NOT SWAPPED FOR ANOTHER VOICE. A line that meets a moment's
+ * trouble — more lines at once than the plan takes (429
+ * too_many_concurrent_requests), ElevenLabs busy (429 system_busy, a 5xx),
+ * no answer — is asked for again after a short wait, a few times, before the
+ * reader is told it failed. A refusal (the key, the credits, the voice, a
+ * request it cannot take) is said at once: asking again would not change it.
+ * Simon, 10 Dec: "every now and then … it switches from the proper 11 Labs
+ * voice to … the on-device voice … Make sure it's always the 11 Labs."
+ */
+export const RETRY_WAITS_MS: readonly number[] = [600, 1500, 3500]
+/** No new try once a line has been asked for this long: a reader is waiting on it. */
+export const RETRY_WITHIN_MS = 25_000
+
+/** How long to wait before trying a line again, after `tries` tries that failed in `spentMs`; null for no new try. */
+export function retryAfter(trouble: ElevenTrouble, tries: number, spentMs: number): number | null {
+  if (trouble !== 'busy' && trouble !== 'offline') return null
+  const wait = RETRY_WAITS_MS[tries - 1]
+  if (wait === undefined || spentMs + wait > RETRY_WITHIN_MS) return null
+  return wait
+}
+
+/**
+ * The ElevenLabs voice a language is read in: its own, else the other
+ * language's — any of ElevenLabs' voices speaks both — and null only with no
+ * voice picked at all. Never the Mac's or the phone's own voice in its place.
+ */
+export function voiceFor(ids: Partial<Record<'en' | 'de', string | undefined>>, lang: 'en' | 'de'): string | null {
+  return ids[lang] || ids[lang === 'de' ? 'en' : 'de'] || null
+}
+
+/**
  * What ElevenLabs said, in a line, for when one word is not enough: the
  * status and its own words — `HTTP 422 · invalid_voice_settings: …` — so a
  * failure can be told apart from a refused key without guessing. Nothing in it

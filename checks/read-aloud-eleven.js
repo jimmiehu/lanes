@@ -6,10 +6,17 @@
 // Keychain, by main) and never shown again but for its last four; a wrong one
 // says so; the right one brings the account's voices, and each language gets
 // one made in it. A note read then plays ElevenLabs' audio — the Mac's voice
-// says nothing — and pause, go on, the speed and ⏭ act on that audio. A line
-// ElevenLabs will not say (no characters left) is said by the Mac's voice, and
-// the bar says why. Back on The Mac, nothing goes to ElevenLabs at all: main
-// refuses a line with the switch off, whatever the window asks.
+// says nothing — and pause, go on, the speed and ⏭ act on that audio. Back on
+// The Mac, nothing goes to ElevenLabs at all: main refuses a line with the
+// switch off, whatever the window asks.
+//
+// 10 Dec: "every now and then … it switches from the proper 11 Labs voice to
+// … the on-device voice … Make sure it's always the 11 Labs." A line that
+// meets a moment's trouble (ElevenLabs busy) is asked again by main, and comes;
+// one still refused after a few tries says so. A line ElevenLabs will not say
+// (no characters left) is NOT said by the Mac's voice: the reading pauses on
+// it, the bar says why, and play asks for it again. Red before: the Mac's
+// voice read on ("macTakesOver"), and a busy line failed at its first try.
 //
 // Nothing leaves the machine: LANES_CURL points main at
 // checks/stand-ins/eleven-curl.sh, which answers as ElevenLabs would — a tone
@@ -196,6 +203,17 @@
   log.bodySent = bodySent
   log.onlyTheWords = Boolean(bodySent) && bodySent.text === 'Probe "line".' && JSON.stringify(Object.keys(bodySent).sort()) === JSON.stringify(['model_id', 'next_text', 'previous_text', 'text'])
 
+  // A moment's trouble: busy at the first try, so main asks again, and the line comes.
+  const run = Date.now().toString(36)
+  const flaky = await window.lanes.voiceSay({ text: `Busy once ${run}.`, lang: 'en', voiceId: 'Rachel00000000000001', model: 'eleven_multilingual_v2' })
+  log.busyOnceThenSaid = Boolean(flaky && 'audio' in flaky && flaky.audio.length > 100)
+  // Busy every time: asked again a few times, then said — within the time a reader waits.
+  const t0 = Date.now()
+  const busy = await window.lanes.voiceSay({ text: `Always busy ${run}.`, lang: 'en', voiceId: 'Rachel00000000000001', model: 'eleven_multilingual_v2' })
+  log.busyTook = Date.now() - t0
+  log.busy = busy
+  log.stillBusySaid = busy?.trouble === 'busy' && /too_many_concurrent_requests/.test(busy?.detail ?? '') && log.busyTook > 4000 && log.busyTook < 15000
+
   key('Escape', { metaKey: false })
   await sleep(500)
 
@@ -251,25 +269,40 @@
   click(document.querySelector('[data-speech-rate="1"]'))
   await sleep(300)
 
-  /* ---------- ElevenLabs says no: the Mac reads on, and the bar says why ---------- */
-  log.step = "ElevenLabs says no: the Mac reads on, and the bar says why"
+  /* ---------- ElevenLabs says no: no other voice, a pause, and the bar says why ---------- */
+  log.step = "ElevenLabs says no: no other voice, a pause, and the bar says why"
 
+  // Both languages on the spent voice, so no line has another ElevenLabs voice to go to.
   const en2 = await waitFor(() => document.querySelector('[data-eleven-voice="en"]')?.value && document.querySelector('[data-eleven-voice="en"]'), 50)
   choose(en2, 'NoCredits00000000004')
+  choose(document.querySelector('[data-eleven-voice="de"]'), 'NoCredits00000000004')
   await sleep(400)
   key('Escape', { metaKey: false })
   await sleep(400)
   const n0 = said.length
+  const q0 = played.length
   click(pane(1)?.querySelector('[data-read-note]'))
-  await waitFor(() => said.length > n0, 60)
+  const notice = await waitFor(() => document.querySelector('[data-reading-notice]'), 60)
+  await sleep(1500)
   log.fellBack = said.slice(n0).map((s) => s.text)
-  log.macTakesOver = said.length > n0 && said[n0].voice === 'Samantha'
-  const notice = await waitFor(() => document.querySelector('[data-reading-notice]'), 20)
+  log.macTakesOver = said.length > n0
+  log.noOtherVoice = said.length === n0 && played.length === q0
+  log.pausedOnTheLine = status() === 'paused'
   log.notice = notice?.textContent
   log.barSaysWhy = notice?.dataset.readingNotice === 'quota'
   log.noticeDetail = notice?.dataset.readingNoticeDetail
   log.barKeepsElevenLabsWords =
     notice?.dataset.readingNoticeDetail === 'HTTP 401 · quota_exceeded: This request exceeds your quota of 10000.' && /quota_exceeded/.test(notice?.title ?? '')
+  // A voice that can speak again, and play: the same line asked for again, in ElevenLabs' voice.
+  await openSettings()
+  choose(await waitFor(() => document.querySelector('[data-eleven-voice="en"]'), 50), 'Rachel00000000000001')
+  choose(document.querySelector('[data-eleven-voice="de"]'), 'Lena0000000000000002')
+  await sleep(400)
+  key('Escape', { metaKey: false })
+  await sleep(400)
+  click(control('toggle'))
+  await waitFor(() => played.length > q0, 60)
+  log.playAsksAgain = played.length > q0 && said.length === n0 && status() === 'playing' && !document.querySelector('[data-reading-notice]')
   click(control('stop'))
   await waitFor(() => status() === 'idle', 20)
 
@@ -324,7 +357,12 @@
       log.pausedTheAudio &&
       log.goesOnWithTheSameLine &&
       log.speedIsThePlaybackRate &&
-      log.macTakesOver &&
+      log.busyOnceThenSaid &&
+      log.stillBusySaid &&
+      !log.macTakesOver &&
+      log.noOtherVoice &&
+      log.pausedOnTheLine &&
+      log.playAsksAgain &&
       log.barSaysWhy &&
       log.barKeepsElevenLabsWords &&
       log.macAgain &&

@@ -53,6 +53,23 @@
 //             something outside would. Paths are the vault's.
 //             What is left of the message, trimmed, is the reply ("ok" if
 //             nothing is). Stays up for the next line, as `ok` does
+//   ask       Guarded, as the CLI does it headless: a typed message is a
+//             command Claude wants to run — `wc -w chapters/*.md` ("Count the
+//             words in each chapter"), or `rm -r drafts/old` for a message
+//             that says tidy — refused with a `permission_denied` under
+//             `--permission-mode manual` unless the vault's
+//             `.claude/settings.json` allows it (`Bash(wc *)`-style rules),
+//             and run under any other mode. An answer's continuation
+//             ("Approved…") runs it; a no ("No — do not…") is taken. Stays up
+//             for the next line, as `ok` does
+//
+// BACKGROUND WORK, in `ok`: a message with `[background 1500 4000]` in it has
+// an agent sent off in the background for each number (an Agent row, launched),
+// the answer given without them, and each agent coming back that many ms after
+// the turn ends — as the CLI does it, with a turn on the notification that
+// nobody typed: Claude's words (STUB_FOLLOWUP, `{n}` the agent's number) and a
+// `result`. With STUB_TRANSCRIPT=1 the notification goes in the transcript as
+// the CLI writes it, a user line starting `<task-notification>`.
 //
 // STUB_DELAY (ms) replaces slow's 4,000, and is a wait before the answer in
 // every other turn mode (0 in the README modes, 300 in `ok`). STUB_REPLY is
@@ -109,7 +126,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 const argv = process.argv.slice(2)
 const env = process.env
 const MODE = (env.STUB_MODE || 'ok').trim()
-const MODES = ['ok', 'slow', 'limit', 'fault', 'usage', 'review', 'window', 'signedout', 'artifact']
+const MODES = ['ok', 'slow', 'limit', 'fault', 'usage', 'review', 'window', 'signedout', 'artifact', 'ask']
 
 const ms = (raw, fallback) => {
   const n = Number(raw)
@@ -424,6 +441,89 @@ switch (MODE) {
     break
   }
 
+  case 'ask': {
+    const mode = flag('--permission-mode') ?? 'default'
+    let seq = 0
+    /** The vault's own allow rules, read afresh each turn, as the CLI does. */
+    const allows = (cmd) => {
+      try {
+        const rules = JSON.parse(readFileSync(join(process.cwd(), '.claude', 'settings.json'), 'utf8'))?.permissions?.allow ?? []
+        return rules.some((r) => {
+          const m = /^Bash\((.+?)(?: \*)?\)$/.exec(String(r))
+          return m && (cmd === m[1] || cmd.startsWith(m[1] + ' '))
+        })
+      } catch {
+        return false
+      }
+    }
+    const say = (text) => out(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] } }))
+    const land = (t0) => out(`{"type":"result","subtype":"success","duration_ms":${Date.now() - t0}}`)
+    let wanted = null
+    readLines(
+      async (line) => {
+        let msg
+        try {
+          msg = JSON.parse(line)
+        } catch {
+          return
+        }
+        if (msg?.type !== 'user') return
+        const t0 = Date.now()
+        await sleep(DELAY(200))
+        const text = textOf(line).trim()
+        if (/^No — do not/.test(text)) {
+          wanted = null
+          await say('All right, I left it.')
+          await land(t0)
+          return
+        }
+        // A continuation comes to a new process (the grant is a process
+        // flag), so what was asked is read back out of its words.
+        const approved = /^Approved/.test(text)
+        const said = approved ? (/: (.+)$/.exec(text)?.[1] ?? '') : ''
+        const call = approved && wanted
+          ? wanted
+          : /^rm /.test(said) || (!approved && /tidy/i.test(text))
+            ? { command: 'rm -r drafts/old', description: 'Delete the old drafts folder', done: 'Deleted.' }
+            : { command: 'wc -w chapters/*.md', description: 'Count the words in each chapter', done: 'Counted: 1,204 words.' }
+        seq += 1
+        const id = `toolu_stub_${process.pid}_${seq}`
+        await out(
+          JSON.stringify({
+            type: 'assistant',
+            message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: call.command, description: call.description } }] }
+          })
+        )
+        if (mode === 'manual' && !approved && !allows(call.command)) {
+          wanted = call
+          await out(
+            JSON.stringify({
+              type: 'system',
+              subtype: 'permission_denied',
+              tool_name: 'Bash',
+              tool_use_id: id,
+              message: "Claude requested permissions to use Bash, but you haven't granted it yet."
+            })
+          )
+          await say('I need a yes for that.')
+          await land(t0)
+          return
+        }
+        wanted = null
+        await out(
+          JSON.stringify({
+            type: 'user',
+            message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done', is_error: false }] }
+          })
+        )
+        await say(call.done)
+        await land(t0)
+      },
+      () => exit(0)
+    )
+    break
+  }
+
   case 'ok':
   default: {
     const reply = env.STUB_REPLY || 'ok'
@@ -435,8 +535,41 @@ switch (MODE) {
       const t0 = Date.now()
       const q = record({ type: 'user', text: asked, from })
       await sleep(delay)
+      // `[background ms ms…]` in the message: an agent sent off in the background
+      // for each, the answer given without them, and each one coming back `ms`
+      // after the turn ends — the CLI's own follow-up turn, unasked.
+      const bg = /\[background ((?:\d+\s*)+)\]/.exec(asked)
+      const later = bg ? bg[1].trim().split(/\s+/).map(Number) : []
+      const ids = []
+      for (const [i] of later.entries()) {
+        const id = `toolu_stand_in_bg_${Date.now()}_${i}`
+        ids.push(id)
+        const input = { description: `Background reader ${i + 1}`, prompt: 'Read the notes.', run_in_background: true }
+        await out(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Agent', input }] } }))
+        await out(JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Async agent launched successfully.' }] } }))
+      }
       await out(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: answer }] } }))
       record({ type: 'assistant', text: answer, parent: q, from })
+      await out(`{"type":"result","subtype":"success","duration_ms":${Date.now() - t0}}`)
+      for (const [i, wait] of later.entries()) {
+        // The agent at work in between, said with its parent's id, as the CLI says a subagent's calls.
+        const call = { type: 'tool_use', id: `${ids[i]}_read`, name: 'Read', input: { file_path: 'garden/beds.md' } }
+        setTimeout(() => void out(JSON.stringify({ type: 'assistant', parent_tool_use_id: ids[i], message: { role: 'assistant', content: [call] } })), wait / 2)
+        setTimeout(() => void serial(() => cameBack(i)), wait)
+      }
+    }
+    // One agent back: the notification in the transcript (the CLI's line, starting
+    // with `<`), and a turn on it nobody typed.
+    const cameBack = async (i) => {
+      const t0 = Date.now()
+      const n = `<task-notification>\n<task-id>stand-in-${i + 1}</task-id>\n<status>completed</status>\n<summary>Agent "Background reader ${i + 1}" completed</summary>\n</task-notification>`
+      const q = record({ type: 'user', text: n })
+      await sleep(DELAY(300))
+      const said = (env.STUB_FOLLOWUP || 'Back from the background: reader {n} found it.').replace('{n}', String(i + 1))
+      await out(JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: said }] } }))
+      record({ type: 'assistant', text: said, parent: q })
+      // Then more of the turn, as a real one has: a while before it ends.
+      await sleep(DELAY(300) * 3)
       await out(`{"type":"result","subtype":"success","duration_ms":${Date.now() - t0}}`)
     }
     let phoneTurn = null
@@ -574,7 +707,8 @@ const REMOTE = 'cse_01StandInRemoteSession0001'
 function transcript(session) {
   if (env.STUB_TRANSCRIPT !== '1' || !session || !/^[0-9a-f-]{36}$/.test(session)) return null
   const vault = env.LANES_VAULT || process.cwd()
-  const temp = [tmpdir(), '/private/tmp', '/tmp']
+  // Both by name and as it really is: macOS's own is under /var, a link to /private/var.
+  const temp = [tmpdir(), real(tmpdir()), '/private/tmp', '/tmp'].filter(Boolean)
   if (!temp.some((t) => vault.startsWith(t + '/'))) return null
   const dir = join(homedir(), '.claude', 'projects', vault.replace(/[^a-zA-Z0-9]/g, '-'))
   mkdirSync(dir, { recursive: true })

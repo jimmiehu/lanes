@@ -10,8 +10,9 @@ import { inEndingsOf } from '../shared/lineEnds'
 import { firstWords, UNTITLED } from '../shared/noteTitle'
 import { k, t } from '../shared/i18n.ts'
 import { findComments } from '../shared/comments'
-import { laneOfPath } from '../shared/lanes.ts'
+import { inReadOnly } from '../shared/lanes.ts'
 import { ASSET_TYPES, extensionOf, isArtifactPath, mediaKind, titleOfHtml } from '../shared/artifacts'
+import { embedKind } from '../shared/media.ts'
 import { graphFrom, type VaultGraph } from '../shared/graph'
 import { fromPhone } from '../shared/link'
 import type {
@@ -38,9 +39,12 @@ import type {
  * index.ts sets it at boot and whenever a patch carries the setting.
  */
 let readOnly: string[] = []
+/** Folders inside read-only ones that stay writable: the iPhone's notes folder (openFolders). */
+let keptOpen: string[] = []
 
-export function setReadOnlyFolders(folders: readonly string[]): void {
+export function setReadOnlyFolders(folders: readonly string[], open: readonly string[] = []): void {
   readOnly = [...folders]
+  keptOpen = [...open]
 }
 
 /**
@@ -50,11 +54,12 @@ export function setReadOnlyFolders(folders: readonly string[]): void {
  * that folder" (src/shared/lanes.ts): case aside, at a folder boundary, so
  * `inbox-old/` is not in `inbox`, and `inbox`, `inbox/` and `./inbox` name one
  * folder. A folder that names the vault's root is no folder, as with lanes:
- * the vault is not read only by accident of an empty field.
+ * the vault is not read only by accident of an empty field. A folder kept
+ * open inside one (the iPhone's notes folder) is not read only.
  */
-export function isReadOnly(rel: string, folders: readonly string[] = readOnly): boolean {
+export function isReadOnly(rel: string, folders: readonly string[] = readOnly, open: readonly string[] = keptOpen): boolean {
   if (!folders.length) return false
-  return laneOfPath(rel, folders.map((folder) => ({ id: folder, name: folder, folder }))) !== null
+  return inReadOnly(rel, folders, open)
 }
 
 /** What a refusal says. The renderer shows the note as read only already; this is for a log. */
@@ -169,7 +174,7 @@ function invalidate(): void {
  * (`.html`, `.htm`) into that: one walk for both, so the sweep that watches
  * the notes watches the artifacts for nothing.
  */
-async function walk(dir: string, out: string[], pages?: string[]): Promise<void> {
+async function walk(dir: string, out: string[], pages?: string[], files?: string[]): Promise<void> {
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
@@ -179,10 +184,40 @@ async function walk(dir: string, out: string[], pages?: string[]): Promise<void>
   for (const e of entries) {
     if (e.name.startsWith('.') || SKIP_DIRS.has(e.name)) continue
     const full = join(dir, e.name)
-    if (e.isDirectory()) await walk(full, out, pages)
+    if (e.isDirectory()) await walk(full, out, pages, files)
     else if (extname(e.name) === '.md') out.push(full)
     else if (pages && isArtifactPath(e.name)) pages.push(full)
+    else if (files && embedKind(e.name) !== null) files.push(full)
   }
+}
+
+/**
+ * Every picture, sound, film and document the last walk found, by its name
+ * lowercased: how `![[photo.jpg]]` finds a file that is in none of the places
+ * beside the note — Obsidian finds an embed by its name alone, wherever in the
+ * vault it is, and a vault written there is full of them. Null until the
+ * sweep's first walk.
+ */
+let filesByName: Map<string, string[]> | null = null
+
+/** The files by name, walked for now when no sweep has walked yet. */
+export async function filesKnown(): Promise<void> {
+  if (filesByName) return
+  const embeds: string[] = []
+  await walk(VAULT, [], undefined, embeds)
+  takeFiles(embeds)
+}
+
+function takeFiles(fulls: string[]): void {
+  const by = new Map<string, string[]>()
+  for (const full of fulls) {
+    const rel = relative(VAULT, full)
+    const key = basename(rel).toLowerCase()
+    const had = by.get(key)
+    if (had) had.push(rel)
+    else by.set(key, [rel])
+  }
+  filesByName = by
 }
 
 /* ---------- the vault's artifacts ---------- */
@@ -387,21 +422,70 @@ export function assetPath(path: string): string | null {
 }
 
 /**
- * The file a note's `![[photo.jpg]]` or `![[voice.m4a]]` shows, through the asset
- * guard: as written from the vault's top, else beside the note (`from`), in the
- * `attachments/` folder beside it, or in the vault's own `attachments/`. Null for
- * anything that is no picture or sound, or is not there.
+ * The file a note's `![[photo.jpg]]`, `![[voice.m4a]]` or `![](assets/x.png)`
+ * shows, through the asset guard — a picture, a sound or a film. Null for
+ * anything that is none of those, or is not there. Found where `embeddedPath`
+ * looks.
  */
 export function mediaPath(target: string, from?: string | null): string | null {
   const name = target.trim().replace(/^\/+/, '')
   if (!name || mediaKind(name) === null) return null
+  return embeddedPath(name, from, (rel) => {
+    const ok = assetPath(rel)
+    return ok !== null && mediaKind(ok) !== null ? ok : null
+  })
+}
+
+/**
+ * A document a note embeds — `![[report.pdf]]` — drawn as a card that opens
+ * it: in the vault, outside hidden and skipped folders, and still inside it
+ * after `realpath`. Never read, only found.
+ */
+export function embeddedFilePath(target: string, from?: string | null): string | null {
+  const name = target.trim().replace(/^\/+/, '')
+  if (!name || embedKind(name) !== 'file') return null
+  return embeddedPath(name, from, (rel) => {
+    const v = vaultPath(rel)
+    if (v === null || !walked(v)) return null
+    const real = realRel(v)
+    return real !== null && walked(real) ? v : null
+  })
+}
+
+/**
+ * Where an embedded file is: as written from the vault's top; from the note's
+ * folder (`../assets/x.png` climbs out of it, never out of the vault); in the
+ * `attachments/` folder beside the note; in the vault's own `attachments/`;
+ * and last, by its name anywhere in the vault, as Obsidian finds one — the
+ * copy nearest the note when there are several. `ok` is the guard each place
+ * is put to.
+ */
+function embeddedPath(name: string, from: string | null | undefined, ok: (rel: string) => string | null): string | null {
   const fromRel = from ? vaultPath(from) : null
   const dir = fromRel ? dirname(fromRel) : '.'
   const tries = [name]
-  if (dir !== '.' && dir !== '') tries.push(`${dir}/${name}`, `${dir}/attachments/${name}`)
+  if (dir !== '.' && dir !== '') tries.push(join(dir, name), `${dir}/attachments/${name}`)
   tries.push(`attachments/${name}`)
   for (const p of tries) {
-    const rel = assetPath(p)
+    const rel = ok(p)
+    if (rel !== null && existsSync(join(VAULT, rel))) return rel
+  }
+  const named = filesByName?.get(basename(name).toLowerCase())
+  if (!named) return null
+  // `![[sub/photo.jpg]]` names the end of a path; any copy whose path ends so will do.
+  const tail = name.includes('/') ? `/${name.toLowerCase()}` : null
+  const near = (rel: string): number => {
+    const a = rel.split('/')
+    const b = dir === '.' ? [] : dir.split('/')
+    let n = 0
+    while (n < a.length - 1 && n < b.length && a[n] === b[n]) n++
+    return n
+  }
+  const fits = named
+    .filter((rel) => !tail || `/${rel.toLowerCase()}`.endsWith(tail))
+    .sort((a, b) => near(b) - near(a) || a.length - b.length)
+  for (const p of fits) {
+    const rel = ok(p)
     if (rel !== null && existsSync(join(VAULT, rel))) return rel
   }
   return null
@@ -437,6 +521,35 @@ export async function saveAttachment(
     }
   }
   return { ok: false, reason: 'taken' }
+}
+
+/**
+ * A recording's words from the phone, as a new file named `name` in `folder`
+ * (recordings.ts): the vault's own plumbing, like a transcript dropped into
+ * an inbox by any other tool — so a read-only folder takes it too (the inbox
+ * is read only to threads and to typing, not to what fills it). Never over a
+ * file already there: 'exists' says the name is taken. Only a `.md` file the
+ * walk would find, so nothing lands in `.claude/` or another hidden folder.
+ */
+export async function addVaultFile(
+  folder: string,
+  name: string,
+  body: string
+): Promise<{ ok: boolean; path?: string; reason?: string }> {
+  if (!/^[^/\\\0]+\.md$/i.test(name)) return { ok: false, reason: 'name' }
+  const under = folder.replace(/^\/+|\/+$/g, '')
+  const rel = vaultPath(under && under !== '.' ? `${under}/${name}` : name)
+  if (rel === null || !walked(rel)) return { ok: false, reason: t('outside vault') }
+  const full = join(VAULT, rel)
+  try {
+    await mkdir(dirname(full), { recursive: true })
+    await writeFile(full, body, { encoding: 'utf8', flag: 'wx' })
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return { ok: false, reason: 'exists' }
+    return { ok: false, reason: String(err) }
+  }
+  await graft(rel)
+  return { ok: true, path: rel }
 }
 
 /** `[[path/to/note|alias]]` and `[[bare-name]]` are both in heavy use. */
@@ -989,15 +1102,19 @@ export async function notesChanged(): Promise<boolean> {
   if (!index) {
     // No notes to compare yet, but the artifacts are swept all the same.
     const pages: string[] = []
-    await walk(VAULT, [], pages)
+    const embeds: string[] = []
+    await walk(VAULT, [], pages, embeds)
     await takePages(pages)
+    takeFiles(embeds)
     return false
   }
   const was = index.sig
   const files: string[] = []
   const pages: string[] = []
-  await walk(VAULT, files, pages)
+  const embeds: string[] = []
+  await walk(VAULT, files, pages, embeds)
   await takePages(pages)
+  takeFiles(embeds)
   const pairs: { path: string; edited: number }[] = []
   for (const full of files) {
     try {

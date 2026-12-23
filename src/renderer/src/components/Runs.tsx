@@ -309,13 +309,11 @@ export function NoteLink({
             : undefined
       }
       title={follow ? t('Open {target} · ⌘-click for a tab of its own', { target }) : target}
+      // Its colour, rule and marker are the link look's (global.css `.lanes-link`).
+      className="lanes-link"
       style={{
         position: 'relative',
-        color: 'var(--ink)',
         cursor: follow ? 'pointer' : 'default',
-        textDecoration: 'underline',
-        textDecorationColor: 'color-mix(in srgb, var(--ink) 35%, transparent)',
-        textUnderlineOffset: 2,
         fontFamily: code ? 'var(--mono)' : undefined,
         fontSize: code ? '0.92em' : undefined,
         background: code ? 'var(--div2)' : undefined,
@@ -355,14 +353,8 @@ export function FileLink({ path, children }: { path: string; children: React.Rea
       }}
       onContextMenu={menu ? (e) => menu(e, path, note, true) : undefined}
       title={page ? t('Open {page} on the right', { page: path }) : t('Open {path}', { path })}
-      style={{
-        position: 'relative',
-        color: 'var(--ink)',
-        cursor: 'pointer',
-        textDecoration: 'underline',
-        textDecorationColor: 'color-mix(in srgb, var(--ink) 35%, transparent)',
-        textUnderlineOffset: 2
-      }}
+      className="lanes-link"
+      style={{ position: 'relative', cursor: 'pointer' }}
     >
       {children}
       {nowhere ? <Nowhere mac /> : null}
@@ -388,7 +380,7 @@ export function HrefLink({
   const local = fileAddress(href)
   if (!local) {
     return (
-      <a href={href} target="_blank" rel="noreferrer">
+      <a className="lanes-link" href={href} target="_blank" rel="noreferrer">
         {children}
       </a>
     )

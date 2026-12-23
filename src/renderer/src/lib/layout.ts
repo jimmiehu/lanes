@@ -33,6 +33,15 @@ export const GUTTER = 10
 export const RAIL_STRIP = 11
 
 /**
+ * With the bars folded away (⌥0) nothing of ours stands between the window's
+ * own buttons — close, minimise, zoom, from x 14 at y 18, `trafficLightPosition`
+ * in main — and what is under them. The rail keeps a strip of this much above
+ * itself for them; a pane that is leftmost starts its tab row at this x.
+ */
+export const SLIM_RAIL_TOP = 30
+export const LIGHTS_END = 84
+
+/**
  * Below this a pane stops centring and just uses its minimum margin. 26px is
  * the design's own pane padding, and it has to be the SAME number the tab strip
  * uses: two different minimums put the strip and the head on two different

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Caret, HeadButton, PhoneButton } from './PaneHeader'
 import { t } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
+import { TTIcon } from './PaperIcon'
 
 /**
  * The title bar that appears once the real head has scrolled out of the
@@ -29,12 +31,19 @@ export function useScrolledPastHead(
     // said is not this one's answer, and a tab with nothing to scroll past
     // never answers at all.
     setPast(false)
-    // The elements are found after commit, never during render.
+    // The elements are found after commit, never during render — on every
+    // frame for the first second, then a few times a second: a page with its
+    // head folded, or a thread with the bars folded away, has no head to
+    // find, and asking on every frame for as long as it is on screen is work
+    // for nothing.
+    let tries = 0
+    let slow: ReturnType<typeof setTimeout> | null = null
     const start = (): void => {
       const root = scroller()
       const target = head()
       if (!root || !target) {
-        raf.current = requestAnimationFrame(start)
+        if (++tries < 60) raf.current = requestAnimationFrame(start)
+        else slow = setTimeout(start, 400)
         return
       }
       const io = new IntersectionObserver(
@@ -55,6 +64,7 @@ export function useScrolledPastHead(
     start()
     return () => {
       if (raf.current !== null) cancelAnimationFrame(raf.current)
+      if (slow !== null) clearTimeout(slow)
       cleanup.current?.()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,6 +131,7 @@ export default function CompactBar({
   /** The details panel, when it is open — it drops out of the bar. */
   children?: React.ReactNode
 }): React.JSX.Element {
+  const paper = usePaper()
   return (
     <div
       data-compact="1"
@@ -135,7 +146,10 @@ export default function CompactBar({
       }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-        {lead ?? (
+        {lead ?? (paper ? (
+          // Paper says the kind with its icon, never with a capitals label.
+          <TTIcon name={isNote ? 'note' : 'thread'} size={16} style={{ flex: 'none' }} />
+        ) : (
           <div
             style={{
               font: '600 9px var(--mono)',
@@ -146,7 +160,7 @@ export default function CompactBar({
           >
             {kindLabel}
           </div>
-        )}
+        ))}
         {/* The title and the meta line are the head's disclosure for details,
             as they are at rest. */}
         <div
@@ -164,8 +178,8 @@ export default function CompactBar({
           <div
             style={{
               flex: '0 1 auto',
-              font: '600 13px var(--sans)',
-              letterSpacing: '-.008em',
+              font: paper ? '600 14px var(--title)' : '600 13px var(--sans)',
+              letterSpacing: paper ? 'var(--titleTrack)' : '-.008em',
               color: 'var(--ink)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',

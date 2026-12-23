@@ -1,5 +1,6 @@
 import type { AppState, LaneDef, SafetyId } from '../shared/types'
 import { isLanguage } from '../shared/i18n.ts'
+import { edgePrefsIn } from '../shared/edge.ts'
 
 /**
  * WHAT THE RENDERER HANDS MAIN, CHECKED AT THE DOOR.
@@ -48,6 +49,8 @@ const SHAPES: Record<string, (v: unknown) => boolean> = {
   // The pages drawn with the whole pane: paths, each judged when it is drawn.
   fullArtifacts: (v) => Array.isArray(v) && v.every(isString),
   safety: isSafety,
+  // Only a skin there is: anything else would leave the window in neither.
+  skin: (v) => v === 'classic' || v === 'paper',
   // Main builds its menu and its dialogs in it, so only a language it speaks.
   language: isLanguage,
   // Read aloud's voices: only the two engines there are — the other one sends
@@ -70,7 +73,11 @@ const SHAPES: Record<string, (v: unknown) => boolean> = {
     v.port <= 65535 &&
     isString(v.rule) &&
     v.rule.length <= 4000 &&
-    isString(v.notesInto),
+    isString(v.notesInto) &&
+    (v.meetingsInto === undefined || (isString(v.meetingsInto) && v.meetingsInto.length <= 300)) &&
+    (v.recordingThreads === undefined || typeof v.recordingThreads === 'boolean') &&
+    (v.afterMeeting === undefined || (isString(v.afterMeeting) && v.afterMeeting.length <= 4000)) &&
+    (v.afterVoice === undefined || (isString(v.afterVoice) && v.afterVoice.length <= 4000)),
   // A list with anything but prompts in it is refused whole: saved short, it
   // would quietly delete the prompts it left out.
   prompts: (v) => Array.isArray(v) && v.every(isRecord)
@@ -101,6 +108,9 @@ export function sanitizeStatePatch(patch: unknown): Partial<AppState> {
   for (const [key, fits] of Object.entries(SHAPES)) {
     if (key in out && !fits(out[key])) delete out[key]
   }
+  // The edge menu's prefs, read as a state file's are: field by field, a
+  // shortcut whose address or key is no good passed over (shared/edge.ts).
+  if ('edgeMenu' in out) out.edgeMenu = edgePrefsIn(out.edgeMenu)
   if (Array.isArray(out.prompts)) {
     out.prompts = (out.prompts as Record<string, unknown>[]).map((p) => {
       if (p.safety === undefined || isSafety(p.safety)) return p

@@ -125,6 +125,20 @@
   --hl-grey: color-mix(in srgb, var(--ink) 10%, transparent);
   --hl: var(--hl-yellow);
   /*
+   * Each highlight's own ink: its hue, deep enough to be read as words, for
+   * links drawn in the highlight's colour (Settings → Links, `data-links`
+   * below). The marker itself is a pastel no word can be read in; these hold
+   * 4.5:1 on the sheet, on a card and on their own marker. Light only: in the
+   * dark, links in colour are the phone app's amber (below).
+   */
+  --hl-ink-yellow: #7f6200;
+  --hl-ink-green: #2b7339;
+  --hl-ink-blue: #2560ab;
+  --hl-ink-pink: #a8336a;
+  --hl-ink-purple: #6545ad;
+  --hl-ink-grey: #5a5650;
+  --hl-ink: var(--hl-ink-yellow);
+  /*
    * The second, asked for: the session clock's ring running low, and nearly
    * gone — and the card's figures, at the same thresholds. The same argument
    * lets it in. It is not the document either: it is about the usage window,
@@ -343,16 +357,51 @@
 /* The highlight colour picked in Settings. Yellow needs no rule: it is `--hl`'s own. */
 :root[data-hl='green'] {
   --hl: var(--hl-green);
+  --hl-ink: var(--hl-ink-green);
 }
 :root[data-hl='blue'] {
   --hl: var(--hl-blue);
+  --hl-ink: var(--hl-ink-blue);
 }
 :root[data-hl='pink'] {
   --hl: var(--hl-pink);
+  --hl-ink: var(--hl-ink-pink);
 }
 :root[data-hl='purple'] {
   --hl: var(--hl-purple);
+  --hl-ink: var(--hl-ink-purple);
 }
 :root[data-hl='grey'] {
   --hl: var(--hl-grey);
+  --hl-ink: var(--hl-ink-grey);
+}
+
+/*
+ * How a link in a note or a reply is drawn (Settings → Links, `data-links` on
+ * the root, lib/theme.ts `applyLinks`). Ink wears no attribute and sets none of
+ * these: every link reads them with today's look as the fallback, so Ink draws
+ * exactly what it always has.
+ *
+ * COLOUR: the words in the highlight's own ink, over a rule of the same hue.
+ * In the dark, whatever the highlight, the amber the phone app draws its links
+ * in (ios/Shared/Palette.swift `voiceInk`): 8.9:1 on the sheet, and the two
+ * apps' links alike at night.
+ * MARKER: ink words on a low band of the highlight itself, the marker drawn
+ * under the lower half of the line rather than over all of it, so a link
+ * never reads as a highlighted word.
+ */
+:root[data-links='colour'] {
+  --link: var(--hl-ink);
+  --linkLine: color-mix(in srgb, var(--hl-ink) 45%, transparent);
+  --linkLineOn: var(--hl-ink);
+}
+:root[data-links='marker'] {
+  --linkLine: transparent;
+  --linkMark: linear-gradient(transparent 58%, var(--hl) 58%);
+}
+:root[data-theme='dark'][data-links='colour'] {
+  --linkAmber: #e8b04a;
+  --link: var(--linkAmber);
+  --linkLine: color-mix(in srgb, var(--linkAmber) 45%, transparent);
+  --linkLineOn: var(--linkAmber);
 }

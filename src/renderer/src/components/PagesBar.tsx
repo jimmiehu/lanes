@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { STARRED_KEYS, monogramsOf } from '@shared/artifacts'
 import { t } from '@shared/i18n'
 import { age } from '../lib/format'
-import { HomeGlyph, PagesGlyph } from './Chrome'
+import { HomeGlyph } from './Chrome'
 
 /**
- * THE PAGES BAR, AND ITS STRIP.
+ * THE PAGES BAR.
  *
  * The pages you keep — starred, in your order — in a place of their own on
  * the right, for the few pages you come back to all day:
@@ -17,13 +17,11 @@ import { HomeGlyph, PagesGlyph } from './Chrome'
  *    each to keep one, and *All pages…* (⌘O). A click, ↵, or the page's digit
  *    brings it in front on the right. Drag a card, or ⌥↑ ⌥↓, to put the pages
  *    in another order — the order ⌥⌘1–9 count in.
- *  - **The strip** is the bar kept: pinned, it stands at the window's right
- *    edge, one tile for each page, so a page is a click away without opening
- *    anything — with the right pane given the whole window too. A ☆ tile under
- *    them keeps the page in front.
  *
- * Both are views of the one store of stars (`marks`): the rail's Starred, ⌘O
- * and ⌥⌘1–9 count the same pages in the same order.
+ * It is a view of the one store of stars (`marks`): the rail's Starred, ⌘O
+ * and ⌥⌘1–9 count the same pages in the same order. The strip it could be
+ * kept as at the window's edge gave its place to the quick menu there
+ * (EdgeMenu.tsx), which keeps the pages starred among its first tiles.
  */
 
 /** One page as the bar shows it. */
@@ -83,15 +81,12 @@ interface BarProps {
   shots: Record<string, PageShot>
   /** The page in front on the right, if one is. */
   showing: string | null
-  /** Whether the strip is kept at the edge. */
-  pinned: boolean
   onOpen: (path: string) => void
   onHome: () => void
   onStar: (path: string) => void
   /** `path` to place `to` among the starred pages. */
   onMove: (path: string, to: number) => void
   onFind: () => void
-  onPin: (on: boolean) => void
   onClose: () => void
 }
 
@@ -226,14 +221,6 @@ export default function PagesBar(p: BarProps): React.JSX.Element {
             {t('PAGES')}
             <span style={{ color: 'var(--faint)', marginLeft: 8 }}>{p.pages.length || ''}</span>
           </div>
-          <BarButton
-            title={p.pinned ? t('Take the strip away from the edge') : t('Keep a strip of these pages at the edge')}
-            on={p.pinned}
-            mark="pin"
-            onClick={() => p.onPin(!p.pinned)}
-          >
-            <StripGlyph />
-          </BarButton>
           <BarButton title={t('Close (esc)')} mark="close" onClick={p.onClose}>
             <span style={{ font: '400 12px var(--sans)' }}>✕</span>
           </BarButton>
@@ -633,234 +620,6 @@ function BarButton(b: {
       }}
     >
       {b.children}
-    </div>
-  )
-}
-
-/** A window with a narrow column at its right edge: the strip, kept. */
-export function StripGlyph(): React.JSX.Element {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" strokeLinejoin="round">
-      <rect x="1.9" y="2.7" width="10.2" height="8.6" rx="1.5" />
-      <path d="M9.4 2.7v8.6" />
-      <path d="M10.75 5.2v.01M10.75 7v.01M10.75 8.8v.01" strokeWidth="1.4" />
-    </svg>
-  )
-}
-
-/* ---------- the strip ---------- */
-
-interface StripProps {
-  pages: BarPage[]
-  home: BarPage | null
-  homePath: string | null
-  showing: string | null
-  /** The page in front, when it is a page no star keeps: offered a ☆ tile. */
-  starrable: BarPage | null
-  /** Whether the bar is out, for its button's state. */
-  barOpen: boolean
-  onOpen: (path: string) => void
-  onHome: () => void
-  onStar: (path: string) => void
-  onMove: (path: string, to: number) => void
-  onBar: () => void
-}
-
-/**
- * The bar kept at the window's right edge: a tile for each page starred, in
- * their order, its letter or two on its own soft colour; home first when it
- * is no star; and ☆ under them for the page in front when it is no star
- * either. The button at the top brings the whole bar out.
- */
-export function PagesStrip(s: StripProps): React.JSX.Element {
-  const monos = useMemo(() => monogramsOf(s.pages.map((x) => x.title)), [s.pages])
-  const inks = useMemo(() => inksOf([...(s.home ? [s.home.path] : []), ...s.pages.map((x) => x.path)]), [s.home, s.pages])
-  const [dragging, setDragging] = useState<string | null>(null)
-  return (
-    <div
-      data-pages-strip="1"
-      style={{
-        width: 44,
-        flex: 'none',
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: 6,
-        padding: '8px 0',
-        background: 'var(--card)',
-        borderRadius: 10,
-        boxShadow: 'var(--sh1)',
-        overflowY: 'auto',
-        overflowX: 'hidden'
-      }}
-    >
-      <div
-        data-pages-strip-bar="1"
-        data-on={s.barOpen ? '1' : '0'}
-        title={t('Pages (⌥6)')}
-        onClick={s.onBar}
-        style={{
-          width: 28,
-          height: 28,
-          borderRadius: 8,
-          flex: 'none',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          cursor: 'pointer',
-          color: s.barOpen ? 'var(--ink)' : 'var(--mute)',
-          background: s.barOpen ? 'var(--chip)' : 'transparent'
-        }}
-      >
-        <PagesGlyph />
-      </div>
-      <div style={{ width: 20, height: 1, background: 'var(--div)', flex: 'none', margin: '1px 0 3px' }} />
-      {s.home ? (
-        <Tile
-          path={s.home.path}
-          ink="var(--chip)"
-          label={<HomeGlyph />}
-          title={t('{page} — home (⌥4)', { page: s.home.title })}
-          hint="⌂"
-          here={s.showing === s.home.path}
-          home
-          onOpen={s.onHome}
-        />
-      ) : null}
-      {s.pages.map((page, n) => (
-        <Tile
-          key={page.path}
-          path={page.path}
-          ink={inkOf(page.path, inks)}
-          label={monos[n]}
-          title={`${page.title}${keyOf(n) ? ` (${keyOf(n)})` : ''}${s.homePath === page.path ? ` — ${t('home')}` : ''}`}
-          hint={n < STARRED_KEYS ? String(n + 1) : ''}
-          here={s.showing === page.path}
-          home={s.homePath === page.path}
-          faded={dragging === page.path}
-          onOpen={() => s.onOpen(page.path)}
-          onDragStart={(e) => {
-            e.dataTransfer.setData(DRAG_TYPE, page.path)
-            e.dataTransfer.effectAllowed = 'move'
-            setDragging(page.path)
-          }}
-          onDragOver={(e) => {
-            if (!dragging) return
-            e.preventDefault()
-            e.dataTransfer.dropEffect = 'move'
-          }}
-          onDrop={(e) => {
-            if (!dragging) return
-            e.preventDefault()
-            if (dragging !== page.path) s.onMove(dragging, n)
-            setDragging(null)
-          }}
-          onDragEnd={() => setDragging(null)}
-        />
-      ))}
-      {s.starrable ? (
-        <div
-          data-pages-strip-star={s.starrable.path}
-          title={t('Star this page: keep it here, a key away')}
-          onClick={() => s.onStar(s.starrable!.path)}
-          style={{
-            width: 30,
-            height: 30,
-            borderRadius: 8,
-            flex: 'none',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            boxShadow: 'inset 0 0 0 1.2px var(--dot)',
-            font: '400 13px var(--sans)',
-            color: 'var(--mute)',
-            marginTop: 2
-          }}
-        >
-          ☆
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
-function Tile(x: {
-  path: string
-  ink: string
-  label: React.ReactNode
-  title: string
-  hint: string
-  here: boolean
-  home: boolean
-  faded?: boolean
-  onOpen: () => void
-  onDragStart?: (e: React.DragEvent) => void
-  onDragOver?: (e: React.DragEvent) => void
-  onDrop?: (e: React.DragEvent) => void
-  onDragEnd?: () => void
-}): React.JSX.Element {
-  const [hov, setHov] = useState(false)
-  return (
-    <div
-      data-pages-tile={x.path}
-      data-on={x.here ? '1' : '0'}
-      data-pages-home={x.home ? '1' : undefined}
-      title={x.title}
-      draggable={Boolean(x.onDragStart)}
-      onDragStart={x.onDragStart}
-      onDragOver={x.onDragOver}
-      onDrop={x.onDrop}
-      onDragEnd={x.onDragEnd}
-      onClick={x.onOpen}
-      onMouseEnter={() => setHov(true)}
-      onMouseLeave={() => setHov(false)}
-      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, flex: 'none', cursor: 'pointer', opacity: x.faded ? 0.4 : 1 }}
-    >
-      <div
-        style={{
-          position: 'relative',
-          width: 30,
-          height: 30,
-          borderRadius: 8,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: x.ink,
-          color: 'var(--ink)',
-          font: '650 11.5px var(--sans)',
-          letterSpacing: '-.01em',
-          boxShadow: x.here
-            ? '0 0 0 2px var(--card), 0 0 0 3.5px var(--ink)'
-            : hov
-              ? '0 0 0 2px var(--card), 0 0 0 3.5px var(--focus)'
-              : 'none',
-          transition: 'box-shadow 120ms ease'
-        }}
-      >
-        {x.label}
-        {x.home && typeof x.label === 'string' ? (
-          <div
-            style={{
-              position: 'absolute',
-              right: -4,
-              top: -4,
-              width: 13,
-              height: 13,
-              borderRadius: 4,
-              background: 'var(--sheet)',
-              boxShadow: 'var(--sh1)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              transform: 'scale(.8)'
-            }}
-          >
-            <HomeGlyph />
-          </div>
-        ) : null}
-      </div>
-      <div style={{ font: '400 8px var(--mono)', color: x.here ? 'var(--ink)' : 'var(--faint)', height: 9 }}>{x.hint}</div>
     </div>
   )
 }

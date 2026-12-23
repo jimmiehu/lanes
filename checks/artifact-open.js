@@ -74,6 +74,8 @@
   }
   const shown = () => pane(1)?.querySelector('[data-artifact]')?.getAttribute('data-artifact') ?? null
   const head = () => (pane(1)?.querySelector('[data-head="1"]')?.textContent ?? '').replace(/\s+/g, ' ')
+  /** What the tab in front says the page is called — the page's title is the tab's to say, not the head's (9 Dec 2026). */
+  const tabSays = () => (pane(1)?.querySelector('[data-tab-on="1"]')?.getAttribute('title') ?? '').replace(/\s+/g, ' ')
   const frame = () => pane(1)?.querySelector('iframe[data-artifact-frame]') ?? null
   const noteTabs = () => pane(1)?.querySelectorAll('[data-tab]').length ?? 0
   /** What the agent in each page on the right last said its title was, by the page's window: the one in
@@ -91,7 +93,7 @@
     `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body><h1>${title}</h1><p>A page Claude wrote.</p></body></html>`
   /** Everything an open must be: on the right, drawn, sandboxed, and the thread as it was. */
   const opened = async (path, title, before, tag) => {
-    const there = await waitFor(() => shown() === path && head().includes(title) && saidBy.get(frame()?.contentWindow) === title, 10000)
+    const there = await waitFor(() => shown() === path && tabSays().includes(title) && saidBy.get(frame()?.contentWindow) === title, 10000)
     const f = frame()
     log[`${tag}: on the right`] = there
     log[`${tag}: the head says ARTIFACT`] = head().includes('ARTIFACT')

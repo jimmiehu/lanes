@@ -295,6 +295,36 @@ anywhere rather than running past the edge (`checks/code-wrap.js`).
 composer, the find box, a rename or a note's editor all answer ⌘A themselves —
 the editor with the body you can see.
 
+## The bars folded away
+
+**⌥0 folds the bars away**, or the sign at the end of any tab row — a
+window with its top band. The top bar goes, the search with it (⌘K is the
+search), and so does every head: a page runs from just under its tab row, a
+thread from its first message, and a note keeps only its title — the
+note's own first line, which in WRITE you type into — with the writing bar
+under it gone too (⌘E is the switch; a note that cannot save says so
+there all the same). A thread scrolled down draws no compact bar.
+
+It is not the whole window. The rail and the thread pane stay where they
+were, and come and go as they always do — ⌥1, ⌥2, ⌘\\, a swipe — so a page can
+have a thread beside it with nothing above either but their tabs. ⌥3 still
+gives a page the whole window, and the two together leave the page and its
+tab row alone.
+
+**Each tab row keeps a ▾** while the bars are away: it brings that pane's
+head back — the line, the title, the details — and puts it away again.
+Folding or unfolding the bars puts every head back where the bars say.
+
+**The window's own buttons** — close, minimise, zoom — float over the top
+left of the window whatever is there, and with the top bar gone nothing of
+the app's keeps clear of them by itself: the rail starts a strip lower, with
+the buttons above it, and with the rail away the tab row of the leftmost
+pane starts past them. The empty part of a tab row, the strip above the rail
+and the window's top edge are what the window is dragged by.
+
+Kept in the state file (`slimBars`), like the rail's place: it is how you
+like the window, not an errand. `checks/slim-bars.js`.
+
 ## The keyboard, in full
 
 | Key | Does |
@@ -308,12 +338,16 @@ the editor with the body you can see.
 | `⌥3` | [The artifact in front and the whole window](artifacts.md#opening-one): the rail, the thread pane and the status line go and its head folds; the tab row stays, and the window stays the pane's as you switch tabs or open pages. Again (or `⌥1`, `⌥2`, `⌥⇥`, `⌘\`, ⤡, opening a thread) gives the window back as it was. With no artifact in front, home or the nearest one comes forward to take it |
 | `⌥4` | [Home](artifacts.md#home): the artifact made home, on the right — in front already, back to its top, and its page told |
 | `⌥5` | Show or put away [the graph](graph.md), on the right (it was `⌥3`) |
+| `⌥0` | [The bars folded away](#the-bars-folded-away): no top bar, and in each pane only its tab row above what it shows — a note keeps its title. Again brings them back. Also with the caret in a page |
 | `⌥6` | [The Pages bar](artifacts.md#the-pages-bar), out from the right edge, or put back: the pages you keep, with snapshots, in your order. Also with the caret in a page. In it: `↑` `↓` select, `↵` or a digit opens, `⌥↑` `⌥↓` move the selected page, `esc` puts it back |
+| `⌥8` | [The quick menu](artifacts.md#the-quick-menu), by keyboard: the column at the right edge comes out with its first shortcut selected — `↑` `↓` select, `↵` or `Space` opens, `1`–`9` opens the Nth shortcut, `←` (or `↵`) on Plugins, Pages or Notes opens its list to the left, `esc` goes back a step. The key is yours to change in *Shortcuts and keys*; with the caret in a field ⌥8 stays the character it types there |
+| `⌃⇧Space` | [The quick prompt](threads.md#a-thread-from-anywhere), from any app: a small field over what you are doing, Lanes left where it is. `↵` starts a new thread with the words; `⌘↵`, or `⇥` and then `↵`, sends them to the thread open in Lanes; `⇧↵` is a new line; `esc` puts it away and keeps the words. The key is yours to change in *Shortcuts and keys*, and is never one that types a character |
+| your keys | Any shortcut on the quick menu can have a key: ⌘, ⌥ or ⌃ with a key, or an F-key alone. A key with ⌘ or ⌃ is also an item's accelerator in the menu bar's **Shortcuts** menu, so it works with the caret anywhere, in a page too; one with only ⌥ types a character, so it opens its shortcut only with the caret out of a field. With the globe on, a ⌘ or ⌃ key works with another app in front too: it brings Lanes forward and opens the shortcut. Lanes' own keys and the Mac's are named when you pick one they have, and *Use it anyway* gives it to the shortcut |
 | `⌘O` | Open a page: the palette on the vault's pages, [the starred](artifacts.md#bookmarks) first. Also with the caret in a page |
 | `⌥⌘1`–`⌥⌘9` | The Nth [page starred](artifacts.md#bookmarks), in the order the Pages bar gives them, in front on the right. Also with the caret in a page |
 | click `⇧`-click `↵` `⌘↵` `esc` | In [the graph](graph.md#a-click-picks-a-double-click-opens): pick a note · the shortest way to another · open the pick in place (or double-click) · in a tab of its own (or `⌘`-click) · let go of the way, then the note |
 | `⌘\` | Show or hide the second pane, as `⌥2` does |
-| swipe ⇢ ⇠ | Two fingers: the browser rail in and out |
+| swipe ⇠ ⇢ | Two fingers, one part a swipe: left folds the part under the pointer (the browser rail or the thread pane), from elsewhere the thread pane and then the rail; right brings back the part folded last, or the rail over its strip |
 | `⌥⇥` `⇧⌥⇥` | The other pane — focus, in a split; which pane is on screen, without one |
 | `⌘W` | Close tab — on an empty note pane, the split (a menu accelerator, so never a keydown) |
 | `⇧⌘W` | Close the window |

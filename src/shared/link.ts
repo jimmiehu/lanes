@@ -18,6 +18,7 @@
  * checks/link.mjs can hold it in node. src/main/link.ts runs it.
  */
 import type { Message, MessageBlock, PermissionRequest, StreamEvent } from './types'
+import { quietLabel } from './asks.ts'
 
 /** Where the link listens unless Settings says otherwise. */
 export const LINK_PORT = 7861
@@ -192,7 +193,9 @@ export function phoneMessage(m: Message): PhoneMessage {
     if (b.kind === 'tool') tools.push({ name: b.name, cmd: b.cmd, running: b.running === true })
     else if (b.kind === 'code') tools.push({ name: b.name, cmd: b.cmd, running: false })
   }
-  return { id: m.id, role: m.role, text: plainText(m), tools, at: m.timestamp, meta: m.meta }
+  // An answer to a question is said in a few words, not as the command it carried.
+  const text = m.quiet ? quietLabel(m.quiet) : plainText(m)
+  return { id: m.id, role: m.role, text, tools, at: m.timestamp, meta: m.meta }
 }
 
 export function phoneAsk(r: PermissionRequest): PhoneAsk | null {
@@ -211,7 +214,8 @@ export function phoneEvent(e: StreamEvent): PhoneEvent | null {
     case 'message':
       return { type: 'message', thread: e.sessionId, message: phoneMessage(e.message) }
     case 'patch':
-      return { type: 'patch', thread: e.sessionId, message: phoneMessage(e.message) }
+      // A follow-up's words alone: the phone has read the thread again since the answer they go on.
+      return { type: 'patch', thread: e.sessionId, message: phoneMessage(e.more ?? e.message) }
     case 'done':
       return { type: 'done', thread: e.sessionId, meta: e.meta }
     case 'permission': {
@@ -255,12 +259,37 @@ export interface SendAsk {
   onTheGo: boolean
   /** The phone's id for these words (see readPhoneId): sent twice, they go in once. */
   id: string | null
+  /**
+   * Photos and files that go with the words: vault paths, each already kept by
+   * `/v1/attach`. The words name them too, under PHONE_FILES_LEAD, so the thread
+   * can find them; a photo among them is also shown to Claude as it is, the way
+   * a picture pasted on the Mac is.
+   */
+  files: string[]
 }
+
+/** The most photos and files one message from the phone carries. */
+export const PHONE_FILES_MAX = 10
+
+/**
+ * The line a message from the phone names its photos and files under, one
+ * `![[vault/path]]` to a line after it, below the words. The phone writes it;
+ * the thread reads it as it reads an embed in a note.
+ */
+export const PHONE_FILES_LEAD = 'Attached from my iPhone:'
 
 export function readSend(body: unknown): SendAsk | null {
   const b = obj(body)
   const text = words(b.text)
-  return text ? { text, onTheGo: b.onTheGo !== false, id: readPhoneId(b.id) } : null
+  if (!text) return null
+  const files: string[] = []
+  if (Array.isArray(b.files)) {
+    for (const f of b.files.slice(0, PHONE_FILES_MAX)) {
+      const p = readVaultAsk(f)
+      if (p && !files.includes(p)) files.push(p)
+    }
+  }
+  return { text, onTheGo: b.onTheGo !== false, id: readPhoneId(b.id), files }
 }
 
 export interface StartAsk extends SendAsk {
@@ -503,11 +532,25 @@ export function readNoteEdit(body: unknown): NoteEditAsk | null {
 /* ---------- a photo or a recording, kept beside a note ---------- */
 
 /** What the phone may keep in the vault, by its type: the file's extension, and what it is called. */
-export const ATTACH_TYPES: Readonly<Record<string, { ext: string; kind: 'photo' | 'voice' }>> = {
+export const ATTACH_TYPES: Readonly<Record<string, { ext: string; kind: 'photo' | 'voice' | 'file' }>> = {
   'image/jpeg': { ext: 'jpg', kind: 'photo' },
   'image/png': { ext: 'png', kind: 'photo' },
-  'audio/mp4': { ext: 'm4a', kind: 'voice' }
+  'audio/mp4': { ext: 'm4a', kind: 'voice' },
+  // A PDF sent into a thread: kept so the thread can read it from the vault.
+  'application/pdf': { ext: 'pdf', kind: 'file' }
 }
+
+/** A photo from the phone that goes to Claude as a picture too, by its extension: the API's own four. */
+export const INLINE_IMAGE_TYPES: Readonly<Record<string, string>> = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp'
+}
+
+/** The largest photo shown to Claude as a picture; a larger one is named only, for the thread to read. */
+export const INLINE_IMAGE_MAX = 3_750_000
 
 /** The largest photo or recording the phone may send, once decoded. */
 export const ATTACH_MAX = 12 * 1024 * 1024

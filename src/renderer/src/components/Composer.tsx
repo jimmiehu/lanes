@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { tokens } from '@shared/contextWindow'
 import { k, t } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
+import { PIcon, TTIcon } from './PaperIcon'
 import type { Attachment, ContextUsage, EffortId, ModelDef, Quote, SafetyId } from '@shared/types'
 
 const EFFORTS: { id: EffortId; label: string; title: string }[] = [
@@ -85,6 +87,7 @@ export default function Composer({
   onImages,
   fresh
 }: Props): React.JSX.Element {
+  const paper = usePaper()
   /**
    * Held locally while dragging and only handed up on release: the persisted
    * value goes through main, and writing it on every pointermove would put a
@@ -178,7 +181,7 @@ export default function Composer({
    */
   const statusLine = [
     current?.name ?? model,
-    effort.toUpperCase(),
+    paper ? effort.charAt(0).toUpperCase() + effort.slice(1) : effort.toUpperCase(),
     safetyLabel,
     showCtx && context
       ? `${(context.used / 1000).toFixed(1)}K / ${tokens(context.window)}`
@@ -258,18 +261,22 @@ export default function Composer({
             alignSelf: 'flex-start',
             maxWidth: '100%',
             minWidth: 0,
-            padding: '4px 8px',
+            padding: paper ? '0 9px 0 7px' : '4px 8px',
+            height: paper ? 26 : undefined,
             borderRadius: 7,
+            background: paper ? 'var(--raise)' : undefined,
             boxShadow: 'inset 0 0 0 1px var(--edge)',
             cursor: 'pointer'
           }}
         >
-          <div
-            style={{ width: 3, height: 10, borderRadius: 1, background: 'var(--faint)', flex: 'none' }}
-          />
+          {paper ? (
+            <TTIcon name="note" size={13} />
+          ) : (
+            <div style={{ width: 3, height: 10, borderRadius: 1, background: 'var(--faint)', flex: 'none' }} />
+          )}
           <div
             style={{
-              font: '400 10.5px var(--sans)',
+              font: paper ? '400 12px var(--sans)' : '400 10.5px var(--sans)',
               color: 'var(--ink3)',
               whiteSpace: 'nowrap',
               overflow: 'hidden',
@@ -298,7 +305,7 @@ export default function Composer({
             padding: '6px 9px 8px',
             borderRadius: 6,
             background: 'var(--div2)',
-            boxShadow: 'inset 2px 0 0 var(--ink)'
+            boxShadow: 'var(--sideRule, inset 2px 0 0 var(--ink))'
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
@@ -343,7 +350,7 @@ export default function Composer({
             padding: '6px 9px',
             borderRadius: 6,
             background: 'var(--div2)',
-            boxShadow: 'inset 2px 0 0 var(--ink)'
+            boxShadow: 'var(--sideRule, inset 2px 0 0 var(--ink))'
           }}
         >
           <div
@@ -460,10 +467,11 @@ export default function Composer({
           display: 'flex',
           alignItems: 'flex-end',
           gap: 10,
-          padding: '8px 10px',
+          padding: paper ? '10px 10px 10px 12px' : '8px 10px',
           border: `1px solid ${over || active ? 'var(--rule)' : 'var(--edge)'}`,
-          borderRadius: 6,
-          background: over ? 'var(--chip)' : 'var(--sheet)'
+          borderRadius: paper ? 12 : 6,
+          background: over ? 'var(--chip)' : paper ? 'var(--raise)' : 'var(--sheet)',
+          boxShadow: paper ? '0 1px 2px rgba(31,30,27,.04)' : undefined
         }}
       >
         <input
@@ -487,15 +495,18 @@ export default function Composer({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            border: '1px solid var(--edge)',
+            border: paper ? 'none' : '1px solid var(--edge)',
             borderRadius: 5,
-            background: 'var(--sheet)',
-            color: 'var(--ink3)',
+            background: paper ? 'transparent' : 'var(--sheet)',
+            color: paper ? 'var(--mute)' : 'var(--ink3)',
             cursor: 'pointer',
-            flex: 'none'
+            flex: 'none',
+            marginBottom: paper ? 3 : 0
           }}
         >
+          {paper ? <PIcon name="attach" size={16} /> : null}
           <svg
+            display={paper ? 'none' : undefined}
             width="12"
             height="12"
             viewBox="0 0 14 14"
@@ -536,25 +547,38 @@ export default function Composer({
             height: h,
             // Only worth scrolling once it has been dragged taller than a line.
             overflowY: h > MIN_H ? 'auto' : 'hidden',
-            font: '400 12px/1.5 var(--sans)',
-            padding: 0,
+            font: paper ? '400 13.5px/1.5 var(--sans)' : '400 12px/1.5 var(--sans)',
+            padding: paper ? '3px 0' : 0,
             background: 'transparent'
           }}
         />
         <div
           onClick={pending ? onStop : onSend}
           style={{
-            font: '500 10.5px var(--sans)',
+            font: paper ? '500 12.5px var(--sans)' : '500 10.5px var(--sans)',
             color: 'var(--onInk)',
             background: 'var(--ink)',
-            borderRadius: 5,
-            padding: '6px 10px',
+            borderRadius: paper ? 8 : 5,
+            padding: paper ? '0 12px' : '6px 10px',
+            height: paper ? 30 : undefined,
+            display: paper ? 'flex' : undefined,
+            alignItems: 'center',
+            gap: 6,
             cursor: 'pointer',
             flex: 'none',
             whiteSpace: 'nowrap'
           }}
         >
-          {pending ? t('Stop') : t('Send ↵')}
+          {paper ? (
+            <>
+              {pending ? t('Stop') : t('Send')}
+              <PIcon name={pending ? 'stop' : 'send'} size={13} stroke={2} />
+            </>
+          ) : pending ? (
+            t('Stop')
+          ) : (
+            t('Send ↵')
+          )}
         </div>
       </div>
 
@@ -620,8 +644,8 @@ export default function Composer({
       >
         <div
           style={{
-            font: '400 9px var(--mono)',
-            letterSpacing: '.11em',
+            font: paper ? '400 11.5px var(--sans)' : '400 9px var(--mono)',
+            letterSpacing: paper ? 'normal' : '.11em',
             color: 'var(--mute)',
             fontVariantNumeric: 'tabular-nums',
             whiteSpace: 'nowrap',

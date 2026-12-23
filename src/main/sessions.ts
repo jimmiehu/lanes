@@ -3,6 +3,7 @@ import { readdirSync, statSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { apiErrorIn } from '../shared/apiError'
+import { quietOf } from '../shared/asks.ts'
 import { parseBlocks } from '../shared/blocks'
 import { pathwaySplits } from '../shared/pathways'
 import { typedCommand } from '../shared/command'
@@ -67,11 +68,34 @@ interface Line {
   isSidechain?: boolean
   /** The CLI injected this line; the reader neither wrote it nor saw it. */
   isMeta?: boolean
+  /** The summary a thread goes on from once it has run out of context. See `injected`. */
+  isCompactSummary?: boolean
+  /** A line the CLI shows only in its full transcript view, never in the conversation. */
+  isVisibleInTranscriptOnly?: boolean
   timestamp?: string
   message?: { role?: string; content?: unknown; usage?: Record<string, number>; model?: string }
   customTitle?: string
   aiTitle?: string
   [k: string]: unknown
+}
+
+/**
+ * A user line the reader did not write: `isMeta` (a hook's feedback, a skill's
+ * base directory), or the context carried over when a thread ran out of it.
+ *
+ * A thread that fills its context window goes on in the same transcript: the
+ * CLI writes a `compact_boundary`, then a summary of everything so far as a
+ * USER line — "This session is being continued from a previous conversation
+ * that ran out of context…" — marked `isCompactSummary` and shown only in the
+ * terminal's full transcript view (`isVisibleInTranscriptOnly`). Read as a turn,
+ * that summary came out as pages of the reader's own words in their bubble, on
+ * the phone after every answer and on the Mac once the thread was opened again,
+ * while the live stream never showed it at all. Nobody said it, so it is passed
+ * over like an `isMeta` line: shown nowhere, searched by nobody, and not the end
+ * of Claude's turn. The turns before it stay, as they were on screen.
+ */
+function injected(l: Line): boolean {
+  return l.isMeta === true || l.isCompactSummary === true || l.isVisibleInTranscriptOnly === true
 }
 
 /** MCP tools arrive as mcp__<server>__<tool>; the badge only needs the tool. */
@@ -171,7 +195,7 @@ function commandTurns(lines: Line[]): Map<number, string> {
   const out = new Map<number, string>()
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i]
-    if (l.isSidechain || l.isMeta || l.type !== 'user' || l.message?.role !== 'user') continue
+    if (l.isSidechain || injected(l) || l.type !== 'user' || l.message?.role !== 'user') continue
     const typed = typedCommand(textOf(l.message.content).trim())
     if (!typed) continue
     let turn = true
@@ -179,7 +203,7 @@ function commandTurns(lines: Line[]): Map<number, string> {
       const n = lines[j]
       if (n.isSidechain) continue
       if (n.type === 'assistant' && n.message?.role === 'assistant') break
-      if (n.type !== 'user' || n.message?.role !== 'user' || n.isMeta) continue
+      if (n.type !== 'user' || n.message?.role !== 'user' || injected(n)) continue
       const t = textOf(n.message.content).trim()
       // Answered by the CLI rather than the model: a setting, not a turn.
       if (/^<local-command-(stdout|stderr)>/.test(t)) {
@@ -252,9 +276,11 @@ function buildMessages(lines: Line[]): Message[] {
        * reader typed, and the live stream shows it as their turn.
        */
       const typed = commands.get(idx)
-      if (l.isMeta || ((!text || (text.startsWith('<') && !typed)) && !shots.length)) continue
+      if (injected(l) || ((!text || (text.startsWith('<') && !typed)) && !shots.length)) continue
       const { said, quote } = typed ? { said: typed, quote: undefined } : unquote(text)
       flush()
+      // An answer to a Guarded question reads back as the quiet line it was live (shared/asks.ts).
+      const quiet = typed || shots.length ? null : quietOf(said)
       messages.push({
         id: `u-${messages.length}`,
         role: 'you',
@@ -265,7 +291,8 @@ function buildMessages(lines: Line[]): Message[] {
         source: said,
         line: idx,
         meta: null,
-        timestamp: at
+        timestamp: at,
+        ...(quiet ? { quiet } : {})
       })
       continue
     }
@@ -345,7 +372,7 @@ export function saidIn(lines: Line[]): string {
     if (l.type === 'user' && l.message?.role === 'user') {
       const content = l.message.content
       if (Array.isArray(content) && content.some((b: any) => b?.type === 'tool_result')) continue
-      if (l.isMeta) continue
+      if (injected(l)) continue
       const text = textOf(content).trim()
       // A slash command is said, in the CLI's tags; see `commandTurns`.
       const typed = commands.get(idx)
@@ -386,7 +413,7 @@ function titleOf(lines: Line[], fallback: string): { title: string; named: boole
     const l = lines[idx]
     if (l.type === 'custom-title' && l.customTitle) custom = l.customTitle
     if (l.type === 'ai-title' && l.aiTitle) ai = l.aiTitle
-    if (!firstPrompt && l.type === 'user' && l.message?.role === 'user' && !l.isSidechain && !l.isMeta) {
+    if (!firstPrompt && l.type === 'user' && l.message?.role === 'user' && !l.isSidechain && !injected(l)) {
       const t = textOf(l.message.content).trim()
       const typed = commands.get(idx)
       // The scaffolding first, or a thread opened by quoting a note is called
@@ -528,7 +555,9 @@ function mentionsIn(lines: Line[]): Map<string, number> {
   const out = new Map<string, number>()
   const re = /\[\[([^\]|#\n]{1,90})(?:[#|][^\]\n]*)?\]\]/g
   for (const l of lines) {
-    if (l.isSidechain) continue
+    // The context carried over says again what the turns before it said; counted
+    // as well, every link in it would count twice.
+    if (l.isSidechain || l.isCompactSummary === true || l.isVisibleInTranscriptOnly === true) continue
     const content = l.message?.content
     let prose = ''
     if (typeof content === 'string') prose = content

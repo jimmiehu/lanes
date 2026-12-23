@@ -14,12 +14,17 @@ import type {
   SkillDef,
   ThemeId
 } from '@shared/types'
+import { SKINS } from '@shared/types'
+import { usePaper } from '../lib/skin'
+import { PIcon, type PName } from './PaperIcon'
 import { promptProblem } from '@shared/prompts'
 import { laneLabel, slug } from '@shared/lanes'
 import { describe, nextSlot, readTime } from '@shared/schedule'
 import { ReadAloudSettings } from './ReadAloud'
 import { PhoneSettings } from './PhoneSettings'
+import PluginSettings from './PluginSettings'
 import { speedOf } from '@shared/speech'
+import { partsOf } from '@shared/edge'
 import { k, LANGUAGES, lang, locale, t, tn, type Lang, type LanguageId } from '@shared/i18n'
 import { langName } from '../lib/format'
 import { tx } from '../lib/i18n'
@@ -45,20 +50,34 @@ interface Props {
   onRunPrompt: (id: string) => void
   /** Opens a thread — a scheduled prompt's last run — and closes Settings behind it. */
   onOpenThread: (sessionId: string) => void
+  /** The quick menu's *Shortcuts and keys*, opened over the window. */
+  onEdgeKeys: () => void
   onClose: () => void
 }
 
-type TabId = 'threads' | 'models' | 'safety' | 'skills' | 'prompts' | 'interface' | 'phone'
+type TabId = 'threads' | 'models' | 'safety' | 'skills' | 'plugins' | 'prompts' | 'interface' | 'phone'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'threads', label: k('Notes & lanes') },
   { id: 'models', label: k('Models') },
   { id: 'safety', label: k('Safety') },
   { id: 'skills', label: k('Skills') },
+  { id: 'plugins', label: k('Plugins') },
   { id: 'prompts', label: k('Prompts') },
   { id: 'interface', label: k('Interface') },
   { id: 'phone', label: k('iPhone') }
 ]
+/** Paper's icon for each part of Settings. */
+const TAB_ICON: Record<TabId, PName> = {
+  threads: 'folder',
+  models: 'spark',
+  safety: 'shield',
+  skills: 'keys',
+  plugins: 'plugin',
+  prompts: 'term',
+  interface: 'look',
+  phone: 'phone'
+}
 
 const EFFORTS: { id: EffortId; label: string; title: string }[] = [
   { id: 'low', label: 'LOW', title: k('Answer fast, think little') },
@@ -283,6 +302,8 @@ function Ask({
 
 /** The themes, named — AUTO is AUTO in both languages, and says so on its own. */
 const THEME_NAMES: Partial<Record<ThemeId, string>> = { light: k('LIGHT'), dark: k('DARK'), auto: k('AUTO') }
+/** The same three in Paper's sentence case. */
+const THEME_WORDS: Record<ThemeId, string> = { light: k('Light'), dark: k('Dark'), auto: k('Auto') }
 
 /** A safety mode's name, in the window's language. */
 function safetyName(id: SafetyId): string {
@@ -725,8 +746,12 @@ export default function Settings({
   onSkillsChanged,
   onRunPrompt,
   onOpenThread,
+  onEdgeKeys,
   onClose
 }: Props): React.JSX.Element {
+  // Paper says its choices in sentence case; Classic in capitals.
+  const paper = usePaper()
+  const caps = (w: string): string => (paper ? w : w.toUpperCase())
   const [tab, setTab] = useState<TabId>('threads')
   /**
    * The home artifact, as the vault has it now: its title, or `gone` for a
@@ -924,6 +949,11 @@ export default function Settings({
             borderBottom: '1px solid var(--edge)'
           }}
         >
+          {paper ? (
+            <div style={{ font: '600 17px var(--title)', letterSpacing: 'var(--titleTrack)', color: 'var(--ink)' }}>
+              {t('Settings')}
+            </div>
+          ) : (
           <div
             style={{
               font: '600 9.5px var(--mono)',
@@ -933,6 +963,7 @@ export default function Settings({
           >
             {t('SETTINGS')}
           </div>
+          )}
           <div style={{ flex: 1 }} />
           <div className="hoverable" onClick={onClose} style={button}>
             {t('Done')}
@@ -972,6 +1003,13 @@ export default function Settings({
                   background: tab === it.id ? 'var(--sel)' : 'transparent'
                 }}
               >
+                {paper ? (
+                  // Paper: each part has its icon; the chosen one is a soft
+                  // ground, never a bar at the edge.
+                  <span style={{ display: 'flex', flex: 'none', color: tab === it.id ? 'var(--ink)' : 'var(--ink3)' }}>
+                    <PIcon name={TAB_ICON[it.id]} size={16} />
+                  </span>
+                ) : (
                 <div
                   style={{
                     width: 3,
@@ -981,9 +1019,10 @@ export default function Settings({
                     flex: 'none'
                   }}
                 />
+                )}
                 <div
                   style={{
-                    font: `${tab === it.id ? 600 : 500} 11.5px var(--sans)`,
+                    font: `${tab === it.id ? 600 : 500} ${paper ? 12.5 : 11.5}px var(--sans)`,
                     color: tab === it.id ? 'var(--ink)' : 'var(--ink3)',
                     whiteSpace: 'nowrap'
                   }}
@@ -1114,7 +1153,7 @@ export default function Settings({
                   />
                   <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 420 }}>
                     {t(
-                      'One folder of the vault per line. Its notes open read only: no edits, renames, moves or trash from here, and no new note lands in it.'
+                      'One folder of the vault per line. Its notes open read only: no edits, renames, moves or trash from here, and no new note lands in it. The iPhone’s notes folder stays open inside one.'
                     )}
                   </div>
                 </div>
@@ -1396,11 +1435,11 @@ export default function Settings({
 
                 <div style={{ height: 1, background: 'var(--div)' }} />
                 <Heading>{t('Default effort')}</Heading>
-                <div style={{ display: 'flex', alignItems: 'center' }}>
+                <div className="seg-t" style={{ display: 'flex', alignItems: 'center' }}>
                   {EFFORTS.map((ef, i) => {
                     const active = state.defaultEffort === ef.id
                     return (
-                      <div
+                      <div className="seg-i" data-seg-on={active ? '1' : '0'}
                         key={ef.id}
                         onClick={() => patch({ defaultEffort: ef.id })}
                         title={t(ef.title)}
@@ -1420,7 +1459,7 @@ export default function Settings({
                           letterSpacing: '.05em'
                         }}
                       >
-                        {ef.label}
+                        {paper ? ef.label.charAt(0) + ef.label.slice(1).toLowerCase() : ef.label}
                       </div>
                     )
                   })}
@@ -1735,6 +1774,8 @@ export default function Settings({
               </div>
             ) : null}
 
+            {tab === 'plugins' ? <PluginSettings /> : null}
+
             {tab === 'prompts' ? (
               <PromptsSection
                 state={state}
@@ -1750,13 +1791,53 @@ export default function Settings({
               <PhoneSettings
                 link={state.phoneLink ?? { on: false, port: 7861, rule: '', notesInto: '' }}
                 onLink={(phoneLink) => patch({ phoneLink })}
+                readOnly={state.readOnlyFolders ?? []}
               />
             ) : null}
             {tab === 'interface' ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+                <Heading>{t('Look')}</Heading>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div className="seg-t" style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                    {SKINS.map((s, i, all) => {
+                      const on = (state.skin ?? 'classic') === s.id
+                      return (
+                        <div className="seg-i" data-seg-on={on ? '1' : '0'}
+                          key={s.id}
+                          data-skin-pick={s.id}
+                          data-on={on ? '1' : '0'}
+                          onClick={() => patch({ skin: s.id })}
+                          style={{
+                            height: 26,
+                            padding: '0 12px',
+                            display: 'flex',
+                            alignItems: 'center',
+                            border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
+                            borderRightWidth: i === all.length - 1 ? 1 : 0,
+                            borderRadius: i === 0 ? '6px 0 0 6px' : i === all.length - 1 ? '0 6px 6px 0' : 0,
+                            background: on ? 'var(--ink)' : 'transparent',
+                            color: on ? 'var(--onInk)' : 'var(--ink3)',
+                            cursor: 'pointer',
+                            font: '500 9.5px var(--mono)',
+                            letterSpacing: '.05em'
+                          }}
+                        >
+                          {caps(t(s.name))}
+                        </div>
+                      )
+                    })}
+                  </div>
+                  <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
+                    {t(
+                      'Classic is the look Lanes has had. Paper is the look of the new setup, all through the app: warm paper and ink, one quiet line under the tabs, icons for what things are, and orange only for what is happening now. Same places, keys and words.'
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
                 <Heading>{t('Language')}</Heading>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                  <div className="seg-t" style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                     {/* SYSTEM first, and the default: the Mac's own language,
                         when it is one Lanes speaks. Each language is named in
                         itself, so it can be found by someone who cannot read
@@ -1764,7 +1845,7 @@ export default function Settings({
                     {LANGUAGES.map((l, i, all) => {
                       const on = (state.language ?? 'system') === l.id
                       return (
-                        <div
+                        <div className="seg-i" data-seg-on={on ? '1' : '0'}
                           key={l.id}
                           data-language={l.id}
                           data-on={on ? '1' : '0'}
@@ -1785,7 +1866,7 @@ export default function Settings({
                             letterSpacing: '.05em'
                           }}
                         >
-                          {(l.id === 'system' ? t('System') : l.name).toUpperCase()}
+                          {caps(l.id === 'system' ? t('System') : l.name)}
                         </div>
                       )
                     })}
@@ -1793,6 +1874,111 @@ export default function Settings({
                   <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
                     {t(
                       'The language of menus, settings and everything else Lanes says. System follows the Mac: German or English, whichever comes first in its languages, and English when it lists neither. Claude answers in the language you write in.'
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
+                <Heading>{t('Quick menu')}</Heading>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div className="seg-t" style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                      {(['touch', 'pause', 'key'] as const).map((o, i, all) => {
+                        const on = (state.edgeMenu?.open ?? 'touch') === o
+                        return (
+                          <div className="seg-i" data-seg-on={on ? '1' : '0'}
+                            key={o}
+                            data-edge-open={o}
+                            data-on={on ? '1' : '0'}
+                            onClick={() => patch({ edgeMenu: { ...state.edgeMenu, open: o } })}
+                            style={{
+                              height: 26,
+                              padding: '0 12px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              border: `1px solid ${on ? 'var(--ink)' : 'var(--edge)'}`,
+                              borderRightWidth: i === all.length - 1 ? 1 : 0,
+                              borderRadius: i === 0 ? '6px 0 0 6px' : i === all.length - 1 ? '0 6px 6px 0' : 0,
+                              background: on ? 'var(--ink)' : 'transparent',
+                              color: on ? 'var(--onInk)' : 'var(--ink3)',
+                              cursor: 'pointer',
+                              font: '500 9.5px var(--mono)',
+                              letterSpacing: '.05em'
+                            }}
+                          >
+                            {caps(o === 'touch' ? t('At the edge') : o === 'pause' ? t('After a pause') : t('Only by key'))}
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div
+                      data-edge-keys-button="1"
+                      onClick={onEdgeKeys}
+                      style={{
+                        height: 26,
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        border: '1px solid var(--edge)',
+                        borderRadius: 6,
+                        color: 'var(--ink2)',
+                        cursor: 'pointer',
+                        font: '500 11.5px var(--sans)'
+                      }}
+                    >
+                      {t('Shortcuts and keys…')}
+                    </div>
+                  </div>
+                  <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
+                    {t(
+                      'Touch the right edge of the window and a column of shortcuts slides in: the plugins, pages, notes and things to do you keep there, then all of them, a search away. Each shortcut can have a key of its own, also with another app in front.'
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ height: 1, background: 'var(--div)' }} />
+                <Heading>{t('Quick prompt')}</Heading>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }} data-quick-settings="1">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    <div
+                      data-quick-key={state.edgeMenu?.promptKey ?? ''}
+                      style={{
+                        height: 26,
+                        padding: '0 10px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 3,
+                        border: '1px solid var(--edge)',
+                        borderRadius: 6,
+                        color: state.edgeMenu?.promptKey ? 'var(--ink)' : 'var(--mute)',
+                        font: '500 11px var(--mono)'
+                      }}
+                    >
+                      {state.edgeMenu?.promptKey ? partsOf(state.edgeMenu.promptKey)
+                            .map((x) => (x === 'Space' ? t('Space') : x))
+                            .join(' ') : t('No key')}
+                    </div>
+                    <div
+                      data-quick-key-button="1"
+                      onClick={onEdgeKeys}
+                      style={{
+                        height: 26,
+                        padding: '0 12px',
+                        display: 'flex',
+                        alignItems: 'center',
+                        border: '1px solid var(--edge)',
+                        borderRadius: 6,
+                        color: 'var(--ink2)',
+                        cursor: 'pointer',
+                        font: '500 11.5px var(--sans)'
+                      }}
+                    >
+                      {t('Change the key…')}
+                    </div>
+                  </div>
+                  <div style={{ font: '400 10.5px/1.5 var(--sans)', color: 'var(--ink3)', maxWidth: 440 }}>
+                    {t(
+                      'Press its key in any app and a small field comes up where you are, without bringing Lanes forward. ↵ starts a new thread with what you wrote; ⌘↵, or ⇥ and then ↵, adds it to the thread open in Lanes. esc puts it away and keeps your words for next time.'
                     )}
                   </div>
                 </div>
@@ -1818,13 +2004,13 @@ export default function Settings({
 
                 <div style={{ height: 1, background: 'var(--div)' }} />
                 <Heading>{t('Theme')}</Heading>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                <div className="seg-t" style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                   {/* Three segments, because the preference has three states.
                       AUTO is the default, so a two-segment control would show
                       nothing selected on a fresh install and silently strand
                       anyone who touched it — auto would be unreachable here. */}
                   {(['light', 'dark', 'auto'] as ThemeId[]).map((th, i, all) => (
-                    <div
+                    <div className="seg-i" data-seg-on={(state.theme === th) ? '1' : '0'}
                       key={th}
                       onClick={() => patch({ theme: th })}
                       title={
@@ -1846,7 +2032,7 @@ export default function Settings({
                         letterSpacing: '.05em'
                       }}
                     >
-                      {THEME_NAMES[th] ? t(THEME_NAMES[th]) : th.toUpperCase()}
+                      {paper ? t(THEME_WORDS[th]) : THEME_NAMES[th] ? t(THEME_NAMES[th]) : th.toUpperCase()}
                     </div>
                   ))}
                 </div>
@@ -1854,11 +2040,11 @@ export default function Settings({
                 <Heading>{t('Text size')}</Heading>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
+                    <div className="seg-t" style={{ display: 'flex', alignItems: 'center', gap: 0 }}>
                       {TEXT_STEPS.map((v, i) => {
                         const on = Math.abs(state.textScale - v) < 0.001
                         return (
-                          <div
+                          <div className="seg-i" data-seg-on={on ? '1' : '0'}
                             key={v}
                             onClick={() => patch({ textScale: v })}
                             style={{
@@ -1881,7 +2067,7 @@ export default function Settings({
                               letterSpacing: '.05em'
                             }}
                           >
-                            {t(TEXT_LABELS[i]).toUpperCase()}
+                            {caps(t(TEXT_LABELS[i]))}
                           </div>
                         )
                       })}
@@ -2002,11 +2188,11 @@ function Choice<T extends string>({
       <div style={{ width: 52, flex: 'none', font: '400 10.5px var(--sans)', color: 'var(--mute)' }}>
         {t(name)}
       </div>
-      <div data-prompt-choice={name.toLowerCase()} style={{ display: 'flex', flexWrap: 'wrap', rowGap: 4 }}>
+      <div className="seg-t" data-prompt-choice={name.toLowerCase()} style={{ display: 'flex', flexWrap: 'wrap', rowGap: 4 }}>
         {all.map(([id, label], i) => {
           const on = now === id
           return (
-            <div
+            <div className="seg-i" data-seg-on={on ? '1' : '0'}
               key={id ?? 'default'}
               data-choice={id ?? 'default'}
               data-choice-on={on ? '1' : '0'}
@@ -2175,6 +2361,9 @@ function PromptsSection({
       const same =
         was && was.on === draft.schedule.on && was.time === time && was.days.join() === days.join()
       clean.schedule = { days, time, on: draft.schedule.on, since: same ? was.since : Date.now() }
+      // A repeat this form does not edit (set by hand, say) is kept as it was.
+      if (typeof draft.schedule.every === 'number' && draft.schedule.until)
+        clean.schedule = { ...clean.schedule, every: draft.schedule.every, until: draft.schedule.until }
     }
     patch({
       prompts: id
@@ -2219,7 +2408,8 @@ function PromptsSection({
         days: d.schedule?.days?.length ? d.schedule.days : [1, 2, 3, 4, 5],
         time: d.schedule?.time ?? '',
         on,
-        since: d.schedule?.since ?? 0
+        since: d.schedule?.since ?? 0,
+        ...(d.schedule?.every && d.schedule.until ? { every: d.schedule.every, until: d.schedule.until } : {})
       }
       const safety: SafetyId | undefined =
         on && d.safety !== 'standard' && d.safety !== 'autonomous' ? 'standard' : d.safety
@@ -2384,11 +2574,11 @@ function PromptsSection({
               <div style={{ width: 52, flex: 'none', font: '400 10.5px var(--sans)', color: 'var(--mute)' }}>
                 {t('Days')}
               </div>
-              <div style={{ display: 'flex' }}>
+              <div className="seg-t" style={{ display: 'flex' }}>
                 {WEEK().map(([day, letter], i, week) => {
                   const on = Boolean(draft.schedule?.days.includes(day))
                   return (
-                    <div
+                    <div className="seg-i" data-seg-on={on ? '1' : '0'}
                       key={day}
                       data-schedule-day={day}
                       data-day-on={on ? '1' : '0'}

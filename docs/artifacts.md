@@ -62,11 +62,14 @@ thread you came from left where it was:
 
 `checks/artifact-open.js` holds all three.
 
-**The tab.** Its head says ARTIFACT, the folder the page lives in, the page's
-title — following its `<title>` as the page's own script changes it — and
-*updated 12s ago*. The line under the head offers *comment*, *show in Finder*,
-and *open as text*, which opens the page's source in your text editor: read,
-never run. The meta line opens the details: Folder, File, Created, Edited. A
+**The tab.** Its head is one line: ARTIFACT, the folder the page lives in,
+and *updated 12s ago*, and at the line's end *comment*, *show in Finder* and
+*open as text*, which opens the page's source in your text editor: read,
+never run. It draws no title: the tab says it — following the page's
+`<title>` as the page's own script changes it — and the page says it again in
+its own type. (It was four lines: the kind, the title, *updated …*, and the
+line of words under them.) *updated …* opens the details: Folder, File,
+Created, Edited. A
 tab holding an artifact can be pinned, shown in the Finder and closed, and
 ⇧⌘T opens it again, and starred ([below](#bookmarks)); Lanes keeps no name of
 its own for one yet, so renaming is not offered.
@@ -85,7 +88,7 @@ click away.
   **⤡** while it has it, which gives the window back.
 
 **Hide the header**, on a page's tab menu (a right click on its tab), folds
-that page's head and the line under it away, so the page runs from just under
+that page's head line away, so the page runs from just under
 the tab row; *Show the header* brings them back. Each page keeps its own: the
 state file lists the pages with their header hidden, so the page you made a
 dashboard of opens that way every time, after a relaunch too, and any other
@@ -101,12 +104,17 @@ rail, the thread pane and the status line go, the page's head folds away, and
 the page runs from edge to edge under the top bar and its tab row — at once,
 not loaded again. It stays while you move about in the pane: another tab,
 ⌃⇥, ⌘1–⌘9, ⌘T, a tab closed with its ✕, a page opened from the Pages bar or
-its strip, ⌘O or ⌥⌘1–9 all keep the whole window. ⌥3 again, ⤡, or ⌥1, ⌥2, ⌥⇥ or ⌘\ gives the
+the quick menu, ⌘O or ⌥⌘1–9 all keep the whole window. ⌥3 again, ⤡, or ⌥1, ⌥2, ⌥⇥ or ⌘\ gives the
 window back exactly as it was: nothing of the window's own is changed to do
 it, so the rail and the panes are where you left them. Opening a thread gives
 it back too, since a thread needs the thread pane, and so does closing the
 pane's last tab. With no artifact in front, ⌥3 brings [home](#home) forward to
 take the window, or with no home the nearest artifact tab on the right.
+
+**⌥0 folds the bars away** — not only over a page: the window's top bar
+goes, and so does every head, so a page runs from just under its tab row,
+with the thread pane still beside it or a key away (⌥2, ⌘\\, a swipe). See
+[The bars folded away](keys.md#the-bars-folded-away).
 
 **The top of the pane stays clear.** A note scrolled past its head shows a slim
 bar with its title over its top; that bar belongs to the note, and never
@@ -117,8 +125,8 @@ this.
 **The window's keys work with the caret in a page.** A click on a page puts
 the caret in it, and a page is a document of its own: the window hears
 nothing typed there. So the agent passes on the window's own chords — ⌘K,
-⌘O, ⌘T, ⇧⌘T, ⌘N, ⌘1–⌘9, ⌥⌘1–⌥⌘9, ⌘[ and ⌘], ⌃⇥ and ⌃⇧⇥, ⌥1, ⌥2, ⌥3, ⌥5, ⌥6
-and ⌥⇥ — whenever the page did not take the key for itself: a page with a ⌘K of
+⌘O, ⌘T, ⇧⌘T, ⌘N, ⌘1–⌘9, ⌥⌘1–⌥⌘9, ⌘[ and ⌘], ⌃⇥ and ⌃⇧⇥, ⌥1, ⌥2, ⌥3, ⌥5, ⌥6,
+⌥0 and ⌥⇥ — whenever the page did not take the key for itself: a page with a ⌘K of
 its own keeps it, and the ⌥ ones type their character in a field of the page,
 as they would anywhere. The window
 runs them only while the page holds the caret, so a page that merely says one
@@ -145,7 +153,8 @@ it. `checks/artifact-window.js` holds this too.
 its tab's menu, or ☆ on a page in the Pages bar stars it, in the one store of
 stars that threads and notes use. A starred page is then:
 
-- a card in **the Pages bar**, below, and a tile on its strip;
+- a card in **the Pages bar**, below, and a tile on [the quick menu](#the-quick-menu)
+  while it starts as it came (six at most);
 - a row under PAGES at the top of the rail's Starred card, with its key;
 - first in **⌘O**, the palette on the vault's pages, marked ★ with its key;
 - **⌥⌘1–⌥⌘9** away, counted in the order you give them.
@@ -193,27 +202,51 @@ bar shows your pages as they last looked after a relaunch too; nothing is
 written to the vault, and nothing leaves the Mac. A page not seen yet shows its
 letters on a colour of its own until it is.
 
-### The strip
+### The quick menu
 
-**Pin the bar** — the strip button at its top — **and it stays at the window's
-right edge as a strip**: one tile for each page you keep, in your order, its
-letter or two on a colour of its own, the page in front ringed and each tile's
-key under it. A click on a tile brings its page in front; home, when it is not
-one of them, is the house at the top; under the tiles, ☆ keeps the page in
-front when it is a page you do not keep yet. Drag a tile onto another to put it
-there. The button at the strip's top brings the whole bar out over it, where
-the pin takes the strip away again.
+**Touch the window's right edge and a column of tiles slides out**: the few
+things you go to most, a click away from wherever you are, over a page too. It
+took the place of the Pages bar's strip. ⌥8 brings it out by keyboard.
 
-The strip stays while the right pane has the whole window (⌥3), where the rail
-is gone: your pages are still a click away. It is kept, pinned or not, in the
-state file (`pagesStrip`).
+- **Your shortcuts** first: any plugin section, plugin ritual, page, note or
+  one of Lanes' actions (a new thread, a new note, search, open a page, the
+  Pages bar, the graph, home, read aloud). Pages show as dark monogram tiles,
+  notes as paper ones, the one in front with a small dot. Until you change the
+  column it is made from what you have: each plugin's sections, home, the
+  pages you star (six) and the notes you star (two), and a new thread.
+- **Plugins, Pages and Notes**: resting on one opens its list to the left,
+  with a search field, each row's key and a pin to put it on the edge.
+- **Add a shortcut** and **Shortcuts and keys** at the foot.
 
-`checks/pages-bar.js` holds the bar and the strip: ⌥6, the cards in order with
-their keys and the page in front ringed, each card's snapshot read back as its
-own page's colour, ↑ and ⌥↑, a card dragged, ☆ on a page changed lately, a
-digit, esc, the strip pinned with a tile per page, a tile clicked, ☆ under the
-tiles, five pages kept standing, the strip and its tiles under ⌥3, ⌥6 typed in
-a page, and the order and the strip kept. `checks/artifact-pages.js` holds the
+**Shortcuts and keys** is the column's own panel: drag the shortcuts (or
+`↑` `↓` on the grip) into an order, give each a key or take it off (`esc` stops
+recording, `⌫` clears), switch on the globe for a key that should work with
+another app in front, take a shortcut off the edge, and add one from a search
+over everything. A key one of Lanes' own already has, another shortcut's, or —
+with the globe — the Mac's, is named before it is taken: *Use it anyway*,
+*Move it here* or *Only in Lanes*, or simply type another. Under them, the
+menu's own key (⌥8), and how it behaves: **Opens** at the edge, after a pause
+or only by key; **Names beside the tiles** under the pointer or always (a wider
+column); **Tiles grow under the pointer**. *Settings → Interface → Quick menu*
+has the first and a way in.
+
+Every shortcut with a key is in the menu bar's **Shortcuts** menu too, with
+*Quick Menu* and *Shortcuts and Keys…*. All of it is kept in the state file
+(`edgeMenu`); the keys anywhere are registered with the Mac only while Lanes
+runs, and none is a key the Mac keeps for itself.
+
+`checks/edge-menu.js` holds the menu driven for real: the edge touched, the
+Pages list, a page pinned and a key recorded and pressed, Lanes' clash and *Use
+it anyway*, *Move it here*, the globe, ⌥6 typed in the composer, ⌥8 and ↓ ↵,
+the Shortcuts menu's item, *Only by key*, *Always*, and what is kept.
+`checks/edge-keys.mjs` holds its rules: chords, which keys can be keys, which
+type a character, clashes, the column before it is changed, and what is read
+from the state file.
+
+`checks/pages-bar.js` holds the bar: ⌥6, the cards in order with their keys
+and the page in front ringed, each card's snapshot read back as its own page's
+colour, ↑ and ⌥↑, a card dragged, ☆ on a page changed lately, a digit, esc,
+five pages kept standing, ⌥6 typed in a page under ⌥3, and the order kept. `checks/artifact-pages.js` holds the
 stars, the bar from the top bar's chip, the keys and the whole window kept;
 `checks/artifact-keys.mjs` the keys a page passes on, the order, the letters
 and the snapshot's bounds.

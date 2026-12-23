@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { DEFAULT_FLAGS, type AppState, type Flags } from '../shared/types'
 import { DEFAULT_GRAPH_VIEW, graphViewIn } from '../shared/graph'
 import { fullIn } from '../shared/artifacts'
+import { EDGE_DEFAULTS, edgePrefsIn } from '../shared/edge'
 
 /**
  * App metadata — lane overrides, pins, order, per-thread controls. Lives in
@@ -31,6 +32,11 @@ export const DEFAULT_STATE: AppState = {
   theme: 'auto',
   accent: 'cobalt',
   highlight: 'yellow',
+  // Links in the highlight's colour, so they are found at a glance; Ink in
+  // Settings (⌘,) brings back the achromatic look.
+  links: 'colour',
+  // Today's look until Paper is picked in Settings → Interface.
+  skin: 'classic',
   // The Mac's own language, when Lanes speaks it, until someone picks one.
   language: 'system',
   // Read aloud: the best voice of each language, at the voice's own pace.
@@ -62,6 +68,7 @@ export const DEFAULT_STATE: AppState = {
   notesSort: 'recent',
   openDirs: [],
   hideLeft: false,
+  slimBars: false,
   sessionEndsAt: null,
   usage: null,
   prompts: [],
@@ -76,7 +83,7 @@ export const DEFAULT_STATE: AppState = {
   // The head and the line under it, as an artifact first opened with them.
   fullArtifacts: [],
   homeArtifact: null,
-  pagesStrip: false,
+  edgeMenu: EDGE_DEFAULTS,
   tabs: [[], []],
   activeTab: [0, 0],
   split: false,
@@ -141,10 +148,14 @@ export async function loadState(): Promise<AppState> {
       graphView: graphViewIn(saved.graphView),
       // A path or nothing: a file edited by hand to say anything else has no home.
       homeArtifact: typeof saved.homeArtifact === 'string' ? saved.homeArtifact : null,
-      fullArtifacts: fullIn(saved)
+      fullArtifacts: fullIn(saved),
+      // Field by field, a shortcut with no good address or key passed over.
+      edgeMenu: edgePrefsIn(saved.edgeMenu)
     }
     // The one switch every artifact shared, before each page kept its own.
     delete (cache as Partial<AppState> & { artifactFull?: unknown }).artifactFull
+    // The Pages strip, which the edge menu took the place of.
+    delete (cache as Partial<AppState> & { pagesStrip?: unknown }).pagesStrip
   } catch {
     schedulesSaid = false
     cache = { ...DEFAULT_STATE }

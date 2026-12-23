@@ -14,7 +14,7 @@
 //
 //   node --experimental-strip-types checks/schedule.mjs
 process.env.TZ = 'Europe/London'
-const { describe, dueSlot, lastSlot, nextSlot, readTime, slotKey } = await import('../src/shared/schedule.ts')
+const { describe, dueSlot, lastSlot, nextSlot, readTime, slotKey, timesOf } = await import('../src/shared/schedule.ts')
 
 let pass = 0
 let fail = 0
@@ -89,6 +89,19 @@ ok('one day', describe({ ...WEEKDAYS, days: [1], time: '08:40' }), 'MON 08:40')
 ok('every day', describe(DAILY6), 'DAILY 06:00')
 ok('weekends', describe({ ...WEEKDAYS, days: [0, 6], time: '10:00' }), 'WEEKENDS 10:00')
 ok('Monday first', describe({ ...WEEKDAYS, days: [0, 1], time: '09:00' }), 'MON SUN 09:00')
+
+// --- again every two hours, 9:00 to 17:00 (a plugin's pulse) ---
+const PULSE = { days: [1, 2, 3, 4, 5], time: '09:00', every: 120, until: '17:00', on: true, since: local(2026, 10, 1, 0) }
+ok('the times of a day', timesOf(PULSE), ['09:00', '11:00', '13:00', '15:00', '17:00'])
+ok('a repeat too short is the one time', timesOf({ time: '09:00', every: 10, until: '17:00' }), ['09:00'])
+ok('an until before the time is the one time', timesOf({ time: '09:00', every: 60, until: '08:00' }), ['09:00'])
+ok('at 11:00: the 11:00 slot', dueSlot(PULSE, '2026-10-07 09:00', local(2026, 10, 7, 11, 0)), '2026-10-07 11:00')
+ok('at 12:30, 11:00 ran: nothing', dueSlot(PULSE, '2026-10-07 11:00', local(2026, 10, 7, 12, 30)), null)
+ok('asleep from 10:00 to 14:10: one run, the 13:00 slot', dueSlot(PULSE, '2026-10-07 09:00', local(2026, 10, 7, 14, 10)), '2026-10-07 13:00')
+ok('after 17:00 the next is tomorrow at 9:00', slotKey(nextSlot(PULSE, local(2026, 10, 7, 17, 30))), '2026-10-08 09:00')
+ok('Friday evening: Monday 9:00', slotKey(nextSlot(PULSE, local(2026, 10, 9, 18, 0))), '2026-10-12 09:00')
+ok('it reads as a range and a step', describe(PULSE), 'WEEKDAYS 09:00–17:00 · EVERY 2 H')
+ok('in minutes when not whole hours', describe({ ...PULSE, every: 90, until: '12:00' }), 'WEEKDAYS 09:00–12:00 · EVERY 90 MIN')
 
 console.log(`${pass} pass, ${fail} fail`)
 process.exit(fail ? 1 : 0)

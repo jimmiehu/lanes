@@ -5,13 +5,14 @@ import MessageStream from './MessageStream'
 import Doc from './Doc'
 import type { Follow } from './Runs'
 import NoteEditor, { type NoteEditorHandle } from './NoteEditor'
-import { wordCount } from '../lib/wordCount'
+import { charCount, countSaid, wordCount } from '../lib/wordCount'
 import { classify, titleLineOf, titleText } from '@shared/mdLive'
 import { firstWords, UNTITLED } from '@shared/noteTitle'
 import FindBar from './FindBar'
-import PaneHeader, { DetailsPanel, type Fact, type LinkRow } from './PaneHeader'
+import PaneHeader, { DetailsPanel, HeadButton, type Fact, type LinkRow } from './PaneHeader'
 import { EmptyBody, type EmptySurface } from './EmptyPane'
 import LimitNote from './LimitNote'
+import { AskCard } from './AskCard'
 import ElsewhereNote from './ElsewhereNote'
 import PhoneNote from './PhoneNote'
 import type { Phone, Via } from '@shared/elsewhere'
@@ -37,9 +38,11 @@ import SplitSeam from './SplitSeam'
 import TabStrip from './TabStrip'
 import ArtifactPaneBody, { ArtifactTrail, KEPT_AWAY, type ArtifactBridge } from './ArtifactPane'
 import GraphPaneBody, { type GraphBridge } from './GraphPane'
+import PluginPaneBody from './PluginPane'
 import { linkPairs } from '@shared/graph'
 import { MIN_PAD, paneGutter, paneGutters } from '../lib/layout'
 import { plainToRaw } from '../lib/sourceAt'
+import { folderLabel } from '../lib/format'
 import { isBlank, type PaneState, type TabState } from '../state/pane'
 import type { ArtifactInfo, Attachment, EffortId, ModelDef, Note, SafetyId } from '@shared/types'
 import type { ArtifactComments } from '@shared/artifacts'
@@ -49,6 +52,7 @@ import { k, lang, t, tn } from '@shared/i18n'
 import { noteSegments, selectionSegments } from '@shared/speech'
 import { offerReading, type ReadJob } from '../lib/reader'
 import { NoteReadButton } from './ReadAloud'
+import { usePaper } from '../lib/skin'
 import { ACT_BOX, Icon, ICON } from './ActIcon'
 
 /**
@@ -203,7 +207,7 @@ interface Props {
   onSend: () => void
   onStop: () => void
   /** Guarded: the reader's yes or no to the tool call in `tab.ask`. */
-  onAnswer: (approved: boolean) => void
+  onAnswer: (approved: boolean, always?: boolean) => void
   onModel: (id: string) => void
   onEffort: (id: EffortId) => void
   onClearQuote: () => void
@@ -216,6 +220,22 @@ interface Props {
   artifactFull: boolean
   /** Whether this pane has the whole window (⌥3): the rail and the other pane put away. */
   artifactStaged: boolean
+  /** A plugin section's own, by its tab id: what its screen needs from the window. */
+  pluginFor: (id: string) => Omit<React.ComponentProps<typeof PluginPaneBody>, 'active' | 'padX' | 'header' | 'full'> & { meta: string }
+  /**
+   * The bars folded away (⌥0): the window's top bar gone, and in this pane
+   * only the tab row is left — a note keeps its title, which is its own first
+   * line. The row's ▾ brings this pane's head back for a while.
+   */
+  slim: boolean
+  /** The bars folded away or brought back — the sign at the tab row's end, and ⌥0. */
+  onToggleSlim: () => void
+  /**
+   * How far from its left edge this pane's tab row starts, at least: with the
+   * top bar folded away the window's own buttons — close, minimise, zoom —
+   * sit over the top left of whatever is leftmost. 0 where they do not.
+   */
+  lightsInset: number
   /** ⤢ and ⤡ at the end of the tab row: the whole window, or the window back. */
   onArtifactStage: () => void
   /** Its comments as main keeps them, or that they could not be read — for the head's count. */
@@ -325,12 +345,23 @@ function agoWords(ms: number): string {
 
 export default function Pane(p: Props): React.JSX.Element {
   const root = useRef<HTMLDivElement>(null)
+  /*
+   * THE BARS FOLDED AWAY (⌥0), AND THIS PANE'S HEAD BROUGHT BACK FOR A WHILE.
+   * Folded, a pane is its tab row and what it shows: no kind line, no meta,
+   * no writing bar — a note keeps its title, which is the note's own first
+   * line. The ▾ at the row's end (`peek`) brings this pane's head back as it
+   * is with the bars out, and again puts it away; folding or unfolding the
+   * bars starts every pane over, head away.
+   */
+  const [peek, setPeek] = useState(false)
+  useEffect(() => setPeek(false), [p.slim])
+  const bare = p.slim && !peek
   // Measured after commit, never during render, and always from the DOM rather
   // than from a remembered scrollTop.
   const scrolled = useScrolledPastHead(
     () => root.current?.querySelector<HTMLElement>('[data-find-scope]') ?? null,
     () => root.current?.querySelector<HTMLElement>('[data-head="1"]') ?? null,
-    [p.tab.key, p.tab.id, p.tab.messages.length]
+    [p.tab.key, p.tab.id, p.tab.messages.length, bare]
   )
   const padX = paneGutter(p.measure)
   const { tab } = p
@@ -420,8 +451,9 @@ export default function Pane(p: Props): React.JSX.Element {
   const isNote = tab.kind === 'note'
   const isArtifact = tab.kind === 'artifact'
   const isGraph = tab.kind === 'graph'
+  const isPlugin = tab.kind === 'plugin'
   /** What the head calls this kind, in the caps every kind label wears. */
-  const kindLabel = isGraph ? t('GRAPH') : isArtifact ? t('ARTIFACT') : isNote ? t('NOTE') : t('THREAD')
+  const kindLabel = isPlugin ? t('PLUGIN') : isGraph ? t('GRAPH') : isArtifact ? t('ARTIFACT') : isNote ? t('NOTE') : t('THREAD')
   /*
    * The meta line under the title, and the two kinds say different things. A
    * thread reports its turns and when it last moved; a note reports when it was
@@ -443,12 +475,17 @@ export default function Pane(p: Props): React.JSX.Element {
   // after every save — so it runs when the window has nothing better to do.
   const countedBody = useDeferredValue(p.note?.body ?? '')
   const words = useMemo(() => (countedBody ? wordCount(countedBody) : 0), [countedBody])
+  // And its characters, as a writer counts them for a post with a limit:
+  // every one typed, spaces too, never the line ends (see `charCount`).
+  const chars = useMemo(() => (countedBody ? charCount(countedBody) : 0), [countedBody])
   // And the comments still open in it, which are not words of the note.
   const comments = useMemo(() => findComments(countedBody).length, [countedBody])
   const artifactCount = p.artifactComments?.ok ? p.artifactComments.comments.length : 0
   const graphData = p.graph?.graph ?? null
   const graphLines = useMemo(() => (graphData ? linkPairs(graphData) : 0), [graphData])
-  const meta = isGraph
+  const meta = isPlugin
+    ? p.pluginFor(tab.id).meta
+    : isGraph
     ? graphData
       ? `${tn(graphData.notes.length, '{n} note', '{n} notes')} · ${tn(graphLines, '{n} link', '{n} links')}`
       : ''
@@ -458,7 +495,7 @@ export default function Pane(p: Props): React.JSX.Element {
       : ''
     : isNote
     ? p.note
-      ? `${t('edited {ago} ago', { ago: agoWords(p.note.edited) })} · ${tn(words, '{n} word', '{n} words')}${comments ? ` · ${commentsSaid(comments)}` : ''}`
+      ? `${t('edited {ago} ago', { ago: agoWords(p.note.edited) })} · ${tn(words, '{n} word', '{n} words', { n: countSaid(words) })} · ${tn(chars, '{n} character', '{n} characters', { n: countSaid(chars) })}${comments ? ` · ${commentsSaid(comments)}` : ''}`
       : ''
     : [
         tn(count, '{n} turn', '{n} turns'),
@@ -494,22 +531,33 @@ export default function Pane(p: Props): React.JSX.Element {
         }
       : null
 
-  const paneHead = (
-      <div style={{ flex: 'none', paddingBottom: 4 }}>
+  /*
+   * One head, drawn by whichever body is showing — a function of what the
+   * line ends with, since an artifact's head ends with its page's own words
+   * (the status, comment, show in Finder, open as text), which its body holds.
+   */
+  const headWith = (tail: React.ReactNode): React.JSX.Element => (
+      <div style={{ flex: 'none', paddingBottom: isArtifact || isPlugin ? 0 : 4 }}>
       <PaneHeader
+        bare={bare}
+        // A page, and a plugin's screen, carry their own title: the head is one line.
+        noTitle={isArtifact || isPlugin}
+        tail={tail}
         kindLabel={kindLabel}
-        isNote={isNote || isArtifact || isGraph}
+        isNote={isNote || isArtifact || isGraph || isPlugin}
         // A thread says which lane it belongs to; a note says which folder it
         // lives in, and so does an artifact. Same slot, same voice, different
         // fact. With no lanes a thread says the folder it was started from, or
         // nothing. The graph is the whole vault, and has no folder to say.
-        place={isGraph ? '' : isArtifact ? (p.artifact?.folder ?? '') : isNote ? (p.note?.folder ?? '') : p.threadPlace}
+        // A note at the vault's root lives in `.`, which is not a word: said
+        // as the details panel says it (`folderLabel`).
+        place={isGraph || isPlugin ? '' : isArtifact ? (p.artifact ? folderLabel(p.artifact.folder) : '') : isNote ? (p.note ? folderLabel(p.note.folder) : '') : p.threadPlace}
         onMove={isNote && p.note ? p.onMoveNote : null}
         showPlace={p.showPlace}
         title={isNote && p.note ? p.note.title : tab.title}
         // A page is starred as a note is: then it is in Pages, ⌥⌘1–9 away.
-        starrable={!isGraph}
-        renamable={!isArtifact && !isGraph}
+        starrable={!isGraph && !isPlugin}
+        renamable={!isArtifact && !isGraph && !isPlugin}
         titleEdit={
           writingNote
             ? {
@@ -553,11 +601,17 @@ export default function Pane(p: Props): React.JSX.Element {
       />
       </div>
   )
+  /*
+   * With the bars folded away a thread and the graph have no head at all —
+   * the tab says what they are — and a note keeps its title alone.
+   */
+  const paneHead = bare && !isNote ? null : headWith(null)
 
   const tabStrip = (
     <TabStrip
       tabs={p.pane.tabs}
       active={p.pane.active}
+      focused={p.focused}
       // With the whole window the page runs edge to edge, and so does its row:
       // ↻ and ⤡ at the window's right, not at the end of a reading column.
       measure={p.artifactStaged ? 10000 : p.measure}
@@ -571,7 +625,9 @@ export default function Pane(p: Props): React.JSX.Element {
             ? t('Artifact — {title}', { title: tab.title })
             : tab.kind === 'graph'
               ? t('Graph — every note and the links between them')
-              : t('Note — {title}', { title: tab.title })
+              : tab.kind === 'plugin'
+                ? t('Plugin — {title}', { title: tab.title })
+                : t('Note — {title}', { title: tab.title })
       }
       starredOf={p.starredOf}
       onSelect={p.onSelectTab}
@@ -588,15 +644,22 @@ export default function Pane(p: Props): React.JSX.Element {
       headHiddenOf={p.headHiddenOf}
       onToggleHead={p.onToggleHeadTab}
       onReorder={p.onReorderTab}
+      slim={p.slim}
+      insetLeft={p.lightsInset}
       trail={
-        // Only over a page there is: one not in the vault has nothing to load.
-        isArtifact && p.artifact ? (
-          <ArtifactTrail
-            staged={p.artifactStaged}
-            onReload={() => artifactBridge.current?.reload()}
-            onStage={p.onArtifactStage}
-          />
-        ) : null
+        <>
+          {/* Folded, the head this pane would have, brought back here and put away again. */}
+          {p.slim && !isBlank(tab) ? <PeekSign on={peek} onClick={() => setPeek((v) => !v)} /> : null}
+          {/* Only over a page there is: one not in the vault has nothing to load. */}
+          {isArtifact && p.artifact ? (
+            <ArtifactTrail
+              staged={p.artifactStaged}
+              onReload={() => artifactBridge.current?.reload()}
+              onStage={p.onArtifactStage}
+            />
+          ) : null}
+          <SlimSign slim={p.slim} onClick={p.onToggleSlim} />
+        </>
       }
     />
   )
@@ -644,8 +707,10 @@ export default function Pane(p: Props): React.JSX.Element {
       {/*
         The tab row, whatever is in front and however much room it is given:
         the way to every other tab, its ✕, and the page's ↻ and ⤢ at its end.
+        Not over a plugin's section: its screen has the whole pane, edge to
+        edge, and its key (⌥7–9) puts it away and brings the tabs back.
       */}
-      {tabStrip}
+      {isPlugin ? null : tabStrip}
 
 
       {/*
@@ -710,10 +775,10 @@ export default function Pane(p: Props): React.JSX.Element {
         its own frame and the graph is a canvas: a bar latched from the note
         before them would sit over the page's top, the tab row's place.
       */}
-      {scrolled && !isArtifact && !isGraph ? (
+      {scrolled && !isArtifact && !isGraph && !isPlugin && !bare ? (
         <CompactBar
           kindLabel={kindLabel}
-          isNote={isNote || isArtifact || isGraph}
+          isNote={isNote || isArtifact || isGraph || isPlugin}
           title={isNote && p.note ? p.note.title : tab.title}
           meta={meta}
           detailsOpen={p.detailsOpen}
@@ -761,13 +826,46 @@ export default function Pane(p: Props): React.JSX.Element {
                 path={path}
                 hydrated={p.pane.tabs[at]?.hydrated ?? true}
                 padX={padX}
-                header={on ? paneHead : null}
+                header={on ? headWith : null}
                 active={on}
                 bridge={artifactBridge}
                 {...p.artifactFor(path)}
+                // The bars folded away fold its head too: the tab row, and the page.
+                {...(bare ? { full: true } : null)}
               />
             )
           })}
+        </div>
+      ) : null}
+
+      {/*
+        A plugin's sections, each standing behind its tab once opened — out of
+        sight unless it is in front, never unloaded by another tab coming
+        forward: going back to one is never a load, and what it showed stays.
+      */}
+      {p.pane.tabs.some((x) => x.kind === 'plugin') ? (
+        <div
+          data-plugin-deck="1"
+          style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column', position: 'relative', ...(isPlugin ? null : KEPT_AWAY) }}
+        >
+          {p.pane.tabs
+            .filter((x) => x.kind === 'plugin')
+            .map((x) => {
+              const on = isPlugin && tab.id === x.id
+              const { meta: _meta, ...own } = p.pluginFor(x.id)
+              return (
+                <PluginPaneBody
+                  key={x.id}
+                  {...own}
+                  active={on}
+                  padX={padX}
+                  // The screen has the whole pane: no head, no row of tabs above it.
+                  header={null}
+                  full
+                  insetLeft={on ? p.lightsInset : 0}
+                />
+              )
+            })}
         </div>
       ) : null}
 
@@ -775,7 +873,7 @@ export default function Pane(p: Props): React.JSX.Element {
         p.graph ? (
           <GraphPaneBody {...p.graph} padX={padX} header={paneHead} bridge={graphBridge} />
         ) : null
-      ) : isArtifact ? null : isNote ? (
+      ) : isArtifact || isPlugin ? null : isNote ? (
         p.note ? (
           <NotePaneBody
             note={p.note}
@@ -800,6 +898,7 @@ export default function Pane(p: Props): React.JSX.Element {
             tocPref={p.tocPref}
             onToc={p.onToc}
             header={paneHead}
+            bare={bare}
             bridge={noteBridge}
             focusTitle={focusTitle}
             noteId={p.noteId}
@@ -873,86 +972,7 @@ export default function Pane(p: Props): React.JSX.Element {
         with, so it earns attention the way everything else here does: it lifts
         off the page, and what it is asking about is set in ink.
       */}
-      {tab.ask ? (
-        <div style={{ flex: 'none', padding: `0 ${padX} 12px` }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 12,
-              padding: '13px 15px',
-              borderRadius: 9,
-              background: 'var(--sheet)',
-              boxShadow: 'var(--sh4)',
-              animation: 'riseIn .14s ease-out'
-            }}
-          >
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-                <div
-                  style={{
-                    font: '600 9px var(--mono)',
-                    letterSpacing: '.17em',
-                    color: 'var(--mute)',
-                    flex: 'none'
-                  }}
-                >
-                  {t('ASKS TO')}
-                </div>
-                <div style={{ font: '600 12px var(--sans)', color: 'var(--ink)' }}>
-                  {tab.ask.tool === 'Bash' ? t('Run a command') : t('Use {tool}', { tool: tab.ask.tool })}
-                </div>
-              </div>
-              <div
-                style={{
-                  font: '400 11px var(--mono)',
-                  color: 'var(--ink3)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis'
-                }}
-                title={tab.ask.summary}
-              >
-                {tab.ask.summary}
-              </div>
-              {/* The CLI has no per-call grant, so say what a yes actually buys. */}
-              <div style={{ font: '400 11px var(--sans)', color: 'var(--mute)' }}>
-                {tab.ask.shell
-                  ? t('Approving allows commands for the rest of this turn, not just this one.')
-                  : t('Approving allows edits for the rest of this turn, not just this one.')}
-              </div>
-            </div>
-            <div
-              onClick={() => p.onAnswer(true)}
-              style={{
-                font: '600 11.5px var(--sans)',
-                color: 'var(--onInk)',
-                background: 'var(--ink)',
-                borderRadius: 7,
-                padding: '7px 13px',
-                cursor: 'pointer',
-                flex: 'none'
-              }}
-            >
-              {t('Approve')}
-            </div>
-            <div
-              onClick={() => p.onAnswer(false)}
-              style={{
-                font: '400 11.5px var(--sans)',
-                color: 'var(--ink2)',
-                boxShadow: 'inset 0 0 0 1px var(--edge)',
-                borderRadius: 7,
-                padding: '7px 13px',
-                cursor: 'pointer',
-                flex: 'none'
-              }}
-            >
-              {t('Deny')}
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {tab.ask ? <AskCard ask={tab.ask} padX={padX} onAnswer={p.onAnswer} /> : null}
 
       {/*
         A usage limit is not a fault, so it does not get the fault's box. See
@@ -1068,6 +1088,65 @@ export default function Pane(p: Props): React.JSX.Element {
  * where that bar's kind label was. That is the left edge the pair already has,
  * so scrolling does not take the switch anywhere: it is where it was, stuck.
  */
+/**
+ * THE BARS, FOLDED AWAY OR BROUGHT BACK (⌥0), at the end of every tab row: a
+ * window with its top band, and the same window with the band gone and a
+ * chevron that brings it down again. One switch for the window, in both rows
+ * — the row is the one thing above the content that stays either way.
+ */
+function SlimSign({ slim, onClick }: { slim: boolean; onClick: () => void }): React.JSX.Element {
+  return (
+    <HeadButton
+      title={slim ? t('Bring the bars back — ⌥0') : t('Fold the bars away — ⌥0')}
+      onClick={onClick}
+      marks={{ 'data-slim-sign': slim ? 'on' : 'off' }}
+    >
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 14 14"
+        fill="none"
+        stroke="var(--mute)"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <rect x="1.9" y="2.4" width="10.2" height="9.2" rx="1.6" />
+        {slim ? <path d="M5.3 5.2L7 6.9l1.7-1.7" /> : <path d="M1.9 5.4h10.2" />}
+      </svg>
+    </HeadButton>
+  )
+}
+
+/**
+ * Folded, this pane's head for a while: the line and the title as they are
+ * with the bars out, under the row — and put away again. Pointing down while
+ * the head is away, up while it is here, as the meta's own disclosure does.
+ */
+function PeekSign({ on, onClick }: { on: boolean; onClick: () => void }): React.JSX.Element {
+  return (
+    <HeadButton
+      title={on ? t('Hide the header') : t('Show the header')}
+      onClick={onClick}
+      marks={{ 'data-peek-sign': on ? 'on' : 'off' }}
+    >
+      <svg
+        width="11"
+        height="11"
+        viewBox="0 0 14 14"
+        fill="none"
+        stroke="var(--mute)"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ transform: `rotate(${on ? 180 : 0}deg)` }}
+      >
+        <path d="M3 5.5l4 4 4-4" />
+      </svg>
+    </HeadButton>
+  )
+}
+
 function ModePair({
   on,
   onWriting
@@ -1076,6 +1155,46 @@ function ModePair({
   on: boolean
   onWriting: (on: boolean) => void
 }): React.JSX.Element {
+  const paper = usePaper()
+  if (paper)
+    /*
+     * Paper: one segmented switch, words in sentence case, the side showing
+     * raised off a sunk track — the same control as the rail's views.
+     */
+    return (
+      <div
+        data-mode-pair="paper"
+        style={{ display: 'flex', flex: 'none', gap: 2, padding: 2, borderRadius: 8, background: 'var(--chip)' }}
+      >
+        {(
+          [
+            [k('WRITE'), k('Write'), true],
+            [k('READ'), k('Read'), false]
+          ] as const
+        ).map(([label, word, writes]) => (
+          <div
+            key={label}
+            onClick={() => onWriting(writes)}
+            title={writes ? t('Write in markdown (⌘E)') : t('Read the document (⌘E)')}
+            className="mode-tab"
+            data-mode={label}
+            data-on={on === writes ? '1' : '0'}
+            style={{
+              padding: '2px 10px',
+              borderRadius: 6,
+              background: on === writes ? 'var(--raise)' : 'transparent',
+              boxShadow: on === writes ? '0 0 0 1px var(--edge), 0 1px 2px rgba(0,0,0,.05)' : 'none',
+              color: on === writes ? 'var(--ink)' : 'var(--mute)',
+              font: '500 12px/18px var(--sans)',
+              cursor: 'pointer',
+              userSelect: 'none'
+            }}
+          >
+            {t(word)}
+          </div>
+        ))}
+      </div>
+    )
   return (
     <div style={{ display: 'flex', flex: 'none' }}>
       {(
@@ -1212,12 +1331,15 @@ function NotePaneBody({
   tocPref,
   onToc,
   header,
+  bare,
   bridge,
   focusTitle,
   noteId,
   land,
   pane
 }: {
+  /** The bars folded away (⌥0): no writing bar under the title, unless it has trouble to tell. */
+  bare?: boolean
   /** Which pane this is: ⌥⌘R reads the note in the pane that has the focus. */
   pane: number
   note: Note
@@ -1273,6 +1395,7 @@ function NotePaneBody({
   // to the stored body on a rename rewound the last keystrokes under the caret.
   const setDraft = (body: string): void => setHeld({ id: noteId, body })
   const [selection, setSelection] = useState('')
+  const paper = usePaper()
   const [copied, setCopied] = useState(false)
   /*
    * READ ALOUD (lib/reader.ts): the note from its title down, or — with words
@@ -2210,14 +2333,31 @@ function NotePaneBody({
   }, [write_on])
 
   /** What state the note is in, in the fewest words that say it. */
-  const metaHint = readOnly
-    ? t('read only — its folder is kept read only (Settings → Notes & lanes)')
-    : write_on
-      ? // Nothing to say while every word is on disk — a label saying "saves as
-        // you type" forever is chrome the eye has to step over. Said only when
-        // it stops being true.
-        (saveTrouble ?? '')
-      : t('double-click to write there')
+  /*
+   * What is selected, counted: the words and the characters, the two a
+   * writer is held to — a post's limit, a field's — in either mode.
+   */
+  const picked = useMemo(
+    () => (selection.trim() ? { words: wordCount(selection), chars: charCount(selection) } : null),
+    [selection]
+  )
+  const metaHint =
+    write_on && saveTrouble
+      ? // Trouble saving is said over anything else here.
+        saveTrouble
+      : picked
+        ? t('{words} · {chars} selected', {
+            words: tn(picked.words, '{n} word', '{n} words', { n: countSaid(picked.words) }),
+            chars: tn(picked.chars, '{n} character', '{n} characters', { n: countSaid(picked.chars) })
+          })
+        : readOnly
+          ? t('read only — its folder is kept read only (Settings → Notes & lanes)')
+          : write_on
+            ? // Nothing to say while every word is on disk — a label saying "saves as
+              // you type" forever is chrome the eye has to step over. Said only when
+              // it stops being true.
+              ''
+            : t('double-click to write there')
 
   return (
     /*
@@ -2370,18 +2510,24 @@ function NotePaneBody({
         control that has to be found without looking. The aids sit beside it and
         only in WRITE, since neither means anything over a rendered document.
       */}
+      {/* With the bars folded away it goes too — said only when saving is in trouble. */}
+      {bare && !(write_on && saveTrouble) ? null : (
       <div
+        data-writing-bar="1"
         style={{
           display: 'flex',
           alignItems: 'center',
           gap: 10,
           paddingBottom: 12,
-          font: '400 11px var(--sans)',
-          color: 'var(--mute)'
+          font: paper ? '400 12px var(--sans)' : '400 11px var(--sans)',
+          color: paper ? 'var(--faint)' : 'var(--mute)'
         }}
       >
         {readOnly ? null : <ModePair on={write_on} onWriting={onWriting} />}
-        <div style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+        <div
+          data-selection-count={picked && !(write_on && saveTrouble) ? `${picked.words}:${picked.chars}` : undefined}
+          style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+        >
           {metaHint}
         </div>
         <div style={{ flex: 1 }} />
@@ -2472,6 +2618,7 @@ function NotePaneBody({
           </div>
         </div>
       </div>
+      )}
 
       {write_on ? (
         <NoteEditor

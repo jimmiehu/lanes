@@ -1,4 +1,4 @@
-import type { HighlightId, ThemeId, ResolvedTheme } from '@shared/types'
+import type { HighlightId, LinkLookId, SkinId, ThemeId, ResolvedTheme } from '@shared/types'
 import { k } from '@shared/i18n'
 
 /**
@@ -66,6 +66,29 @@ export function applyHighlight(id: HighlightId | undefined): void {
   const root = document.documentElement
   if (!id || id === 'yellow') delete root.dataset.hl
   else root.dataset.hl = id
+}
+
+/**
+ * How links are drawn: `data-links` on the root sets `--link`, `--linkLine`
+ * and `--linkMark` (styles/tokens.css), which every link reads. Ink wears no
+ * attribute, so every link falls back to the look it always had.
+ */
+export function applyLinks(id: LinkLookId | undefined): void {
+  const root = document.documentElement
+  if (id === 'colour' || id === 'marker') root.dataset.links = id
+  else delete root.dataset.links
+}
+
+/**
+ * The skin: `data-skin` on the root. Classic wears no attribute, so every rule
+ * written for today's look holds as it is; Paper's rules are all scoped to
+ * `:root[data-skin='paper']` (styles/paper.css), and the few components that
+ * draw differently read it with `useSkin` (lib/skin.ts).
+ */
+export function applySkin(id: SkinId | undefined): void {
+  const root = document.documentElement
+  if (id === 'paper') root.dataset.skin = 'paper'
+  else delete root.dataset.skin
 }
 
 export function applyTheme(theme: ThemeId, textScale = 1, measure = MEASURE_DEFAULT): void {

@@ -5,6 +5,8 @@ import { STARRED_KEYS, starredPagesOf } from '@shared/artifacts'
 import { age, byFolder, fold, folderLabel, folderSegments } from '../lib/format'
 import { laneLabel } from '@shared/lanes'
 import { k, t, tn } from '@shared/i18n'
+import { usePaper } from '../lib/skin'
+import { TTIcon } from './PaperIcon'
 /** What the rail lists: threads and notes. An artifact is found through ⌘K. */
 type TabKind = 'chat' | 'note'
 /** What a row can open: a thread, a note, or — a starred one — a page. */
@@ -225,8 +227,11 @@ export default function Rail(p: Props): React.JSX.Element {
   // time, so the setting is still there for when a lane comes back.
   const mode: RailMode = p.mode === 'lanes' && !hasLanes ? 'recent' : p.mode
   /** A thread's lane as the chrome writes it — UNASSIGNED where there are lanes and it is in none. */
+  const paper = usePaper()
   const laneWord = (id: string): string => {
     const lane = p.laneOfChat(id)
+    // Paper writes a lane as it is named, not in capitals: the sub-line is plain grey words.
+    if (paper) return lane ? lane.name : t('No lane')
     return lane ? laneLabel(lane) : t('UNASSIGNED')
   }
 
@@ -388,7 +393,13 @@ export default function Rail(p: Props): React.JSX.Element {
       t('NOTES'),
       (n: NoteEntry) => n.edited,
       (n: NoteEntry) =>
-        noteRow(n, 8, `${(folderSegments(n.folder)[0] || t('VAULT')).toUpperCase()} · ${age(n.edited)}`)
+        noteRow(
+          n,
+          8,
+          paper
+            ? `${folderSegments(n.folder)[0] || t('Vault')} · ${age(n.edited)}`
+            : `${(folderSegments(n.folder)[0] || t('VAULT')).toUpperCase()} · ${age(n.edited)}`
+        )
     )
   } else if (mode === 'lanes') {
     // Lanes answers "what am I working on", so it is threads only: a lane's
@@ -544,16 +555,20 @@ export default function Rail(p: Props): React.JSX.Element {
       }}
     >
       {/* Two separate cards with the desk between them, not one card with a
-          seam: what you keep and what there is are different questions. */}
+          seam: what you keep and what there is are different questions.
+          Paper draws both on the window's own ground, and keeps Starred out
+          of the way until something is starred. */}
+      {paper && starCount === 0 ? null : (
       <div
+        data-rail-starred="1"
         style={{
           flex: 'none',
           borderRadius: 10,
-          background: 'var(--card)',
+          background: paper ? 'transparent' : 'var(--card)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column',
-          padding: 9
+          padding: paper ? '4px 4px 0' : 9
         }}
       >
         <div
@@ -661,6 +676,7 @@ export default function Rail(p: Props): React.JSX.Element {
           </div>
         ) : null}
       </div>
+      )}
 
       {/* ---------- the browser ---------- */}
       <div
@@ -668,27 +684,51 @@ export default function Rail(p: Props): React.JSX.Element {
           flex: 1,
           minHeight: 0,
           borderRadius: 10,
-          background: 'var(--card)',
+          background: paper ? 'transparent' : 'var(--card)',
           overflow: 'hidden',
           display: 'flex',
           flexDirection: 'column'
         }}
       >
-        <div style={{ flex: 'none', display: 'flex', gap: 3, padding: '11px 9px 9px' }}>
+        <div
+          data-rail-modes="1"
+          style={
+            paper
+              ? { flex: 'none', display: 'flex', gap: 2, margin: '2px 6px 10px', padding: 2, borderRadius: 9, background: 'var(--chip)' }
+              : { flex: 'none', display: 'flex', gap: 3, padding: '11px 9px 9px' }
+          }
+        >
           {MODES.filter((m) => m !== 'lanes' || hasLanes).map((m) => (
             <div
               key={m}
               data-rail-mode={m}
               onClick={() => p.onMode(m)}
-              style={{
-                padding: '5px 9px',
-                borderRadius: 13,
-                background: mode === m ? 'var(--chip)' : 'transparent',
-                font: `${mode === m ? 600 : 400} 10.5px var(--sans)`,
-                color: mode === m ? 'var(--ink)' : 'var(--ink3)',
-                cursor: 'pointer',
-                whiteSpace: 'nowrap'
-              }}
+              style={
+                paper
+                  ? {
+                      flex: 1,
+                      height: 26,
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderRadius: 7,
+                      background: mode === m ? 'var(--raise)' : 'transparent',
+                      boxShadow: mode === m ? '0 0 0 1px var(--edge), 0 1px 2px rgba(31,30,27,.06)' : undefined,
+                      font: `${mode === m ? 500 : 400} 12px var(--sans)`,
+                      color: mode === m ? 'var(--ink)' : 'var(--ink3)',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }
+                  : {
+                      padding: '5px 9px',
+                      borderRadius: 13,
+                      background: mode === m ? 'var(--chip)' : 'transparent',
+                      font: `${mode === m ? 600 : 400} 10.5px var(--sans)`,
+                      color: mode === m ? 'var(--ink)' : 'var(--ink3)',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap'
+                    }
+              }
             >
               {t(LABEL[m])}
             </div>
@@ -701,7 +741,7 @@ export default function Rail(p: Props): React.JSX.Element {
           and jumping with ⌘K are genuinely different acts. It matches titles
           and paths only — ⌘K is the one that reads the text of every note.
         */}
-        <div style={{ flex: 'none', padding: '0 9px 9px' }}>
+        <div style={{ flex: 'none', padding: paper ? '0 6px 10px' : '0 9px 9px' }}>
           <input
             ref={p.searchRef}
             value={p.query}
@@ -718,11 +758,12 @@ export default function Rail(p: Props): React.JSX.Element {
             placeholder={t('Filter')}
             style={{
               width: '100%',
-              height: 26,
+              height: paper ? 30 : 26,
               padding: '0 9px',
-              borderRadius: 7,
-              background: 'var(--sheet)',
-              font: '400 11px var(--sans)',
+              borderRadius: paper ? 8 : 7,
+              background: paper ? 'var(--raise)' : 'var(--sheet)',
+              boxShadow: paper ? '0 0 0 1px var(--edge)' : undefined,
+              font: paper ? '400 12px var(--sans)' : '400 11px var(--sans)',
               color: 'var(--ink)'
             }}
           />
@@ -992,6 +1033,7 @@ function RowView({
   onDragEnd: () => void
   onStar: () => void
 }): React.JSX.Element {
+  const paper = usePaper()
   // A section label says what a run of rows IS. It is not a thing you can open,
   // so it takes no hover and keeps the default cursor — offering a pointer for
   // an action that does not exist is the lie a hover state tells.
@@ -1037,22 +1079,35 @@ function RowView({
         gap: 8,
         height: row.height,
         padding: `0 6px 0 ${row.padLeft}px`,
-        borderRadius: 7,
-        background: row.here ? 'var(--sel)' : hovered ? 'var(--hov)' : 'transparent',
+        borderRadius: paper ? 8 : 7,
+        background: row.here ? (paper ? 'var(--raise)' : 'var(--sel)') : hovered ? 'var(--hov)' : 'transparent',
+        // Paper: the row you are on is a raised chip with a hairline, like the tab it opens.
+        boxShadow: paper && row.here ? '0 0 0 1px var(--edge), 0 1px 2px rgba(31,30,27,.04)' : undefined,
         cursor: 'pointer',
         flex: 'none'
       }}
     >
       {row.group ? <Caret open={row.group.open} /> : null}
-      {row.kind === 'chat' ? <ThreadDot waiting={Boolean(row.waiting)} live={row.live} /> : null}
-      {row.kind === 'note' ? <NoteBar /> : null}
+      {paper && row.kind ? (
+        // Paper: what a row is, as its two-tone icon. A thread another app is
+        // answering in right now wears the orange pulse.
+        row.live === 'busy' ? (
+          <span style={{ width: 15, display: 'flex', justifyContent: 'center', flex: 'none' }}>
+            <span className="paper-live" />
+          </span>
+        ) : (
+          <TTIcon name={row.kind === 'chat' ? 'thread' : 'note'} size={15} color={row.here ? 'var(--ink2)' : 'var(--ink3)'} />
+        )
+      ) : null}
+      {!paper && row.kind === 'chat' ? <ThreadDot waiting={Boolean(row.waiting)} live={row.live} /> : null}
+      {!paper && row.kind === 'note' ? <NoteBar /> : null}
 
       <div style={{ flex: 1, minWidth: 0 }}>
         <div
           style={{
             font: `${
-              row.here ? 600 : isGroup ? (row.depth ? 500 : 600) : 400
-            } 11.5px var(--sans)`,
+              row.here ? (paper ? 500 : 600) : isGroup ? (row.depth ? 500 : 600) : paper ? 500 : 400
+            } ${paper ? 12.5 : 11.5}px var(--sans)`,
             color: row.here
               ? 'var(--ink)'
               : isGroup
@@ -1070,10 +1125,10 @@ function RowView({
         {row.sub ? (
           <div
             style={{
-              font: '600 8.5px var(--mono)',
-              letterSpacing: '.12em',
+              font: paper ? '400 11px var(--sans)' : '600 8.5px var(--mono)',
+              letterSpacing: paper ? 'normal' : '.12em',
               color: 'var(--mute)',
-              paddingTop: 4,
+              paddingTop: paper ? 1 : 4,
               whiteSpace: 'nowrap',
               overflow: 'hidden',
               textOverflow: 'ellipsis'
@@ -1112,7 +1167,7 @@ function RowView({
       ) : null}
 
       {row.meta ? (
-        <div style={{ font: '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
+        <div style={{ font: paper ? '400 11px var(--sans)' : '400 9px var(--mono)', color: 'var(--mute)', flex: 'none' }}>
           {row.meta}
         </div>
       ) : null}
@@ -1141,10 +1196,13 @@ function RowView({
 export function RailShell({
   hidden,
   onShow,
+  top = 0,
   children
 }: {
   hidden: boolean
   onShow: () => void
+  /** How far below the window's top edge it starts: with the bars folded away, clear of the window's own buttons. */
+  top?: number
   children: React.ReactNode
 }): React.JSX.Element {
   const OPEN = 250
@@ -1196,6 +1254,7 @@ export function RailShell({
       title={hidden ? t('Browse threads and notes · ⌥1') : undefined}
       style={{
         flex: 'none',
+        marginTop: top,
         width: shifted ? SHUT : OPEN,
         // The one place in the app with a real duration. Everything else here
         // is a hover; this is a surface arriving.

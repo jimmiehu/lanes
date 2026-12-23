@@ -9,8 +9,8 @@ pages of their own: [Safety](safety.md), [Prompts](prompts.md). Back to the
 
 ## The panel
 
-⌘, opens a 290px panel, not a modal: three toggles, the highlight colour, the
-language and the keyboard map, which is what most days need. In a window too
+⌘, opens a 290px panel, not a modal: three toggles, the highlight colour, how
+links wear it, the language and the keyboard map, which is what most days need. In a window too
 short for all of it, the panel scrolls.
 
 - **Lane in the head** — show which lane or folder the open thing belongs to.
@@ -18,6 +18,16 @@ short for all of it, the panel scrolls.
 - **Wide measure** — a longer line, for tables and dense notes.
 - **Highlight** — the colour `==highlights==` are drawn in: yellow, green,
   blue, pink, purple or grey, each with its own value in the dark.
+- **Links** — how a link in a note or a reply is drawn, in READ, WRITE and
+  threads alike. COLOUR (the default) is the highlight's own hue, deep
+  enough to be read as words (4.5:1 on the sheet, a card and its own marker),
+  over a rule of the same hue; in the dark it is the amber the phone app
+  draws its links in, whatever the highlight; MARKER is ink words on a low band of the
+  highlight itself, under the lower half of the line so a link never reads as
+  a highlighted word; INK is the achromatic look links had, ink over a grey
+  rule. `data-links` on the root sets `--link`, `--linkLine` and `--linkMark`
+  (styles/tokens.css); Ink sets none, and every link falls back to the look
+  it always had. The words in the panel's note wear the pick.
 - **Language** — SYSTEM, ENGLISH or DEUTSCH, the same three as Interface
   below; here because it is the one setting someone who cannot read the
   window's language has to find.
@@ -197,6 +207,19 @@ itself, such as *Start Dictation*, follow the Mac's language rather than this
 one. `checks/language.js` holds the switch and `checks/i18n.mjs` holds every
 word to its German.
 
+Then **Quick menu**: how [the quick menu at the right edge](artifacts.md#the-quick-menu)
+comes out — AT THE EDGE (the default: the pointer touching the window's right
+edge), AFTER A PAUSE (resting there a moment) or ONLY BY KEY (⌥8, or the key
+you gave it) — and *Shortcuts and keys…*, which opens the menu's own panel on
+the shortcuts, their keys and how the column looks. Kept as `edgeMenu` in the
+state file.
+
+Then **Quick prompt**: the key of [the quick prompt](threads.md#a-thread-from-anywhere)
+(⌃⇧Space to start, or *No key*) and *Change the key…*, which opens
+*Shortcuts and keys* on it. The key always works with any app in front, so
+it needs ⌘ or ⌃ — ⌥ and a key would take a character from every app. Kept as
+`edgeMenu.promptKey`.
+
 Then **Read aloud**: a voice for German and one for English, each
 *Automatic* — the best voice of that language installed, named beside it —
 or one of the Mac's voices of that language picked by name (never one that
@@ -297,6 +320,48 @@ read: if it changed here meanwhile, the phone asks whether to keep both, use
 its words or use the Mac's. A photo or a recording added on the phone goes into
 `attachments/` in the note's folder, embedded as `![[…]]`, and shows in the
 note here as a picture or a player.
+
+**Recordings from the iPhone.** Holding the phone's dock button records a long
+voice note or a meeting in the room. The phone only records; the Mac writes it
+up, with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and the
+Whisper large-v3 turbo model, so nothing of it leaves the Mac. Set it up once
+with `bash build/whisper.sh` (Homebrew, then about 1.6 GB of model into
+`~/Library/Application Support/lanes/whisper`); until then a recording waits
+here, and this section says why, with **Check again**. A meeting is filed as a
+transcript, `20261222-153005-check-in-garden.md`, with a header saying its
+title, when it began (`created_at`, UTC), `source: meeting`, its length, what
+wrote it up, and its tags (`transcript`, and the lane picked on the phone);
+then the words in paragraphs, each with its time, and the moments marked on
+the phone. **Meetings go into** names its folder; empty is a `transcripts`
+folder beside where voice notes go, when the vault has one, else the voice
+notes folder. A voice note is filed where voice notes go, as
+`voice-note-2026-12-22-15-30.md`. A read-only folder takes these too: they are
+new files, never written over another. **Start a thread on each one once it
+is filed** (on by default) starts a thread told to file it: leave **For a
+meeting** and **For a voice note** empty and Lanes words it, naming the vault's
+own skills when it has them (a `synthesis` or `meeting` skill, a `voice-note`
+skill, then `weave`), or by what the vault's `CLAUDE.md` says; `{file}` in
+your own words is where the transcript was filed. The sound stays on this Mac,
+in Lanes' own folder, outside the vault and Dropbox, for 30 days after it is
+filed, then it goes. One that could not be written up or filed keeps its
+sound, and is tried again later. The newest few are listed with where each
+stands.
+
+**Threads started on the phone, offered here.** A thread the phone starts runs
+here and lands in the rail with the rest. Until you open it here, Lanes keeps
+it on a short list, and when you come back to the Mac — Lanes in front again
+after another app had it, the screen unlocked, the Mac woken, or a key or the
+pointer touched after three minutes of nothing — a small card rises at the
+foot of the rail's column: *2 threads started on your iPhone*, each by its name
+and how long ago (one the rail has not swept in yet by the first line you
+said). **Open both here** (*Open it here*, *Open all 3 here*) opens each in a
+tab of its own in the thread pane, the newest in front; a row opens that one;
+**Not now** lets them go: they stay in the rail and are not offered again. A
+thread opened here any other way — from the rail, from ⌘K — comes off the list
+too, and the card goes once nothing is left on it. One started while you sit
+at the Mac waits for your next return. Launching Lanes counts as a return. No
+sound, no Dock bounce, no notification. The list holds the newest twelve, for
+two weeks (`checks/from-phone.mjs`, `checks/from-phone.js`).
 
 What the link can and cannot reach is in [PRIVACY.md](../PRIVACY.md#the-network).
 

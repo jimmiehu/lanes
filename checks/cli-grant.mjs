@@ -84,7 +84,7 @@ function turn(text) {
   if (tool) {
     const id = 'toolu_' + process.pid + '_' + n
     const input = tool === 'Bash'
-      ? { command: 'ls ~/Garden/allotment ' + tags }
+      ? { command: 'ls ~/Garden/allotment ' + tags, description: 'List the allotment notes' }
       : { file_path: ${JSON.stringify(join(vault, 'Kitchen'))} + '/menu.md', content: tags }
     out({ type: 'assistant', parent_tool_use_id: null, message: { role: 'assistant', content: [{ type: 'tool_use', id, name: tool, input }] } })
     if (!allowed(tool)) {
@@ -396,6 +396,34 @@ const hold = (s) => ('holding' in s ? s.holding : 'no holding to read')
   await landed
   ok('which, landed, holds nothing', hold(s), null)
 }
+
+/* ---------- Always allow: a rule in the vault's settings, and a quiet continuation ---------- */
+{
+  const s = chat('guarded')
+  const req = await refused(s, 'List the allotment [shell]')
+  ok("the question says what the call is for, in Claude's words", req?.desc, 'List the allotment notes')
+  ok('and offers the one rule that covers it', req && { rule: req.rule, label: req.ruleLabel }, { rule: 'Bash(ls *)', label: 'ls commands' })
+  const youSaid = s.next((e) => e.type === 'message' && e.message.role === 'you')
+  const landed = s.next(is('done'))
+  await s.answer(req, true, true)
+  const m = await youSaid
+  await landed
+  const file = JSON.parse(await readFile(join(vault, '.claude', 'settings.json'), 'utf8'))
+  ok("always writes the rule into the vault's Claude settings", file.permissions.allow, ['Bash(ls *)'])
+  ok("the continuation is a quiet line, not the reader's words", m?.message.quiet?.kind ?? null, 'always')
+  ok('and still runs on the grant', modeFor(await heard(s), 'Approved, and allowed from now on.'), 'bypassPermissions')
+  const req2 = await refused(s, 'List the allotment again [shell]')
+  const landed2 = s.next(is('done'))
+  await s.answer(req2, true, true)
+  await landed2
+  const file2 = JSON.parse(await readFile(join(vault, '.claude', 'settings.json'), 'utf8'))
+  ok('the same rule is written once', file2.permissions.allow, ['Bash(ls *)'])
+  const req3 = await refused(s, 'One more [shell]')
+  const no = s.next((e) => e.type === 'message' && e.message.role === 'you')
+  await s.answer(req3, false, true)
+  ok('a no is a quiet line too, and always on a no writes nothing', [(await no)?.message.quiet?.kind ?? null, JSON.parse(await readFile(join(vault, '.claude', 'settings.json'), 'utf8')).permissions.allow.length], ['denied', 1])
+}
+
 
 /* ---------- no `claude` to start ---------- */
 // ENOENT or EACCES: the process never starts, so it never exits either —

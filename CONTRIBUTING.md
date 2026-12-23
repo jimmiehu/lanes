@@ -1,6 +1,6 @@
 # Contributing
 
-Lanes is early — 0.2.0, source-only — and has one maintainer. Issues are
+Lanes is early — a signed download, and the source — and has one maintainer. Issues are
 welcome. Pull requests are welcome after an issue has said what the change is
 for and it has been agreed that it belongs: the app has a fairly fixed idea
 of what it is and isn't (see the README), and a PR that arrives without that

@@ -187,6 +187,52 @@ if (M) {
   is((await M.readNote('projects/gardening/tips.md'))?.readOnly === false, 'and its sibling with a longer name is not in it')
   is((await M.readNote('inbox/x.md'))?.readOnly === false, 'and the inbox, no longer named, is not read only')
 
+  /* ---------- a folder kept open inside a read-only one: the iPhone's notes folder ---------- */
+  // `inbox/` read only, the phone's notes into `inbox/voice-notes`: the
+  // phone's folder is written, the rest of the inbox is not. The deepest folder
+  // decides, so an open folder above a read-only one does not open it, and a
+  // folder named in both lists stays read only.
+  if (typeof M.isReadOnly === 'function') {
+    for (const [rel, folders, open, want] of [
+      ['inbox/sub/deep.md', ['inbox'], ['inbox/sub'], false],
+      ['inbox/sub/deeper/x.md', ['inbox/'], ['./inbox/sub/'], false],
+      ['Inbox/Sub/x.md', ['inbox'], ['inbox/sub'], false],
+      ['inbox/x.md', ['inbox'], ['inbox/sub'], true],
+      ['inbox/sub-old/x.md', ['inbox'], ['inbox/sub'], true],
+      ['inbox/x.md', ['inbox'], ['inbox'], true],
+      ['inbox/x.md', ['inbox/'], ['inbox'], true],
+      ['projects/garden/beds.md', ['projects/garden'], ['projects'], true],
+      ['notes/a.md', [], ['notes'], false],
+      ['inbox/x.md', ['inbox'], [''], true],
+      ['inbox/x.md', ['inbox'], [], true]
+    ]) {
+      const got = M.isReadOnly(rel, folders, open)
+      is(got === want, `isReadOnly(${j(rel)}, ${j(folders)}, open ${j(open)}) is ${want}`, j(got))
+    }
+  }
+  if (typeof M.setReadOnlyFolders === 'function') M.setReadOnlyFolders(['inbox/'], ['inbox/sub'])
+  is((await M.readNote('inbox/sub/deep.md'))?.readOnly === false, 'a note in the open folder is not read only', j((await M.readNote('inbox/sub/deep.md'))?.readOnly))
+  is((await M.readNote('inbox/x.md'))?.readOnly === true, 'the rest of the inbox still is')
+  const made = await M.createNote('From the phone', 'inbox/sub')
+  is(made?.ok === true && typeof made.path === 'string', 'a note is made in the open folder', j(made))
+  if (made?.ok && made.path) {
+    const w = await M.writeNote(made.path, '# From the phone\n\nSaid on the way.\n')
+    is(w?.ok === true, 'and written', j(w))
+  }
+  const shot = await M.saveAttachment('inbox/sub', 'photo.jpg', new Uint8Array([1, 2, 3]))
+  is(shot?.ok === true && /^inbox\/sub\/attachments\//.test(shot.path ?? ''), 'a photo lands in its attachments/', j(shot))
+  const dd = await M.readNote('inbox/sub/deep.md')
+  is((await M.writeNote('inbox/sub/deep.md', '# Deep\n\nEdited.\n', dd?.edited))?.ok === true, 'a note in it is edited')
+  is(refused(await M.createNote('Made', 'inbox')), 'a note is still not made in the inbox beside it')
+  is(refused(await M.writeNote('inbox/x.md', 'over\n')), 'nor the inbox note written')
+  is(refused(await M.saveAttachment('inbox', 'photo.jpg', new Uint8Array([1]))), 'nor a photo put in the inbox')
+  await M.drainWrites()
+  is((await disk('inbox/x.md')) === NOTES['inbox/x.md'], 'inbox/x.md is as the automation left it', j(await disk('inbox/x.md')))
+  if (typeof M.setReadOnlyFolders === 'function') M.setReadOnlyFolders(['inbox/'], ['inbox'])
+  is(refused(await M.createNote('Made too', 'inbox')), 'a folder named in both lists stays read only')
+  if (typeof M.setReadOnlyFolders === 'function') M.setReadOnlyFolders(['inbox/'])
+  is((await M.readNote('inbox/sub/deep.md'))?.readOnly === true, 'and with nothing kept open, the folder inside is read only again')
+
   /* ---------- nothing named: nothing is read only ---------- */
   tell([])
   const free = await M.readNote('inbox/x.md')
@@ -202,6 +248,6 @@ await rm(work, { recursive: true, force: true })
 console.log(
   failed
     ? `\n${failed} of ${held} failed`
-    : `all ${held} read-only-rule assertions hold (a named folder is never written, moved or trashed; its sibling and an unnamed vault are ordinary)`
+    : `all ${held} read-only-rule assertions hold (a named folder is never written, moved or trashed; its sibling, a folder kept open inside it and an unnamed vault are ordinary)`
 )
 process.exit(failed ? 1 : 0)

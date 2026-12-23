@@ -8,6 +8,7 @@
  */
 import { parseRuns, plain, splitRow, type Run } from './blocks.ts'
 import { t } from './i18n.ts'
+import { imageLine } from './media.ts'
 
 /**
  * Note markdown, per the original design. Deliberately the supported set and
@@ -36,8 +37,13 @@ type Body =
   | { kind: 'rule' }
   | { kind: 'code'; text: string }
   | { kind: 'table'; head: Run[][]; rows: Run[][][] }
-  /** `![[note]]` or `![[note#Heading]]` — transcluded rather than linked. */
+  /**
+   * `![[note]]` or `![[note#Heading]]` — transcluded rather than linked; or
+   * `![[photo.jpg]]`, a file drawn in its place (shared/media.ts).
+   */
   | { kind: 'embed'; target: string; heading: string | null }
+  /** `![words](path)` alone on a line: a picture (or a film, a sound, a document) in its place. */
+  | { kind: 'image'; src: string; alt: string }
   /**
    * `<details><summary>…</summary> … </details>` — the one piece of HTML this
    * parser reads, because it is the one markdown has no syntax for and every
@@ -276,6 +282,15 @@ export function parseNote(md: string, opts: { breaks?: boolean } = {}): NoteBloc
       const target = (hash === -1 ? inner : inner.slice(0, hash)).trim()
       const heading = hash === -1 ? null : inner.slice(hash + 1).trim()
       add({ kind: 'embed', target, heading }, { from, to: i })
+      continue
+    }
+
+    // `![words](path)` on a line of its own is the picture, as `![[…]]` is.
+    // Inside a line it stays what it was: words and a link.
+    const image = line.indexOf('![') === -1 ? null : imageLine(line)
+    if (image) {
+      flush()
+      add({ kind: 'image', src: image.target, alt: image.alt }, { from, to: i })
       continue
     }
 

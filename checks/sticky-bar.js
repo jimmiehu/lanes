@@ -78,7 +78,8 @@
   const headMeta = pane()?.querySelector('[data-meta="1"]')?.firstElementChild?.textContent ?? ''
   const barMeta = bar().querySelector('[data-compact-meta]')?.textContent ?? ''
   log.barMeta = barMeta
-  log.carriesTheMetaLine = /^edited .+ ago · \d+ words?$/.test(barMeta) && barMeta === headMeta
+  // Words and characters, each as the window writes a number (1,083) since 9 Dec 2026.
+  log.carriesTheMetaLine = /^edited .+ ago · [\d,]+ words? · [\d,]+ characters?$/.test(barMeta) && barMeta === headMeta
   log.stillCarriesThePair = Boolean(bar().querySelector('[data-mode="WRITE"]') && bar().querySelector('[data-mode="READ"]'))
 
   /* ---------- what it looks like ---------- */

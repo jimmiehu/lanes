@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import App from './App'
 import PrintView from './components/PrintView'
 import Setup from './components/Setup'
+import PluginWindow from './components/PluginWindow'
+import QuickPrompt from './components/QuickPrompt'
 import './styles/global.css'
 import { setLang } from '@shared/i18n'
 
@@ -37,12 +39,37 @@ if (printing && new URLSearchParams(window.location.search).get('lang') === 'de'
  */
 const setup = new URLSearchParams(window.location.search).get('setup') === '1'
 
+/**
+ * `?plugin=<id>&section=<id>` is a plugin's section in a window of its own
+ * (main's pluginWindows.ts): its screen alone, nothing of the app around it.
+ */
+const sectionWindow = (() => {
+  const q = new URLSearchParams(window.location.search)
+  const plugin = q.get('plugin')
+  const section = q.get('section')
+  return plugin && section ? { plugin, section } : null
+})()
+
+/**
+ * `?quick=1` is the quick prompt's panel (main's quickPrompt.ts): one field,
+ * over whatever app is in front, and nothing of the app around it.
+ */
+const quick = new URLSearchParams(window.location.search).get('quick') === '1'
+
 createRoot(document.getElementById('root') as HTMLElement).render(
-  printing ? (
+  quick ? (
+    <StrictMode>
+      <QuickPrompt />
+    </StrictMode>
+  ) : printing ? (
     <PrintView path={printing} />
   ) : setup ? (
     <StrictMode>
       <Setup />
+    </StrictMode>
+  ) : sectionWindow ? (
+    <StrictMode>
+      <PluginWindow plugin={sectionWindow.plugin} section={sectionWindow.section} />
     </StrictMode>
   ) : (
     <StrictMode>

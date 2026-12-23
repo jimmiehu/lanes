@@ -98,6 +98,8 @@ if (A && G) {
   same('⌥2', windowKeyOf(k({ key: '™', code: 'Digit2', altKey: true }), false), 'alt+2')
   same('⌥5', windowKeyOf(k({ key: '∞', code: 'Digit5', altKey: true }), false), 'alt+5')
   same('⌥6: the Pages bar', windowKeyOf(k({ key: '§', code: 'Digit6', altKey: true }), false), 'alt+6')
+  same('⌥7: a plugin’s section', windowKeyOf(k({ key: '¶', code: 'Digit7', altKey: true }), false), 'alt+7')
+  same('⌥9: a plugin’s section', windowKeyOf(k({ key: 'ª', code: 'Digit9', altKey: true }), false), 'alt+9')
   same('⌥6 in a field of the page: the page’s, to type', windowKeyOf(k({ key: '§', code: 'Digit6', altKey: true }), true), null)
   same('⌥⇥', windowKeyOf(k({ key: 'Tab', code: 'Tab', altKey: true }), false), 'alt+tab')
   same('⌥3 in a field of the page: the page’s, to type', windowKeyOf(k({ key: '£', code: 'Digit3', altKey: true }), true), null)

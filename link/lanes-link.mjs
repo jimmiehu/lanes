@@ -58,6 +58,8 @@ const ROUTES = [
   ['POST', /^\/v1\/voice-notes$/, 'voiceNote'],
   ['POST', /^\/v1\/meetings\/part$/, 'meetingPart'],
   ['POST', /^\/v1\/meetings$/, 'meeting'],
+  ['POST', /^\/v1\/recordings$/, 'recording'],
+  ['GET', /^\/v1\/recordings\/state$/, 'recordingState'],
   ['GET', new RegExp(`^/v1/threads/${ID}/linked$`), 'threadLinked'],
   ['GET', /^\/v1\/path\/threads$/, 'pathThreads'],
   ['GET', /^\/v1\/pages$/, 'pages'],

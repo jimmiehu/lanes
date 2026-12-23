@@ -12,6 +12,7 @@ import {
   isVoiceId,
   keyTail,
   modelOf,
+  retryAfter,
   sayRequest,
   troubleDetail,
   troubleOf,
@@ -45,6 +46,12 @@ import { loadState } from './state'
  * the voice and the model, in `Voice Cache` beside the state file — going back
  * a paragraph, or reading a note again, plays it from there. The oldest go
  * when the cache passes 300 MB.
+ *
+ * A LINE IS ASKED AGAIN, NOT GIVEN UP. Two lines go to ElevenLabs at a time —
+ * the most every plan takes at once; more wait their turn rather than be
+ * refused with 429 — and a line that meets a moment's trouble (busy, no
+ * answer) is asked again after a short wait (shared/eleven.ts `retryAfter`),
+ * so a reader, here or on the phone, is not told it failed for a hiccup.
  */
 
 const KEY_FILE = (): string => join(app.getPath('userData'), 'elevenlabs.key')
@@ -196,6 +203,28 @@ export async function listVoices(): Promise<{ voices: ElevenVoice[] } | Refused>
 const hash = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 40)
 let writes = 0
 
+/**
+ * Lines asked of ElevenLabs at once, at most. Every plan takes two (Free's
+ * limit; Starter takes three), and a reader asks for the line it reads and the
+ * next two — the phone and this Mac maybe both. More wait here for their turn.
+ */
+const AT_ONCE = 2
+let asking = 0
+const turns: (() => void)[] = []
+
+async function inTurn<T>(ask: () => Promise<T>): Promise<T> {
+  // A turn let go is handed straight to the next in line, so none slips in between.
+  if (asking >= AT_ONCE) await new Promise<void>((go) => turns.push(go))
+  else asking++
+  try {
+    return await ask()
+  } finally {
+    const next = turns.shift()
+    if (next) next()
+    else asking--
+  }
+}
+
 /** The audio for one line — from the cache, or from ElevenLabs — as MP3 bytes. */
 export async function say(req: unknown): Promise<{ audio: Uint8Array } | Refused> {
   const r = (req ?? {}) as Record<string, unknown>
@@ -230,16 +259,23 @@ export async function say(req: unknown): Promise<{ audio: Uint8Array } | Refused
       before: i ? parts[i - 1] : typeof r.before === 'string' ? r.before : undefined,
       after: i < parts.length - 1 ? parts[i + 1] : typeof r.after === 'string' ? r.after : undefined
     })
-    const out = `${file}.part-${randomBytes(6).toString('hex')}`
-    const status = await curl(url, key, out, body)
-    if (status < 200 || status >= 300) {
-      const text = await answerOf(out)
-      return { trouble: troubleOf(status, text) ?? 'failed', detail: troubleDetail(status, text) }
-    }
-    try {
-      audio.push(await readFile(out))
-    } finally {
-      await unlink(out).catch(() => undefined)
+    const began = Date.now()
+    for (let tries = 1; ; tries++) {
+      const out = `${file}.part-${randomBytes(6).toString('hex')}`
+      const status = await inTurn(() => curl(url, key, out, body))
+      if (status >= 200 && status < 300) {
+        try {
+          audio.push(await readFile(out))
+        } finally {
+          await unlink(out).catch(() => undefined)
+        }
+        break
+      }
+      const said = await answerOf(out)
+      const trouble = troubleOf(status, said) ?? 'failed'
+      const wait = retryAfter(trouble, tries, Date.now() - began)
+      if (wait === null) return { trouble, detail: troubleDetail(status, said) }
+      await new Promise((go) => setTimeout(go, wait))
     }
   }
   const all = Buffer.concat(audio)

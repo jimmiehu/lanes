@@ -12,8 +12,8 @@ plain description is welcome too. Lanes has one maintainer, so a reply can
 take a few days; a fix is noted in CHANGELOG.md, with your name if you want
 it there.
 
-Only the latest commit on `main` is supported. 0.2.0 is source-only: there
-is no published build to patch.
+Only the latest commit on `main`, and the newest download on the releases
+page, are supported: a fix ships as a new release.
 
 ## Scope
 
@@ -133,11 +133,31 @@ so a certificate-signed install is not checked. The sandbox, the permission
 handler and the single-instance lock are configuration in `src/main/index.ts`,
 with no check of their own yet.
 
-Not done yet: Electron's fuses — `RunAsNode`, `NODE_OPTIONS` and the
-inspector flags off, asar integrity on — are not set on the packaged build.
+Not done yet: Electron's fuses — `NODE_OPTIONS` and the inspector flags off,
+asar integrity on — are not set on the packaged build, the download included.
+(`RunAsNode` has to stay on: the phone link runs on Electron's own Node.)
 `npm run pack` (`build/pack.sh`) signs the app with `build/sign.sh`: with a
 local certificate if one is set up (`LANES_SIGN_IDENTITY`, or
-`build/.sign-identity`), else ad hoc. No Developer ID, not notarised.
+`build/.sign-identity`), else ad hoc — a build for the Mac that made it.
+
+The download, one image for Apple Silicon and one for Intel, is made by
+`build/release.sh`, from a tag, in a clone of its own: every piece of code in the bundle signed with a Developer ID certificate,
+inside out, with the hardened runtime, a secure timestamp and only the two
+entitlements V8's compiler needs (`build/entitlements.mac.plist`: no camera,
+microphone or location, library validation on); the app notarised by Apple
+and the ticket stapled to it; the disk image signed, notarised and stapled
+too; and the image and the app on it, as mounted, checked with `spctl` as a
+download before the image is kept. Until there is a Developer ID
+certificate, releases are made with `--ad-hoc`: every piece signed ad hoc,
+inside out, without the hardened runtime (with it, an ad-hoc app could load
+none of its own frameworks), nothing sent to Apple, and the image not
+signed. macOS then refuses the first launch until *Open Anyway*; what is
+checked instead is that a copy of the image marked as downloaded mounts
+with an app whose signature verifies strictly, since a broken one is what
+macOS calls *damaged*. It never publishes. `checks/release.mjs`
+holds it to that, with stand-ins for Apple's tools. An update installed by
+`build/swap.sh` must be signed like the installed app, so a downloaded Lanes
+takes no update built and signed on another Mac.
 
 ## Known advisories
 

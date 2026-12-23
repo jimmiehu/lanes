@@ -17,7 +17,10 @@
 //
 //   --live         also run the checks that spend real turns with the real CLI
 //   --keep         keep the temp vault and state (their paths are printed)
-//   --fixture X    sample | thread | empty, for --dev
+//   --fixture X    sample | thread | media | empty, for --dev
+//                  (a check may also say `"fixture": "make"` with a `make`
+//                  command that fills {vault}, and `needs`, a path from the
+//                  repo that must be there or the check is SKIPped)
 //   --seed JSON    merged over the check's own state seed (e.g. '{"theme":"dark"}')
 //   --shot DIR     keep each check's capture as DIR/<name>.png
 //   --vault DIR    use DIR as the vault instead of a fixture copy; it must be
@@ -39,6 +42,7 @@ import {
   mkdirSync,
   mkdtempSync,
   openSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -54,6 +58,8 @@ import { fileURLToPath } from 'node:url'
 const REPO = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const CHECKS = join(REPO, 'checks')
 const SAMPLE = join(REPO, 'fixtures', 'sample-vault')
+// Notes that embed a photo, a recording, films, a PDF: see checks/note-media.js.
+const MEDIA = join(REPO, 'fixtures', 'media-vault')
 const SEED = join(REPO, 'fixtures', 'state', 'lanes-state.json')
 const STUB = join(CHECKS, 'stand-ins', 'claude-stub.mjs')
 const PHONE = join(CHECKS, 'stand-ins', 'phone.mjs')
@@ -184,9 +190,15 @@ function world(name, entry) {
         if (r.status !== 0) throw new Error(`sample-threads failed: ${r.stderr || r.stdout}`)
       }
     } else if (fixture === 'empty') mkdirSync(vault, { recursive: true })
+    else if (fixture === 'media') cpSync(MEDIA, vault, { recursive: true })
     else if (fixture === 'thread') {
       const r = spawnSync(process.execPath, [join(CHECKS, 'thread-fixture.mjs'), vault], { encoding: 'utf8' })
       if (r.status !== 0) throw new Error(`thread-fixture failed: ${r.stderr || r.stdout}`)
+    } else if (fixture === 'make') {
+      // A vault made by a command of the check's own — a plugin's made-up data, say.
+      mkdirSync(vault, { recursive: true })
+      const r = spawnSync('sh', ['-c', entry.make.replaceAll('{vault}', JSON.stringify(vault))], { cwd: REPO, encoding: 'utf8' })
+      if (r.status !== 0) throw new Error(`${name}: make failed: ${r.stderr || r.stdout}`)
     } else throw new Error(`${name}: unknown fixture ${fixture}`)
   }
   if (entry.update) seedUpdate(join(dir, 'follow'))
@@ -419,6 +431,7 @@ async function runDriven(name) {
   if (!entry) return { name, verdict: 'ERROR', detail: 'not in checks/manifest.json' }
   if (entry.skip) return { name, verdict: 'SKIP', detail: entry.skip }
   if (entry.live && !LIVE) return { name, verdict: 'SKIP', detail: 'spends real turns (--live)' }
+  if (entry.needs && !existsSync(resolve(REPO, entry.needs))) return { name, verdict: 'SKIP', detail: `needs ${entry.needs}` }
   const w = world(name, entry)
   const started = Date.now()
   const extra = {
@@ -459,6 +472,11 @@ async function runDriven(name) {
   if (SHOTS && existsSync(join(w.dir, 'shot.png'))) {
     mkdirSync(SHOTS, { recursive: true })
     cpSync(join(w.dir, 'shot.png'), join(SHOTS, `${name}.png`))
+    // And the pictures a check took of other windows beside it (shot-<what>.png).
+    for (const f of readdirSync(w.dir)) {
+      const extra = /^shot-([a-z0-9-]{1,40})\.png$/.exec(f)
+      if (extra) cpSync(join(w.dir, f), join(SHOTS, `${name}-${extra[1]}.png`))
+    }
   }
   if (KEEP) console.log(`  kept: ${w.dir}`)
   cleanup(w)

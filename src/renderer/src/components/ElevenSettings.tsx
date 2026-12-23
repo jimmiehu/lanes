@@ -257,11 +257,11 @@ export function ElevenSettings({ voices: picked, model, onVoices, onModel, speed
         <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
           <div style={{ ...label, paddingTop: 6 }}>{t('Model')}</div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div style={{ display: 'flex', alignItems: 'center' }}>
+            <div className="seg-t" style={{ display: 'flex', alignItems: 'center' }}>
               {ELEVEN_MODELS.map((m, i, all) => {
                 const on = model === m
                 return (
-                  <div
+                  <div className="seg-i" data-seg-on={on ? '1' : '0'}
                     key={m}
                     data-eleven-model={m}
                     data-on={on ? '1' : '0'}
@@ -296,7 +296,7 @@ export function ElevenSettings({ voices: picked, model, onVoices, onModel, speed
 
       <div style={note}>
         {t(
-          'Each line read is sent to ElevenLabs — its words and a little of the lines either side, nothing else — and counts against your account’s characters. A line heard once is kept on this Mac and plays from there after. Without a key nothing is sent, and the Mac’s voices read.'
+          'Each line read is sent to ElevenLabs — its words and a little of the lines either side, nothing else — and counts against your account’s characters. A line heard once is kept on this Mac and plays from there after. Without a key nothing is sent. The voice never changes in the middle of a reading: a line ElevenLabs cannot say pauses it and says why.'
         )}{' '}
         <span
           className="hoverable"

@@ -8,6 +8,8 @@ export type { LinkStatus } from '../shared/link'
 import {
   ATTACH_MAX,
   ATTACH_TYPES,
+  INLINE_IMAGE_MAX,
+  INLINE_IMAGE_TYPES,
   LINK_PORT,
   LINK_VERSION,
   MEDIA_MAX,
@@ -50,6 +52,7 @@ import {
   type PhoneLinked,
   type PhoneThread
 } from '../shared/link'
+import { voiceFor } from '../shared/eleven'
 import { artifactUrl, isArtifactPath, typeOf } from '../shared/artifacts'
 import { actOnArtifact, artifactActs, getPageState, setPageState } from './artifacts'
 import { artifactPath, assetPath, listArtifacts, mediaPath } from './notes'
@@ -58,6 +61,7 @@ import { chatsOfNote, linkedNotes, linkedPages } from './threadIndex'
 import { startOptions } from '../shared/options'
 import type {
   AppState,
+  Attachment,
   Note,
   NoteEntry,
   SessionSnapshot,
@@ -69,6 +73,8 @@ import type { CliSession } from './cli'
 import { VAULT } from './config'
 import { devEnv } from './dev'
 import { isSessionId } from './ipcGuard'
+import { receiveRecording, recordingStatus } from './recordings'
+import { isRecordingId, readRecording } from '../shared/recordings'
 
 /**
  * SETTINGS → IPHONE: THE PHONE LINK, MAIN'S HALF.
@@ -109,8 +115,15 @@ export interface LinkDeps {
   sessionFor(opts: StartOptions): CliSession
   /** Another process holds this thread (the Claude app's phone session, a terminal). */
   heldElsewhere(id: string): Promise<boolean>
+  /** A new thread from the phone, with its words: offered on the Mac until it is opened there (fromPhone.ts). */
+  started(id: string, text: string): Promise<void>
   /** A new thread from the phone, filed into a lane: kept, and the window told. */
   file(id: string, lane: string): Promise<void>
+  /**
+   * A turn the phone asked for is done: the thread is named the way the window
+   * names one (Haiku, from the exchange that opened it) unless it has a name.
+   */
+  name(id: string): Promise<void>
   listNotes(): Promise<NoteEntry[]>
   readNote(path: string): Promise<Note | null>
   createNote(name: string, into: string): Promise<{ ok: boolean; path?: string; reason?: string }>
@@ -136,6 +149,13 @@ type Answer =
   | { ok: false; status: number; error: string }
 
 let deps: LinkDeps | null = null
+/**
+ * Threads the phone started or wrote into, waiting for their turn to be done
+ * so they can be named. The window names a thread when a turn finishes in one
+ * of its tabs, and a thread started on the phone is in none — so it kept the
+ * opening line of its first message for a name, on the phone and in the rail.
+ */
+const toName = new Set<string>()
 let child: ChildProcessWithoutNullStreams | null = null
 let token: string | null = null
 let status: LinkStatus = { state: 'off', host: null, port: LINK_PORT, phones: 0, pairing: null, detail: '' }
@@ -378,6 +398,33 @@ function optionsFor(st: AppState, id: string, fresh: boolean, onTheGo: boolean):
   )
 }
 
+/**
+ * The photos among the files a message from the phone names, as pictures for
+ * Claude: the words already name every file by its vault path (so the thread
+ * can read a PDF, or file a photo somewhere), and a photo is shown as well, as
+ * one pasted on the Mac is. Read from the vault as a note's embed is found; one
+ * that is gone, too large, or not one of the four the model takes stays named only.
+ */
+async function phonePictures(files: string[]): Promise<Attachment[] | undefined> {
+  const out: Attachment[] = []
+  for (const f of files) {
+    const ext = f.slice(f.lastIndexOf('.') + 1).toLowerCase()
+    const mediaType = INLINE_IMAGE_TYPES[ext]
+    if (!mediaType) continue
+    const rel = mediaPath(f, null)
+    if (rel === null) continue
+    try {
+      const full = join(VAULT, rel)
+      const st = await stat(full)
+      if (!st.isFile() || st.size === 0 || st.size > INLINE_IMAGE_MAX) continue
+      out.push({ mediaType, data: (await readFile(full)).toString('base64'), name: basename(rel) })
+    } catch {
+      // Gone since it was kept: named only.
+    }
+  }
+  return out.length ? out : undefined
+}
+
 async function handle(op: string, a: Args): Promise<Answer> {
   const d = deps
   if (!d) return refuse(503, 'off')
@@ -391,7 +438,9 @@ async function handle(op: string, a: Args): Promise<Answer> {
           mac: macName(),
           vault: basename(VAULT),
           lanes: st.lanes.map((l) => ({ id: l.id, name: l.name })),
-          voice: st.speechEngine === 'elevenlabs' ? 'elevenlabs' : 'device'
+          voice: st.speechEngine === 'elevenlabs' ? 'elevenlabs' : 'device',
+          // Recordings are written up here (recordings.ts): the phone sends them whole and lets the Mac do the words.
+          recordings: true
         }
       }
     case 'threads': {
@@ -424,21 +473,25 @@ async function handle(op: string, a: Args): Promise<Answer> {
       const before = await sentBefore('start', ask.id)
       if (before?.id) return { ok: true, data: { id: before.id } }
       const id = randomUUID()
+      toName.add(id)
       const s = d.sessionFor(optionsFor(st, id, true, ask.onTheGo))
       if (ask.lane && st.lanes.some((l) => l.id === ask.lane)) await d.file(id, ask.lane)
-      s.send(ask.text)
+      s.send(ask.text, undefined, await phonePictures(ask.files))
       await rememberSent(ask.id, { op: 'start', id })
+      await d.started(id, ask.text)
       return { ok: true, data: { id } }
     }
     case 'send': {
       if (!isSessionId(a.thread)) return refuse(400, 'id')
       const ask = readSend(a.body)
       if (!ask) return refuse(400, 'words')
+      // A thread with no name yet (its first turn was cut short) gets one once this turn is done.
+      toName.add(a.thread)
       // Sent already, its answer lost on the way: the thread has these words once.
       if (await sentBefore('send', ask.id)) return { ok: true, data: { id: a.thread } }
       // Not into a thread another process holds: a second writer would part it in two.
       if (!d.session(a.thread)?.pid && (await d.heldElsewhere(a.thread))) return refuse(409, 'elsewhere')
-      d.sessionFor(optionsFor(st, a.thread, false, ask.onTheGo)).send(ask.text)
+      d.sessionFor(optionsFor(st, a.thread, false, ask.onTheGo)).send(ask.text, undefined, await phonePictures(ask.files))
       await rememberSent(ask.id, { op: 'send', id: a.thread })
       return { ok: true, data: { id: a.thread } }
     }
@@ -471,9 +524,12 @@ async function handle(op: string, a: Args): Promise<Answer> {
     case 'say': {
       const ask = readSay(a.body)
       if (!ask) return refuse(400, 'words')
-      const voice = st.speechEngine === 'elevenlabs' ? st.elevenVoices?.[ask.lang]?.id : undefined
       // The Mac's voices are the Mac's: the phone reads with its own.
-      if (!voice) return { ok: true, data: { voice: 'device' } }
+      if (st.speechEngine !== 'elevenlabs') return { ok: true, data: { voice: 'device' } }
+      // ElevenLabs is the voice: the language's own, else the other's, as the Mac
+      // reads — never the phone's voice in its place. No voice at all is said.
+      const voice = voiceFor({ en: st.elevenVoices?.en?.id, de: st.elevenVoices?.de?.id }, ask.lang)
+      if (!voice) return refuse(502, 'voice')
       const said = await d.say({ text: ask.text, voiceId: voice, lang: ask.lang, model: st.elevenModel })
       if ('trouble' in said) return refuse(502, said.trouble)
       return { ok: true, audio: Buffer.from(said.audio).toString('base64'), type: 'audio/mpeg' }
@@ -633,6 +689,23 @@ async function handle(op: string, a: Args): Promise<Answer> {
         await writeFiled(filed)
       }
       return { ok: true, data: { path: entry.note, audio: entry.audio } }
+    }
+    case 'recording': {
+      // A long voice note or a meeting, all its pieces here: put together, checked,
+      // and queued to be written up and filed (recordings.ts). Said twice, done once.
+      const ask = readRecording(a.body)
+      if (!ask) return refuse(400, 'recording')
+      const got = await receiveRecording(ask)
+      if (!got.ok) return refuse(got.why === 'off' ? 503 : got.why === 'file' ? 400 : 409, got.why)
+      return { ok: true, data: got.status }
+    }
+    case 'recordingState': {
+      // Where a recording stands: the phone lets its copy go once it says filed.
+      const id = a.query.id
+      if (!isRecordingId(id)) return refuse(400, 'id')
+      const s = await recordingStatus(id)
+      if (!s) return refuse(404, 'recording')
+      return { ok: true, data: s }
     }
     case 'media': {
       // What a note's `![[photo.jpg]]` shows: found as the Mac finds it, beside the note too.
@@ -801,7 +874,7 @@ async function newNamed(d: LinkDeps, base: string, into: string): Promise<{ path
 }
 
 /** Where a voice note goes when Settings names no folder: the vault's own inbox, however it is spelled, or Inbox. */
-async function inboxOf(): Promise<string> {
+export async function inboxOf(): Promise<string> {
   try {
     const top = await readdir(VAULT, { withFileTypes: true })
     const found = top.find((e) => e.isDirectory() && e.name.toLowerCase() === 'inbox')
@@ -853,9 +926,27 @@ export async function forgetPhone(): Promise<LinkStatus> {
 
 /** Every thread's event, to the phones listening, as they hear it. */
 export function linkEvent(e: StreamEvent): void {
+  // Named whether or not a phone is listening now: the name is for the rail too.
+  if (e.type === 'done' && toName.delete(e.sessionId)) void deps?.name(e.sessionId)
   if (!child || status.state !== 'listening') return
   const p = phoneEvent(e)
   if (p) write({ t: 'event', event: p })
+}
+
+/**
+ * A thread started on a recording once it is filed (recordings.ts): as one the
+ * phone starts, with the app's model and safety, named once its first turn is
+ * done, and offered on the Mac when you come back to it.
+ */
+export async function startRecordingThread(text: string): Promise<string | null> {
+  const d = deps
+  if (!d) return null
+  const st = await d.state()
+  const id = randomUUID()
+  toName.add(id)
+  d.sessionFor(optionsFor(st, id, true, false)).send(text)
+  await d.started(id, text)
+  return id
 }
 
 /** The thread list moved: phones fetch it again. */
@@ -866,4 +957,14 @@ export function linkThreadsMoved(): void {
 
 export function stopLink(): void {
   stop()
+}
+
+/**
+ * A driven check standing in for the phone (index.ts, in a driven capture
+ * only, which only a development run makes): asked as the phone asks, and
+ * answered as the link would answer it — with no network between, since the
+ * window's own page may reach none.
+ */
+export async function askAsPhone(op: string, body: unknown, thread: string | null = null): Promise<Answer> {
+  return handle(op, { thread, body, query: {} })
 }

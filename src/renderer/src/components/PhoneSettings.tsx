@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { k, t } from '@shared/i18n'
 import type { LinkStatus } from '@shared/link'
+import type { RecordingStatus, RecordingsOverview } from '@shared/recordings'
 import { qrCode, qrPath } from '@shared/qr'
 import type { PhoneLinkSettings } from '@shared/types'
+import { isReadOnly } from '../lib/format'
 
 /**
  * SETTINGS → IPHONE: LANES ON YOUR PHONE, TALKING TO THIS MAC.
@@ -29,13 +31,20 @@ const SAID: Record<string, string> = {
 interface Props {
   link: PhoneLinkSettings
   onLink: (next: PhoneLinkSettings) => void
+  /** Settings' read-only folders: the notes folder may sit in one. */
+  readOnly?: readonly string[]
 }
 
-export function PhoneSettings({ link, onLink }: Props): React.JSX.Element {
+export function PhoneSettings({ link, onLink, readOnly = [] }: Props): React.JSX.Element {
   const [status, setStatus] = useState<LinkStatus | null>(null)
   const [copied, setCopied] = useState(false)
   const [rule, setRule] = useState(link.rule)
   const [into, setInto] = useState(link.notesInto)
+  const [rec, setRec] = useState<RecordingsOverview | null>(null)
+  const [meetInto, setMeetInto] = useState(link.meetingsInto ?? '')
+  const [afterMeeting, setAfterMeeting] = useState(link.afterMeeting ?? '')
+  const [afterVoice, setAfterVoice] = useState(link.afterVoice ?? '')
+  const [looking, setLooking] = useState(false)
 
   useEffect(() => {
     let live = true
@@ -46,6 +55,20 @@ export function PhoneSettings({ link, onLink }: Props): React.JSX.Element {
       off()
     }
   }, [])
+
+  // Recordings from the phone: what writes them up, where they go, the newest few — kept fresh as they move.
+  useEffect(() => {
+    let live = true
+    const look = (): void => {
+      void window.lanes.recordings().then((r) => live && setRec(r))
+    }
+    look()
+    const off = window.lanes.onRecordings(look)
+    return () => {
+      live = false
+      off()
+    }
+  }, [link.notesInto, link.meetingsInto])
 
   const code = useMemo(() => (status?.pairing ? qrCode(status.pairing) : null), [status?.pairing])
   const on = link.on
@@ -195,6 +218,130 @@ export function PhoneSettings({ link, onLink }: Props): React.JSX.Element {
           style={{ ...field, width: 180, fontFamily: 'var(--mono)' }}
         />
       </div>
+      {link.notesInto && isReadOnly(link.notesInto, readOnly) ? (
+        // Named in the read-only list itself: still read only, and the phone's notes are refused.
+        isReadOnly(link.notesInto, readOnly, [link.notesInto]) ? (
+          <div data-phone-into-shut="1" style={{ ...note, color: 'var(--warn)' }}>
+            {t('This folder is read only, so the phone’s notes cannot go here. Pick a folder inside it, or another one.')}
+          </div>
+        ) : (
+          <div data-phone-into-open="1" style={note}>
+            {t('Inside a read-only folder: this one stays open for the phone, the rest stays read only.')}
+          </div>
+        )
+      ) : null}
+
+      <div style={{ height: 1, background: 'var(--div)' }} />
+      <div style={label}>{t('Recordings from the iPhone')}</div>
+      <div style={note}>
+        {t(
+          'Long voice notes and meetings recorded on the phone are written up on this Mac, filed into your vault, and a thread is started on each. The sound stays on this Mac, outside the vault, for 30 days after it is filed, then it goes.'
+        )}
+      </div>
+      {rec ? (
+        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          {rec.engine.ready ? (
+            <div data-rec-engine="ready" style={note}>
+              {t('Written up by {model} on this Mac.', { model: rec.engine.provider ?? 'Whisper' })}
+              {rec.engine.vad ? '' : ' ' + t('Without the silence model, quiet stretches may come out as stray words.')}
+            </div>
+          ) : (
+            <div data-rec-engine="missing" style={{ ...note, color: 'var(--warn)' }}>
+              {t('Recordings wait on this Mac until it can write them up: {why}.', { why: rec.engine.why ?? '' })}{' '}
+              {t('Install whisper.cpp with Homebrew (brew install whisper-cpp) and put a model such as ggml-large-v3-turbo.bin in {dir}.', {
+                dir: rec.whisperDir
+              })}
+            </div>
+          )}
+          <div
+            className="hoverable"
+            data-rec-check="1"
+            style={{ ...button, opacity: looking ? 0.5 : 1 }}
+            onClick={() => {
+              setLooking(true)
+              void window.lanes.recordingsCheck().then((r) => {
+                setRec(r)
+                setLooking(false)
+              })
+            }}
+          >
+            {t('Check again')}
+          </div>
+        </div>
+      ) : null}
+
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={label}>{t('Meetings go into')}</div>
+        <input
+          data-rec-into="1"
+          value={meetInto}
+          placeholder={rec?.meetingsInto || 'transcripts'}
+          spellCheck={false}
+          onChange={(e) => setMeetInto(e.target.value)}
+          onBlur={() => {
+            const v = meetInto.trim().replace(/^\/+|\/+$/g, '')
+            if (v !== (link.meetingsInto ?? '')) onLink({ ...link, meetingsInto: v })
+          }}
+          style={{ ...field, width: 180, fontFamily: 'var(--mono)' }}
+        />
+      </div>
+      <div style={note}>{t('Empty: a transcripts folder beside where voice notes go, when your vault has one.')}</div>
+
+      <label style={{ display: 'flex', alignItems: 'center', gap: 8, ...label, cursor: 'pointer' }}>
+        <input
+          type="checkbox"
+          data-rec-threads="1"
+          checked={link.recordingThreads !== false}
+          onChange={(e) => onLink({ ...link, recordingThreads: e.target.checked })}
+        />
+        {t('Start a thread on each one once it is filed')}
+      </label>
+      {link.recordingThreads !== false ? (
+        <>
+          <div style={note}>
+            {t('Leave these empty and Lanes words it for you, naming your vault’s own skills when it has them. {file} is where the words were filed.')}
+          </div>
+          <div style={label}>{t('For a meeting')}</div>
+          <textarea
+            data-rec-after-meeting="1"
+            value={afterMeeting}
+            rows={3}
+            spellCheck={false}
+            placeholder={rec?.auto.meeting ?? ''}
+            onChange={(e) => setAfterMeeting(e.target.value.slice(0, 4000))}
+            onBlur={() => {
+              if (afterMeeting !== (link.afterMeeting ?? '')) onLink({ ...link, afterMeeting })
+            }}
+            style={{ ...field, width: 440, resize: 'vertical' }}
+          />
+          <div style={label}>{t('For a voice note')}</div>
+          <textarea
+            data-rec-after-voice="1"
+            value={afterVoice}
+            rows={3}
+            spellCheck={false}
+            placeholder={rec?.auto.voice ?? ''}
+            onChange={(e) => setAfterVoice(e.target.value.slice(0, 4000))}
+            onBlur={() => {
+              if (afterVoice !== (link.afterVoice ?? '')) onLink({ ...link, afterVoice })
+            }}
+            style={{ ...field, width: 440, resize: 'vertical' }}
+          />
+        </>
+      ) : null}
+
+      {rec && rec.list.length ? (
+        <div data-rec-list="1" style={{ display: 'flex', flexDirection: 'column', gap: 4, maxWidth: 440 }}>
+          {rec.list.map((r) => (
+            <div key={r.id} data-rec-row={r.state} style={{ display: 'flex', gap: 8, font: '400 11px/1.5 var(--sans)' }}>
+              <span style={{ color: 'var(--ink)', flex: 'none', maxWidth: 200, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {r.title}
+              </span>
+              <span style={{ color: r.trouble && r.state !== 'filed' ? 'var(--warn)' : 'var(--ink3)', minWidth: 0 }}>{recordingLine(r)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
 
       {on ? (
         <div>
@@ -213,4 +360,12 @@ export function PhoneSettings({ link, onLink }: Props): React.JSX.Element {
       ) : null}
     </div>
   )
+}
+
+/** Where one recording stands, in a few words. */
+function recordingLine(r: RecordingStatus): string {
+  if (r.state === 'writing') return r.progress !== null ? t('Writing up · {n} %', { n: String(r.progress) }) : t('Writing up')
+  if (r.state === 'filed') return t('Filed in {file}', { file: r.file ?? '' })
+  if (r.state === 'cleared') return t('Filed in {file} · sound let go', { file: r.file ?? '' })
+  return r.trouble ?? t('Waiting to be written up')
 }

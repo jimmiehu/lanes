@@ -10,7 +10,12 @@
 //   node --experimental-strip-types checks/setup-plan.mjs
 import {
   defaultLayout,
+  HELPERS,
+  houseRules,
+  LAYOUTS,
   mergeSection,
+  permissionRules,
+  permsFor,
   planSetup,
   folderName,
   NO_ABOUT,
@@ -26,8 +31,13 @@ const is = (ok, what, got) => {
 }
 
 const answers = (over = {}) => ({
+  mode: 'new',
   language: 'en',
   safety: 'guarded',
+  perms: { helpers: 'ask', web: 'ask', programs: 'ask', delete: 'ask' },
+  rules: [],
+  ownRules: [],
+  claudeSection: true,
   folder: '/tmp/vault',
   layout: defaultLayout('en'),
   projects: [],
@@ -176,9 +186,77 @@ is(folderName('   ') === '', 'a blank name is no folder', folderName('   '))
   is(!skills.some((s) => /artifact/i.test(s.text)), 'no skill says “artifact”', skills.find((s) => /artifact/i.test(s.text))?.path)
 }
 
+/* ---------- what Claude may do: rules in Claude Code's own permission file ---------- */
+{
+  is(JSON.stringify(permsFor('standard')) === JSON.stringify({ helpers: 'free', web: 'ask', programs: 'ask', delete: 'ask' }), 'Notes freely: helpers free, the rest asks', permsFor('standard'))
+  is(permsFor('guarded').helpers === 'ask' && permsFor('autonomous').delete === 'free', 'Ask me first asks for helpers; Full trust frees deleting', [permsFor('guarded'), permsFor('autonomous')])
+  const std = permissionRules(permsFor('standard'), 'standard')
+  is(JSON.stringify(std.allow) === JSON.stringify(HELPERS) && !std.ask.length && !std.deny.length, 'Notes freely: only the helpers allowed', std)
+  is(HELPERS.every((r) => /^Bash\((ls|wc|date|mdfind|mdls|file|stat|du)( \*)?\)$/.test(r)), 'helpers only look: no rm, no find -delete, no sh', HELPERS)
+  const g = permissionRules(permsFor('guarded'), 'guarded')
+  is(!g.allow.length && !g.ask.length && !g.deny.length, 'Ask me first: no rules at all', g)
+  const web = permissionRules({ ...permsFor('standard'), web: 'free' }, 'standard')
+  is(web.allow.includes('WebSearch') && web.allow.includes('WebFetch(domain:*)'), 'web free: searching and fetching allowed', web)
+  const prog = permissionRules({ ...permsFor('standard'), programs: 'free' }, 'standard')
+  is(prog.allow.includes('Bash') && !prog.allow.some((r) => HELPERS.includes(r)), 'programs free: every command, helpers need no rule of their own', prog)
+  is(prog.ask.includes('Bash(rm *)'), 'programs free, deleting asks: a delete still asks', prog)
+  const never = permissionRules({ ...permsFor('standard'), delete: 'never' }, 'standard')
+  is(never.deny.includes('Bash(rm *)') && never.deny.includes('Bash(rmdir *)'), 'deleting never: denied', never)
+  const auto = permissionRules(permsFor('autonomous'), 'autonomous')
+  is(!auto.allow.length && !auto.deny.length, 'Full trust: the mode settles it, no rules', auto)
+
+  const plan = planSetup(answers({ safety: 'standard', perms: permsFor('standard') }), ctx())
+  const s = item(plan, '.claude/settings.json')
+  is(s && s.kind === 'settings' && s.act === 'make' && JSON.parse(s.text).permissions.allow.length === HELPERS.length, 'a new vault gets .claude/settings.json with the helpers', s)
+  const had = JSON.stringify({ permissions: { allow: ['Bash(git *)'] }, model: 'opus' })
+  const merged = planSetup(answers({ safety: 'standard', perms: permsFor('standard') }), ctx({ settingsJson: had }))
+  const m = JSON.parse(item(merged, '.claude/settings.json').text)
+  is(item(merged, '.claude/settings.json').act === 'rules' && m.model === 'opus' && m.permissions.allow[0] === 'Bash(git *)' && m.permissions.allow.includes('Bash(wc *)'), 'a settings file there already: its own rules and keys kept, the helpers added', m)
+  const none = planSetup(answers(), ctx())
+  is(!item(none, '.claude/settings.json'), 'nothing to settle: no settings file', paths(none))
+}
+
+/* ---------- house rules and the layouts ---------- */
+{
+  const plan = planSetup(answers({ rules: ['keep', 'cite', 'inbox', 'archive', 'log'], ownRules: ['Dates as 16 Dec 2026'], layout: defaultLayout('en', 'simple') }), ctx())
+  const p = paths(plan)
+  is(p.includes('archive/'), 'Never delete: an archive folder, though the layout had none', p)
+  is(p.includes('log.md') && item(plan, 'log.md').text.startsWith('# Log'), 'Keep a log: log.md made', p)
+  const claude = item(plan, 'CLAUDE.md').text
+  is(claude.includes('## House rules') && claude.includes('Move things to `archive/` instead') && claude.includes('New notes go to `inbox/`'), 'house rules name the folders made', claude)
+  is(claude.includes('- Dates as 16 Dec 2026'), 'a rule of their own, as written', claude)
+  is(!claude.includes('[[links]]'), 'a rule left off stays out', claude)
+  is(item(plan, 'Start here.md').text.includes('## How it works') && item(plan, 'Start here.md').text.includes('`sources/`'), 'Start here explains the wiki idea and names sources/', null)
+  const de = houseRules('de', ['archive'], [], { inbox: 'Eingang', projects: null, daily: null, people: null, templates: null, archive: 'Archiv' })
+  is(de[0] === 'Lösch nie etwas. Verschieb es stattdessen nach `Archiv/`.', 'German house rules, in German', de)
+  is(LAYOUTS.research.includes('topics') && LAYOUTS.simple.includes('notes'), 'three layouts to start from', LAYOUTS)
+}
+
+/* ---------- a vault the person has: the quick check ---------- */
+{
+  const look = ctx({ exists: (rel) => ['CLAUDE.md', 'about-me.md', 'Notes'].includes(rel), claudeMd: '# Mine\n\nBe brief.\n' })
+  const plan = planSetup(answers({ mode: 'existing', layout: [], claudeSection: false, skills: ['get-to-know-me'], safety: 'standard', perms: permsFor('standard') }), look)
+  const p = paths(plan)
+  is(JSON.stringify(p) === JSON.stringify(['.claude/skills/get-to-know-me/SKILL.md', '.claude/settings.json']), 'existing vault: only the interview and the permission file', p)
+  is(plan.open === null, 'existing vault: opens on nothing new', plan.open)
+  const sec = planSetup(answers({ mode: 'existing', layout: [], claudeSection: true, skills: [] }), look)
+  is(item(sec, 'CLAUDE.md')?.act === 'section' && item(sec, 'CLAUDE.md').text.startsWith('# Mine'), 'existing vault, section ticked: added between markers, their words first', item(sec, 'CLAUDE.md'))
+  const said = planSetup(answers({ mode: 'existing', layout: [], claudeSection: false, skills: [], about: { ...NO_ABOUT, name: 'Ada' } }), ctx())
+  is(paths(said).includes('about-me.md'), 'existing vault: about-me only when something was said', paths(said))
+}
+
+/* ---------- the wiki routines ---------- */
+{
+  const where = { inbox: 'inbox', projects: null, daily: null, people: null, templates: null, sources: 'sources', archive: 'archive' }
+  const add = skillText('add-source', { where, lanesUi: false })
+  is(/^---\nname: add-source\n/.test(add) && add.includes('`sources/`') && add.includes('Never change it afterwards'), 'add-source files into sources/ and keeps the source as it came', add)
+  const tidy = skillText('tidy-up', { where, lanesUi: false })
+  is(tidy.includes('Change nothing yet') && tidy.includes('`archive/`') && tidy.includes('never delete'), 'tidy-up suggests first, archives instead of deleting', tidy)
+  is(JSON.stringify(startingSkills([])) === '["get-to-know-me","add-source","tidy-up"]', 'nothing said: the interview and the two wiki routines', startingSkills([]))
+}
+
 /* ---------- skills: what is ticked to start with ---------- */
 {
-  is(JSON.stringify(startingSkills([])) === '["get-to-know-me"]', 'nothing said: only the interview', startingSkills([]))
   const s = startingSkills(['journal'])
   is(s.includes('daily-note') && s.includes('weekly-review') && !s.includes('make-page'), 'a journal: daily note and weekly review', s)
   const none = skillText('make-page', { where: { inbox: null, projects: null, daily: null, people: null, templates: null }, lanesUi: false })

@@ -1,7 +1,330 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — a download, plugins, a second look, and the iPhone link
 
+Lanes comes as a download now, for Apple Silicon and for Intel. New beside
+it: a setup that explains itself, plugins, *Paper* as a second look, a quick
+prompt from any app, photos and films in notes, read aloud, German, and the
+Mac's side of an iPhone app. Update a clone with `git pull`, or take the
+disk image from the releases page.
+
+- **The iPhone app no longer quits during voice messages in a thread.**
+  It could close by itself while you went back and forth with voice
+  messages, and the longer ones more often. Two things could do that, and
+  both are fixed. Dictating right after an answer was read aloud (through
+  the AirPods, in the car) could start the microphone before iOS had
+  switched the audio over to it, and iOS's audio engine then ended the app
+  on the spot; now Lanes waits until the switch is done, starts each
+  dictation with a fresh audio engine, and turns that kind of failure into a
+  message, or a second try a moment later, for dictation, voice notes, calls
+  and meetings alike. And Whisper no longer starts loading as a dictation
+  starts, beside the microphone and Apple's live model, which took Lanes past
+  what iOS allows: it loads as Lanes opens, as a thread opens and after each
+  dictation, and a dictation that starts before it is loaded is written up
+  by Apple's model ("Whisper next time" in the dictation bar). On any memory
+  warning Whisper goes at once, even mid-dictation. Settings › Talking ›
+  Unexpected quits now lists every time Lanes ended while you used it, with
+  the build, its memory and what was running, and Copy gives it as text for
+  a thread, so the next one can be looked at from anywhere.
+
+- **Recordings from the iPhone are written up on the Mac.** A long voice
+  note or a meeting recorded on the phone now comes to the Mac whole, and
+  the Mac writes it up with whisper.cpp (Whisper large-v3 turbo, with a
+  silence model so quiet stretches stay quiet): nothing of it leaves the
+  Mac. A meeting is filed as a transcript beside the vault's others
+  (a `transcripts` folder next to where voice notes go, or the folder named
+  in Settings → iPhone → Recordings), named and headed as they are
+  (`20261222-153005-check-in-garden.md`; title, created_at, source: meeting,
+  duration, provider, tags with the lane picked on the phone). A voice note
+  goes where the phone's voice notes go, as `voice-note-…md`. Then a thread
+  is started on it, told to run the vault's own skills for it by name when
+  it has them (a synthesis skill for meetings, a voice-note skill, then
+  weave), or what you type in Settings. The sound stays on the Mac, outside
+  the vault and Dropbox, for 30 days after it is filed, then goes; one that
+  could not be written up or filed is kept, and Settings says why. Each step
+  is written down before the next, so a Mac that sleeps or a Lanes that
+  quits picks up where it was. Set up whisper.cpp once with
+  `bash build/whisper.sh`; until then recordings wait on the Mac. The phone
+  asks `GET /v1/recordings/state` and lets its copy go once the Mac says
+  filed.
+- **Long voice notes and meetings from the iPhone go to the Mac whole.**
+  Holding the middle button now offers *Record a voice note* beside *Record a
+  meeting*, both on the meeting recorder that saves to the phone as it goes.
+  With a Mac that writes recordings up, the phone writes nothing up itself:
+  it hands the recording over in iOS's own background uploads, so it goes
+  when the Mac is back even if Lanes on the phone is not open (iOS picks the
+  moment; opening Lanes sends it at once). Home says where each one is, and
+  the phone deletes its copy once the Mac says the words are in the vault.
+  While it records, the lock screen and the Dynamic Island show the clock,
+  and if iOS ends Lanes mid-recording a notice on the lock screen says so.
+  A meeting takes the lane new threads go into, changeable on the recording
+  screen.
+
+- **Links in the highlight colour.** A link in a note or a reply was ink
+  with a faint grey line under it, the same ink as the words around it, and
+  easy to miss. Now links wear the highlight colour you picked in Settings
+  (⌘,): the same hue, deep enough to read, in READ, WRITE and threads; in
+  dark mode they are the amber the iPhone app draws its links in. A new
+  Links row under Highlight picks how: COLOUR (the default), MARKER (ink
+  words on a low band of the highlight) or INK (the look links had).
+- **The iPhone app no longer vanishes while Whisper loads.** Lanes
+  could close by itself on the phone while you waited for an answer. It
+  was no crash (there was no crash report): iOS ended Lanes for its memory.
+  Loading Whisper after a dictation took Lanes to 1.3 GB while the phone had
+  about 200 MB free, and each dictation after that loaded it again. Now
+  Whisper loads only while Lanes is open and has room to spare, checks again
+  before its biggest step, and goes again ten minutes after its last use
+  with Lanes open, as soon as Lanes goes to the background (waiting for an
+  answer, for instance) and when iOS is short of memory. If iOS still ends
+  Lanes twice in a row while Whisper loads, Whisper pauses and Apple's model
+  writes up:
+  Settings › Talking says so and offers Try again, and the dictation bar says
+  "Whisper paused". The app also asks iOS for its higher memory limit. Each
+  dictation's log says when and why Whisper was not loaded.
+
+- **Answers no longer vanish when agents come back.** When Claude sends
+  agents or a long command off in the background, it answers with what it
+  has, and each one that finishes later gets a turn of its own that nobody
+  typed. Lanes put that turn's words in place of the answer on screen, so a
+  good answer showed, disappeared, and another stood there, on the Mac and
+  on the iPhone. Now the follow-up goes on under the answer, with a spinner
+  that says "Picking up the results" while it runs; the thread reads the same
+  once it is opened again. Mac only: the iPhone app needs no update.
+- **A download.** Lanes now comes as a disk image on the releases page, one
+  for Apple Silicon (`Lanes-<version>-arm64.dmg`) and one for Intel
+  (`Lanes-<version>-intel.dmg`): open it and drag Lanes onto Applications.
+  It is not notarised yet, so the first launch needs *Open Anyway* in System
+  Settings → Privacy & Security, once per version; the README and the
+  release page say how. Building from source is unchanged.
+  `build/release.sh` makes both on a Mac, from a version's tag, and checks
+  each as a downloaded copy before keeping them. With a Developer ID
+  certificate it signs every piece of code inside out with the hardened
+  runtime and has Apple notarise the app and the image, so macOS opens it
+  without asking; until then `--ad-hoc` signs it ad hoc and makes sure the
+  copy verifies, so macOS asks once and never calls it damaged. It publishes
+  nothing; it prints the `gh release` command that would. A downloaded Lanes
+  does not update itself yet: the next release's image replaces it.
+- **Threads started on the iPhone get a proper name.** The Mac names a
+  thread with Haiku from its opening question and first answer, but only
+  when the thread was open in a tab there, so a thread started on the phone
+  kept the first words of its message as its name, on the phone and in the
+  rail. Now the Mac names those too, once the first answer is in.
+- **iPhone dictation can listen through your AirPods, and says what it uses.**
+  Settings › Talking › Listen through: "AirPods when in" (the default) hears
+  you through the AirPods' microphone, or a headset's or the car's, so the
+  phone can stay in your pocket; "This iPhone" always uses the phone's own
+  microphone, which can be better with a single AirPod in. Under its
+  waveform the dictation bar now says what writes your words and what
+  listens, such as "Whisper · AirPods", or "Apple · iPhone · Whisper 40 %"
+  while Whisper is still downloading or being prepared. Whisper's download
+  or first preparation, if iOS paused it while Lanes was away, goes on when
+  you come back (Settings says Try again if it failed).
+- **iPhone dictation written by Whisper, on the phone.** OpenAI's Whisper
+  (large-v3 turbo, 626 MB, run by Argmax's WhisperKit on the iPhone's Neural
+  Engine) now writes up what you dictate, a moment after each pause, free and
+  without anything leaving the phone. It tells German from English by
+  itself. Apple's model still shows the words as you speak, and writes up
+  until Whisper is ready: it downloads once on Wi-Fi (or now, from Settings ›
+  Talking › Whisper › Download) and is prepared for the phone the first time,
+  which takes a few minutes. Settings › Talking › Write my words with switches
+  back to Apple's model; Remove frees the space. Recordings' Transcribe again
+  uses Whisper too.
+- **iPhone dictation no longer breaks off halfway** when a notification, Siri
+  or an AirPods switch interrupts the microphone for a moment: it wires the
+  microphone again and listens on, and only stops after 9 s with no sound.
+
+- **iPhone dictation hears you through the phone, not an AirPod.** Dictation,
+  voice recordings and calls pick the iPhone's own microphone, also while
+  Lanes waits for a thread's answer, so an AirPod in your ear (whose
+  microphone gives far poorer sound for words, worse with one) cannot take
+  over. An AirPods reply can no longer switch the microphone under a
+  dictation that started meanwhile. Each dictation's log names the
+  microphone, its rate and the side of the phone it listens on, and every
+  change of microphone or speaker while it listened.
+- **Photos, screenshots and PDFs in iPhone threads.** Paste one into a
+  thread's message field as you paste words (long-press, Paste); the same
+  menu has Photos. A + at the start of the composer pastes too, takes a
+  photo, chooses photos or chooses a file. What you pick waits over the
+  composer, to look at again or take out, and goes with your words: kept in
+  the vault beside your phone notes' attachments, shown to Claude as a
+  picture (a photo) or read from the vault (a PDF), and drawn over your
+  bubble. Needs the Mac update.
+- **A new iPhone thread shows at once.** One opened right after sending could
+  look empty until you scrolled; now the thread puts itself back in view.
+  Words streaming in follow the end only while you are there, and without
+  the small lag, so reading higher up is left alone.
+- **A quieter read-aloud chip in iPhone threads.** While a thread's answer is
+  read aloud, a small chip over the composer (play or pause ringed by how far
+  it is, the time, stop) takes the place of the wide bar; a tap on the time
+  opens back, on, the pace and stop.
+- **A second look: Paper.** Settings → Interface → Look (also in the ⌘,
+  panel) now offers *Classic*, the app as it was, or *Paper*, the look of the
+  new setup all through the app: warm paper and ink, Inter Tight titles, one
+  quiet line under the tabs, icons for what things are (two-tone for threads,
+  notes, pages and folders), steps in a thread as small tiles with the file
+  they touched, a Read / Write switch, a calmer search and Settings, and
+  orange only for what is happening now. Same places, keys and words; Classic
+  stays the default. Light and dark, English and German.
+- **A first start that explains itself.** The setup window is new. It opens
+  on two ways in: *Set up a new vault* (guided, about five minutes) or *Use my
+  existing vault* (about a minute, nothing in your notes changes), in English
+  or German, light or dark. The guided way shows how a vault of notes that
+  you and Claude keep together works, checks Claude Code (and installs it or
+  signs you in if it is missing), helps pick where the folder goes, asks a
+  few questions about you while about-me.md writes itself beside them, sets
+  the house rules that become CLAUDE.md, and lets you choose what Claude may
+  do. Nothing is written until the last screen, which lists every folder and
+  file first. Two new routines come with it: *Add a source* and *Tidy up*.
+- **Claude asks in plain words, and your answer stays out of your mouth.** In
+  Guarded, a command Claude wants to run now comes up as what it is for
+  ("Count the words in each chapter"), with the command itself behind *Show
+  command*, and three answers: *Allow*, *Always allow word counts* and *No*.
+  Always allow adds one rule to the vault's `.claude/settings.json`, Claude
+  Code's own permission file, so later threads do not ask again (never for
+  deleting). Your answer used to appear as your own message, "Approved. Go
+  ahead with Bash: …"; it is now one quiet line in the thread. Setup writes
+  that permission file too, so reading notes and small helpers like listing
+  files never ask.
+- **A quick prompt, from any app.** Press ⌃⇧Space wherever you are and a
+  small field comes up over what you are doing, without bringing Lanes
+  forward. Write, press ↵, and a new thread starts with those words, Lanes in
+  front on it. The thread open in Lanes is named beside *New thread*, a shade
+  fainter: ⌘↵ (or ⇥, then ↵) sends the words there instead, past any draft
+  waiting in its composer. esc or a click elsewhere puts the field away and
+  keeps your words for next time; the key again does too. The key is yours to
+  change in *Shortcuts and keys* (*Settings → Interface → Quick prompt*), and
+  it is in the **Shortcuts** menu.
+- **A quick menu at the right edge.** Touch the window's right edge, over a
+  page too, and a column of tiles slides out: your shortcuts first (plugin
+  sections and rituals, pages, notes, or a new thread, a new note, search and
+  the like), then Plugins, Pages and Notes, each a list with search and a pin.
+  ⌥8 brings it out by keyboard. *Shortcuts and keys* puts them in your order
+  and gives any of them a key; Lanes' own keys and the Mac's are named before
+  one is taken, and with the globe on a key works with another app in front
+  too. Every key is also in the new **Shortcuts** menu. It opens at the edge,
+  after a pause or only by key (*Settings → Interface → Quick menu*). It takes
+  the place of the Pages bar's strip; ⌥6, the Pages bar and ⌥⌘1–9 stay.
+- **A thread that ran out of context goes on quietly.** When a thread fills
+  its context, Claude Code writes a summary of everything so far and carries
+  on from it. Lanes showed that summary as pages of your own words, in your
+  bubble: on the iPhone after every answer, as if a new conversation had
+  started with a handover, and on the Mac once the thread was opened again.
+  It is no longer shown anywhere, nor found by ⌘K. The thread reads as it
+  went, Claude's answer running straight on, and every turn before the
+  summary is still there.
+- **Plugins, and Next as the first** (Next itself, a day screen, is not public
+  yet). A plugin is a Claude Code plugin folder
+  whose screens speak MCP Apps; add one in *Settings → Plugins* (*Add from
+  folder…*, then *Trust this version*). Its section opens on its key (Next:
+  ⌥7) and has the whole pane, edge to edge, with no tabs or head over it; the
+  key again puts it away. Its rituals (Next: Pulse and the morning run) run
+  in threads of their own, by hand from the screen or on a schedule you
+  switch on in the screen.
+- **A section in a window of its own.** The window button in Next's head, or
+  ⇧⌥7, opens Next in its own window, to put on another screen; it opens again
+  where it stood, also after a restart. *Ask Claude* there writes into the
+  thread pane of the main window. The same button there, or ⌥7, puts it back
+  in the pane; ⌘W closes it.
+- **A section can start a thread and open your pages.** Next's *Work on this
+  with Claude* starts a new thread in the thread pane, named after the to-do,
+  with everything Next knows about it as its first message. Next's *Your
+  pages* (G) opens any page of the vault (a dashboard, a board) on the
+  right in a tab of its own. Both work from
+  a section's own window too.
+- **The two-finger swipe catches every swipe.** A swipe made with the pointer
+  over an artifact's page now folds and opens the left of the window too (it
+  did nothing there before). A second swipe straight after the first, while
+  the first one's glide is still running, is a step of its own, so two quick
+  swipes right bring back both the rail and the thread pane; before, the
+  second was swallowed whole. Gentler and slightly diagonal swipes count, and
+  a window busy redrawing can no longer turn the end of one swipe into a
+  second step.
+- **Threads started on your iPhone, offered on the Mac.** Come back to the
+  Mac with threads the phone started that you have not opened here, and a
+  small card rises at the foot of the rail: *2 threads started on your
+  iPhone*, each by its name. *Open both here* opens them in tabs of their own,
+  a row opens one, *Not now* lets them go (they stay in the rail). Coming back
+  is Lanes in front again, the screen unlocked, the Mac woken, or a touch
+  after three idle minutes; a thread opened here any other way comes off the
+  card by itself.
+- **iPhone dictation with one AirPod in.** Putting an AirPod in or taking it
+  out after sending to a thread could start a voice reply that listened
+  forever and held Apple's speech model, so dictations and *Transcribe again*
+  got no words until the AirPods went back in their case. That play or pause
+  is no longer taken for a press, a reply that hears nothing ends after 12 s,
+  and dictating, recording or transcribing again ends a reply first. If the
+  newer speech model still gives nothing, the older recogniser writes the
+  words up from the sound.
+- **Dictation in iPhone threads looks like Claude's app.** While you talk the
+  field grows into a card: your words fade in, a letter at a time, in grey
+  with a pale caret, over one row: X to let the dictation go (it asks first
+  past 30 seconds, and the sound stays in Recordings), a waveform of dots and
+  bars gliding left, DE/EN, stop and send. Talk to Lanes uses the same row.
+- **iPhone dictation that came back empty.** When writing up a piece failed,
+  nothing else was tried; now it is written up again with the quicker
+  setting the live words use, and Lanes reserves German and English and
+  fetches both settings' models at launch. Every piece over a second is
+  written up, however quiet the microphone. Recordings says *Transcribe
+  again* instead of *Hear again*, says why when no words come back, and
+  shows how each dictation went (microphone, pieces, write-ups, errors) to
+  copy and send.
+- **A slimmer composer in iPhone threads.** The message field is slimmer, with
+  a hairline edge instead of a shadow. A dictation no longer starts an
+  AirPods reply to a thread beside it.
+- **iPhone dictation cannot lose a word now.** What you say is kept as sound
+  first, cut at your pauses, and each piece is written up on its own,
+  carefully, while you go on talking; the words you see as you speak are a
+  quick preview that the written-up words replace. A preview that sticks is
+  replaced within seconds, and the sound it missed is written up anyway.
+  Stop or send, and the box says *Writing up the last 12 seconds…* until
+  every last word is in, instead of cutting the end off. While you talk, a
+  quiet line says when the words are catching up, and a long brain dump
+  shows only its newest lines, so the phone stays quick however long you
+  talk. If a piece cannot be written up, its preview's words stay and the
+  phone says where its sound is kept.
+- **Notes show their photos, sounds, films and files.** A line of its own
+  that embeds one — `![[photo.jpg]]`, as the phone writes it, or
+  `![words](assets/photo.png)` — draws it in WRITE too now, under its line,
+  which folds away while you write elsewhere. Markdown's own pictures are
+  drawn (they were *!* and a link), films get a player that seeks, a HEIC
+  photo is shown, a PDF or any other document is a card that opens it, and a
+  file is found by its name anywhere in the vault, as Obsidian finds it. A
+  picture on the web is a link, never loaded.
+- **Less above what you are looking at.** A page's head is one line now —
+  ARTIFACT, its folder, *updated …*, and *comment · show in Finder · open as
+  text* at the line's end — with no title under it (its tab says it, and the
+  page). A note's and a thread's meta moved up beside NOTE or THREAD, so their
+  heads are two lines instead of three.
+- **⌥0 folds the bars away.** The top bar goes and so does every head: a page
+  runs from just under its tab row, a thread from its first message, a note
+  keeps only its title. It is not the whole window: the rail and the thread
+  pane come and go as always, so a thread can sit beside a page with nothing
+  above either but their tabs. Each tab row then keeps a ▾ that brings its
+  pane's head back for a while, and the sign beside it (or ⌥0 again) brings
+  the bars back. Remembered across launches.
+- **How long a note is.** Its meta says words and characters, its details add
+  characters without spaces and reading time, and words selected are counted
+  in the writing bar: *25 words · 141 characters selected*. Front matter is no
+  longer counted as words.
+- A note at the vault's root says *vault root* in its head, not `.`.
+- **The thread pane slides in and out.** When it folds away beside the note
+  pane, and when it comes back, it slides on the same curve as the rail
+  instead of popping, by a swipe or by ⌥2 from the note pane. Turned back
+  halfway, it heads back from where it is.
+- **A two-finger swipe folds the thread pane too.** Swipe left over the
+  browser rail or the thread pane and that one folds; from the note, the
+  thread pane goes first, then the rail. Swipe right and the part folded last
+  comes back first, so the window comes back the way it went, and with one of
+  the two open the next swipe opens the other. One swipe is one step,
+  however long its glide. A thread pane on its own still leaves the swipe to
+  the rail.
+- **The iPhone's notes folder stays open inside a read-only folder.** With
+  `inbox` read only and the phone's notes going to `inbox/voice-notes`,
+  Lanes refused every voice note, note, photo and meeting the phone sent
+  ("the folder is read only"). Now the folder named in Settings → iPhone is
+  written there, and the rest of the inbox stays read only. Settings → iPhone
+  says so under the field, and warns when the folder named is itself read
+  only.
 - **The iPhone app works without your Mac.** It opens and reads what it
   keeps: the threads and notes you opened, the 30 notes edited last, any
   note you pin with *Keep offline*, and the pages you opened. Write notes,
@@ -66,7 +389,8 @@
   shows; *Pair another iPhone* cuts the last one off. A turn from the phone
   tells the thread you are on the go, with your own rule when you write one.
   See [docs/settings.md](docs/settings.md#iphone) and
-  [PRIVACY.md](PRIVACY.md#the-network); the app is in `ios/`.
+  [PRIVACY.md](PRIVACY.md#the-network). The iPhone app itself is not public
+  yet.
 - **Artifacts on your iPhone.** The phone's dock is now Threads, Notes,
   Home, Artifacts and Settings. Artifacts lists the vault's pages, Home and
   the starred ones first, and opens them full width with a strip to go back

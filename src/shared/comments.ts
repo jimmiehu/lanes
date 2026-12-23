@@ -3,6 +3,7 @@
  * `node --experimental-strip-types` has to resolve them for the checks.
  */
 import { EMBED_LINE, parseNote } from './doc.ts'
+import { IMAGE_LINE } from './media.ts'
 import { tn } from './i18n.ts'
 import { blockRuns, classify, inlineTokens, shownText, type BlockRun, type Tok } from './mdLive.ts'
 
@@ -71,7 +72,8 @@ function readAs(lines: readonly string[]): Uint8Array {
   }
   mark(blockRuns((i) => lines[i], lines.length))
   // By `parseNote`'s own rule, which it asks of every line outside those runs.
-  for (let i = 0; i < lines.length; i++) if (!how[i] && EMBED_LINE.test(lines[i])) how[i] = EMBED
+  // A picture on a line of its own is drawn in the line's place too: no words to comment on.
+  for (let i = 0; i < lines.length; i++) if (!how[i] && (EMBED_LINE.test(lines[i]) || IMAGE_LINE.test(lines[i]))) how[i] = EMBED
   return how
 }
 
